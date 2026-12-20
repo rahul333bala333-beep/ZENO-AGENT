@@ -81,6 +81,7 @@ fn base(source: Source, kind: IntentKind) -> Intent {
         direction: None,
         confidence: 1.0,
         clarification: None,
+        actions: None,
     }
 }
 
@@ -241,14 +242,43 @@ pub fn parse(input: &str, source: Source) -> Intent {
             let mut i = base(source, IntentKind::WindowMove);
             i.direction = Some(dir);
             i.language = Some(lang);
+            // "this" = the window in front (or behind ZENO); "it"/"that" =
+            // the last verified window.
+            let first = n.split_whitespace().nth(if lang == Language::TaEn { 0 } else { 1 }).unwrap_or("");
+            if matches!(first, "this" | "idha" | "idhai" | "ithai" | "ithu" | "idhu") {
+                i.app = Some("this".into());
+            }
             return i;
         }
     }
 
+    // Desktop actions (apps, windows, keys, screen, media, files, web,
+    // projects, routines), possibly several steps. All or nothing.
+    if let Some(actions) = crate::actions::parse_steps(stripped) {
+        let mut i = base(source, IntentKind::Desktop);
+        i.language = Some(language_of(stripped));
+        i.actions = Some(actions);
+        return i;
+    }
+
     unknown(
         source,
-        "I can't do that yet. Try \"Open Notepad and type …\", \"Open Notepad\" or \"Move it left\".",
+        "I can't do that yet. Try \"Open Calculator\", \"Snap this left\", \"What's my volume?\", \"Why is my PC slow?\" or \"Open Notepad and type …\".",
     )
+}
+
+/// Tamil script or common Tanglish words mark a mixed-language command.
+fn language_of(s: &str) -> Language {
+    if s.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+        return Language::Ta;
+    }
+    let l = s.to_lowercase();
+    let tanglish = ["pannu", "panni", " po", "-ku", "vai", "kammi", "koottu", "paatu", "irukku", "thira", "-la ", "aprom", "appuram"];
+    if tanglish.iter().any(|w| l.contains(w)) {
+        Language::TaEn
+    } else {
+        Language::En
+    }
 }
 
 #[cfg(test)]

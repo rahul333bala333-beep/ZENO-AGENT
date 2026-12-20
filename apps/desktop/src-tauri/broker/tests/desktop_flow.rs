@@ -1,0 +1,553 @@
+//! Desktop workflow tests: broker logic for Phase 3 actions with a desktop
+//! test double (never shipped, never qualifies an adapter). File operations
+//! run against real temporary folders.
+
+use parking_lot::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use zeno_broker::adapters::desktop::*;
+use zeno_broker::adapters::{AdapterError, DocumentState, Identity, InsertMethod, NotepadAdapter, Rect, WindowAdapter};
+use zeno_broker::cancel::CancelToken;
+use zeno_broker::contracts::Source;
+use zeno_broker::{Broker, BrokerConfig, BrokerEvent};
+
+fn ident(hwnd: isize, pid: u32, app: &str, title: &str) -> Identity {
+    Identity { session_id: 1, pid, process_start: 9, top_hwnd: hwnd, editor_hwnd: 0, document: title.into(), doc_id: format!("hwnd:{hwnd}"), app: app.into() }
+}
+
+fn win(hwnd: isize, pid: u32, app: &str, title: &str) -> WinInfo {
+    WinInfo { identity: ident(hwnd, pid, app, title), title: title.into(), class: "C".into(), exe: format!("{app}.exe"), minimized: false, maximized: false }
+}
+
+#[derive(Default)]
+struct Fake {
+    windows: Mutex<Vec<WinInfo>>,
+    fg: Mutex<Option<isize>>,
+    calls: Mutex<Vec<String>>,
+    volume: Mutex<u32>,
+    muted: Mutex<bool>,
+    bounds: Mutex<Rect>,
+    next_hwnd: Mutex<isize>,
+    field: Mutex<String>,
+    controls: Mutex<Vec<Control>>,
+}
+
+impl Fake {
+    fn new() -> Arc<Self> {
+        let f = Fake::default();
+        *f.volume.lock() = 50;
+        *f.next_hwnd.lock() = 1000;
+        *f.bounds.lock() = Rect { left: 100, top: 100, right: 700, bottom: 600 };
+        Arc::new(f)
+    }
+    fn add(&self, w: WinInfo, front: bool) {
+        if front {
+            *self.fg.lock() = Some(w.identity.top_hwnd);
+        }
+        self.windows.lock().insert(0, w);
+    }
+    fn called(&self, prefix: &str) -> usize {
+        self.calls.lock().iter().filter(|c| c.starts_with(prefix)).count()
+    }
+    fn log(&self, s: String) {
+        self.calls.lock().push(s);
+    }
+}
+
+impl DesktopAdapter for Fake {
+    fn windows_of(&self, app: &AppSpec) -> Vec<WinInfo> {
+        self.windows.lock().iter().filter(|w| w.identity.app == app.id).cloned().collect()
+    }
+    fn launch(&self, app: &AppSpec, arg: Option<&str>, _: &CancelToken, _: u64) -> Result<WinInfo, AdapterError> {
+        self.log(format!("launch {} {:?}", app.id, arg));
+        let h = {
+            let mut n = self.next_hwnd.lock();
+            *n += 1;
+            *n
+        };
+        let title = match arg {
+            Some(a) if app.browser => format!("{} - {}", a.split('/').nth(2).unwrap_or(a), app.name),
+            Some(a) => format!("{} - {}", Path::new(a).file_name().unwrap().to_string_lossy(), app.name),
+            None => app.name.to_string(),
+        };
+        let w = win(h, 7000 + h as u32, app.id, &title);
+        self.add(w.clone(), true);
+        Ok(w)
+    }
+    fn focus(&self, id: &Identity) -> Result<(), AdapterError> {
+        self.log(format!("focus {}", id.app));
+        *self.fg.lock() = Some(id.top_hwnd);
+        Ok(())
+    }
+    fn foreground(&self) -> Option<WinInfo> {
+        let fg = (*self.fg.lock())?;
+        self.windows.lock().iter().find(|w| w.identity.top_hwnd == fg).cloned()
+    }
+    fn previous_window(&self, exclude_pid: u32) -> Option<WinInfo> {
+        self.windows.lock().iter().find(|w| w.identity.pid != exclude_pid).cloned()
+    }
+    fn window(&self, id: &Identity) -> Option<WinInfo> {
+        self.windows.lock().iter().find(|w| w.identity.top_hwnd == id.top_hwnd).cloned()
+    }
+    fn is_alive(&self, id: &Identity) -> bool {
+        self.window(id).is_some()
+    }
+    fn show(&self, id: &Identity, cmd: ShowCmd) -> Result<ShowCmd, AdapterError> {
+        self.log(format!("show {} {cmd:?}", id.app));
+        let mut ws = self.windows.lock();
+        let w = ws.iter_mut().find(|w| w.identity.top_hwnd == id.top_hwnd).ok_or(AdapterError::Stale)?;
+        w.minimized = cmd == ShowCmd::Minimize;
+        w.maximized = cmd == ShowCmd::Maximize;
+        Ok(cmd)
+    }
+    fn bounds(&self, _: &Identity) -> Result<Rect, AdapterError> {
+        Ok(self.bounds.lock().clone())
+    }
+    fn set_bounds(&self, _: &Identity, r: &Rect) -> Result<Rect, AdapterError> {
+        self.log("set_bounds".into());
+        *self.bounds.lock() = r.clone();
+        Ok(r.clone())
+    }
+    fn snap(&self, id: &Identity, left: bool) -> Result<(Rect, Rect), AdapterError> {
+        self.log(format!("snap {} {left}", id.app));
+        let before = self.bounds.lock().clone();
+        let after = if left { Rect { left: 0, top: 0, right: 960, bottom: 1040 } } else { Rect { left: 960, top: 0, right: 1920, bottom: 1040 } };
+        *self.bounds.lock() = after.clone();
+        Ok((before, after))
+    }
+    fn send_chord(&self, id: &Identity, chord: &Chord, _: &CancelToken) -> Result<(), AdapterError> {
+        self.log(format!("keys {} {}", id.app, chord.label));
+        Ok(())
+    }
+    fn type_in_focused_field(&self, id: &Identity, text: &str, _: &CancelToken) -> Result<String, AdapterError> {
+        self.log(format!("type {}", id.app));
+        if !self.field.lock().is_empty() {
+            return Err(AdapterError::NotEmpty);
+        }
+        *self.field.lock() = text.into();
+        Ok(text.into())
+    }
+    fn invoke_named(&self, id: &Identity, name: &str, _: &CancelToken) -> Result<Invoked, AdapterError> {
+        self.log(format!("invoke {} {name}", id.app));
+        Ok(Invoked { kind: "button".into(), name: name.into(), pattern: "invoke".into() })
+    }
+    fn find_named(&self, _: &Identity, name: &str) -> Result<Vec<Control>, AdapterError> {
+        Ok(self.controls.lock().iter().filter(|c| c.name.to_lowercase().starts_with(&name.to_lowercase())).cloned().collect())
+    }
+    fn scroll(&self, _: &Identity, _: ScrollDir, _: u32, _: &CancelToken) -> Result<(Option<f64>, Option<f64>), AdapterError> {
+        self.log("scroll".into());
+        Ok((Some(0.0), Some(40.0)))
+    }
+    fn describe(&self, id: &Identity) -> Result<ScreenSummary, AdapterError> {
+        Ok(ScreenSummary { app: id.app.clone(), title: id.document.clone(), focused: None, controls: vec![Control { kind: "button".into(), name: "Equals".into() }], text: vec![] })
+    }
+    fn ocr(&self, _: &Identity) -> Result<String, AdapterError> {
+        Ok("Total 42".into())
+    }
+    fn audio(&self) -> Result<AudioState, AdapterError> {
+        Ok(AudioState { device: "Speakers".into(), volume: *self.volume.lock(), muted: *self.muted.lock() })
+    }
+    fn set_volume(&self, p: u32) -> Result<AudioState, AdapterError> {
+        self.log(format!("volume {p}"));
+        *self.volume.lock() = p;
+        self.audio()
+    }
+    fn set_mute(&self, m: bool) -> Result<AudioState, AdapterError> {
+        *self.muted.lock() = m;
+        self.audio()
+    }
+    fn media(&self) -> Result<Option<MediaState>, AdapterError> {
+        Ok(None)
+    }
+    fn media_control(&self, _: MediaOp) -> Result<Option<MediaState>, AdapterError> {
+        Ok(None)
+    }
+    fn brightness(&self) -> Result<u32, AdapterError> {
+        Err(AdapterError::Other("this display does not report brightness".into()))
+    }
+    fn set_brightness(&self, _: u32) -> Result<u32, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn system_snapshot(&self, ms: u64, _: &CancelToken) -> Result<SystemSnapshot, AdapterError> {
+        Ok(SystemSnapshot {
+            sample_ms: ms,
+            cpu: 12.0,
+            logical_cpus: 8,
+            memory_used_mb: 4000,
+            memory_total_mb: 8000,
+            top_cpu: vec![],
+            top_memory: vec![],
+            disks: vec![],
+            gpu: None,
+            battery_percent: None,
+            on_battery: None,
+            uptime_h: 1.0,
+        })
+    }
+    fn open_path(&self, p: &Path) -> Result<Option<WinInfo>, AdapterError> {
+        self.log(format!("open {}", p.display()));
+        Ok(Some(win(55, 5555, "unapproved", "doc")))
+    }
+    fn recycle(&self, paths: &[PathBuf]) -> Result<(), AdapterError> {
+        // The double removes the files (the real adapter uses the Recycle Bin).
+        for p in paths {
+            std::fs::remove_file(p).map_err(|e| AdapterError::Other(e.to_string()))?;
+        }
+        self.log(format!("recycle {}", paths.len()));
+        Ok(())
+    }
+}
+
+struct NoNotepad;
+impl NotepadAdapter for NoNotepad {
+    fn open_new_document(&self, _: &CancelToken, _: u64) -> Result<Identity, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn is_alive(&self, _: &Identity) -> bool {
+        false
+    }
+    fn read_text(&self, _: &Identity) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn insert_literal_text(&self, _: &Identity, _: &str, _: &CancelToken) -> Result<InsertMethod, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn document_state(&self, _: &Identity) -> Result<DocumentState, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+}
+
+/// Window liveness for precheck comes from the desktop double.
+struct WinFromFake(Arc<Fake>);
+impl WindowAdapter for WinFromFake {
+    fn is_alive(&self, id: &Identity) -> bool {
+        self.0.is_alive(id)
+    }
+    fn bounds(&self, id: &Identity) -> Result<Rect, AdapterError> {
+        self.0.bounds(id)
+    }
+    fn snap(&self, id: &Identity, left: bool, _: &CancelToken) -> Result<(Rect, Rect), AdapterError> {
+        self.0.snap(id, left)
+    }
+    fn set_bounds(&self, id: &Identity, r: &Rect) -> Result<Rect, AdapterError> {
+        self.0.set_bounds(id, r)
+    }
+}
+
+struct Rig {
+    b: Arc<Broker>,
+    d: Arc<Fake>,
+    ev: Arc<Mutex<Vec<BrokerEvent>>>,
+}
+
+fn rig(grants: &[(&str, &str)]) -> Rig {
+    let d = Fake::new();
+    let ev = Arc::new(Mutex::new(Vec::new()));
+    let e2 = ev.clone();
+    let sink: zeno_broker::EventSink = Arc::new(move |e| e2.lock().push(e));
+    let b = Broker::new_with_desktop(BrokerConfig::default(), Arc::new(NoNotepad), Arc::new(WinFromFake(d.clone())), d.clone(), 1, sink).unwrap();
+    for (k, v) in grants {
+        b.set_grant(k, v, true).unwrap();
+    }
+    Rig { b, d, ev }
+}
+
+/// Answer the next trusted review from "ZENO's window" (another thread).
+fn answer_review(r: &Rig, approve: bool) -> std::thread::JoinHandle<bool> {
+    let (b, ev) = (r.b.clone(), r.ev.clone());
+    let seen = r.ev.lock().iter().filter(|e| matches!(e, BrokerEvent::Review { .. })).count();
+    std::thread::spawn(move || {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(5) {
+            let id = ev.lock().iter().filter_map(|e| match e {
+                BrokerEvent::Review { review_id, .. } => Some(review_id.clone()),
+                _ => None,
+            }).nth(seen);
+            if let Some(id) = id {
+                return b.resolve_review(&id, approve).is_ok();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    })
+}
+
+#[test]
+fn open_calculator_and_switch_back_to_notepad() {
+    let r = rig(&[("app", "calculator"), ("app", "notepad")]);
+    r.d.add(win(10, 100, "notepad", "notes - Notepad"), true);
+    let o = r.b.handle("Open Calculator and switch back to Notepad", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(o.reply, "Opened Calculator. Switched to Notepad.");
+    assert_eq!(r.d.called("launch calculator"), 1);
+    assert_eq!(r.d.called("focus notepad"), 1);
+    assert_eq!(r.d.foreground().unwrap().identity.app, "notepad");
+    let steps = r.b.task_steps(&r.b.list_tasks(1)[0].id);
+    assert_eq!(steps.iter().map(|s| s.tool.as_str()).collect::<Vec<_>>(), vec!["app.open", "app.focus"]);
+    assert!(steps.iter().all(|s| s.status == "verified"));
+}
+
+#[test]
+fn ungranted_app_is_refused_and_nothing_launches() {
+    let r = rig(&[]);
+    let o = r.b.handle("open calculator", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("not in your grants"), "{}", o.reply);
+    assert_eq!(r.d.called("launch"), 0);
+}
+
+#[test]
+fn multi_step_stops_at_first_failure_and_reports_progress() {
+    let r = rig(&[("app", "calculator")]);
+    let o = r.b.handle("open calculator then open edge", Source::Typed);
+    assert_eq!(o.label, Some("Partial"), "{}", o.reply);
+    assert!(o.reply.starts_with("Opened Calculator."), "{}", o.reply);
+    assert!(o.reply.contains("Step 2 of 2"), "{}", o.reply);
+    assert_eq!(r.d.called("launch edge"), 0);
+}
+
+#[test]
+fn this_means_the_window_behind_zeno_and_unapproved_apps_are_refused() {
+    let r = rig(&[("app", "notepad")]);
+    // ZENO's own window in front: "this" is the window behind it.
+    r.d.add(win(10, 100, "notepad", "a - Notepad"), false);
+    r.d.add(win(1, std::process::id(), "unapproved", "ZENO"), true);
+    let o = r.b.handle("snap this left", Source::Typed);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("snap notepad"), 1);
+    // An unapproved app in front is never moved.
+    r.d.add(win(20, 200, "unapproved", "Bank"), true);
+    let o = r.b.handle("snap this right", Source::Typed);
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(r.d.called("snap"), 1);
+}
+
+#[test]
+fn shortcuts_are_allow_listed_and_typing_never_overwrites() {
+    let r = rig(&[("app", "edge")]);
+    r.d.add(win(30, 300, "edge", "Docs - Edge"), true);
+    let o = r.b.handle("press control s", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(r.d.called("keys"), 0);
+    let o = r.b.handle("Press Control F and find billing", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("keys edge Ctrl+F"), 1);
+    assert_eq!(&*r.d.field.lock(), "billing");
+    let o = r.b.handle("type more", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("already has text"), "{}", o.reply);
+}
+
+#[test]
+fn risky_controls_are_not_pressed_by_voice() {
+    let r = rig(&[("app", "edge")]);
+    r.d.add(win(30, 300, "edge", "Shop - Edge"), true);
+    let o = r.b.handle("click the Buy now button", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(r.d.called("invoke"), 0);
+    *r.d.controls.lock() = vec![Control { kind: "button".into(), name: "Next".into() }];
+    let o = r.b.handle("click the Next button", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.contains("can't see what it changed"));
+}
+
+#[test]
+fn volume_change_needs_its_grant_and_undo_checks_for_conflicts() {
+    let r = rig(&[]);
+    let o = r.b.handle("set the volume to forty percent", Source::Voice);
+    assert!(o.reply.contains("Volume control is not in your grants"), "{}", o.reply);
+    r.b.set_grant("connector", "audio", true).unwrap();
+    let o = r.b.handle("set the volume to forty percent", Source::Voice);
+    assert_eq!(o.reply, "Volume is 40% (was 50%).");
+    let o = r.b.handle("undo that", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(*r.d.volume.lock(), 50);
+    // Changed by someone else after ZENO's change: undo leaves it alone.
+    r.b.handle("set the volume to 30", Source::Voice);
+    *r.d.volume.lock() = 77;
+    let o = r.b.handle("undo", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("changed since"), "{}", o.reply);
+    assert_eq!(*r.d.volume.lock(), 77);
+}
+
+#[test]
+fn brightness_unsupported_is_reported_not_faked() {
+    let r = rig(&[("connector", "display")]);
+    let o = r.b.handle("set brightness to 60", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("can't control brightness"), "{}", o.reply);
+}
+
+fn folder_rig() -> (Rig, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("invoice-march.pdf"), b"pdf1").unwrap();
+    std::fs::write(dir.path().join("report.pdf"), b"pdf22").unwrap();
+    std::fs::write(dir.path().join("setup.exe"), b"exe").unwrap();
+    std::fs::create_dir(dir.path().join("Archive")).unwrap();
+    let r = rig(&[]);
+    r.b.set_grant("folder", &dir.path().to_string_lossy(), true).unwrap();
+    (r, dir)
+}
+
+#[test]
+fn files_are_found_refined_and_opened_inside_the_grant() {
+    let (r, _dir) = folder_rig();
+    let o = r.b.handle("find this week's PDFs", Source::Voice);
+    assert!(o.reply.starts_with("Found 2"), "{}", o.reply);
+    assert!(r.ev.lock().iter().any(|e| matches!(e, BrokerEvent::Files { items } if items.len() == 2)));
+    let o = r.b.handle("only show invoices", Source::Voice);
+    assert!(o.reply.starts_with("1 of 2"), "{}", o.reply);
+    let o = r.b.handle("open result one", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("open"), 1);
+}
+
+#[test]
+fn programs_are_never_opened() {
+    let (r, _dir) = folder_rig();
+    r.b.handle("find setup files", Source::Voice);
+    let o = r.b.handle("open result one", Source::Voice);
+    assert_ne!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("open"), 0);
+}
+
+#[test]
+fn rename_and_move_wait_for_trusted_review_and_can_be_undone() {
+    let (r, dir) = folder_rig();
+    r.b.handle("find invoice files", Source::Voice);
+    // Denied: nothing changes.
+    let h = answer_review(&r, false);
+    let o = r.b.handle("rename result 1 to Invoice 2026 March", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_ne!(o.label, Some("Verified"));
+    assert!(dir.path().join("invoice-march.pdf").exists());
+    // Approved in ZENO's window: renamed once, extension kept.
+    let h = answer_review(&r, true);
+    let o = r.b.handle("rename result 1 to Invoice 2026 March", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(dir.path().join("Invoice 2026 March.pdf").exists());
+    assert!(!dir.path().join("invoice-march.pdf").exists());
+    // Move into Archive, then undo.
+    let h = answer_review(&r, true);
+    let o = r.b.handle("move result 1 to archive", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(dir.path().join("Archive").join("Invoice 2026 March.pdf").exists());
+    let o = r.b.handle("undo that", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(dir.path().join("Invoice 2026 March.pdf").exists());
+}
+
+#[test]
+fn stop_denies_a_pending_review() {
+    let (r, dir) = folder_rig();
+    r.b.handle("find report files", Source::Voice);
+    let b = r.b.clone();
+    let ev = r.ev.clone();
+    let stopper = std::thread::spawn(move || {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(5) {
+            if ev.lock().iter().any(|e| matches!(e, BrokerEvent::Review { .. })) {
+                b.stop_all();
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    });
+    let o = r.b.handle("delete result 1", Source::Voice);
+    assert!(stopper.join().unwrap());
+    assert_ne!(o.label, Some("Verified"));
+    assert!(dir.path().join("report.pdf").exists());
+    assert_eq!(r.d.called("recycle"), 0);
+}
+
+#[test]
+fn spoken_yes_cannot_answer_a_review() {
+    let (r, dir) = folder_rig();
+    r.b.handle("find report files", Source::Voice);
+    let b = r.b.clone();
+    let ev = r.ev.clone();
+    // While the review waits, the user says "yes, approve" by voice; then Stop.
+    let t = std::thread::spawn(move || {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(5) {
+            if ev.lock().iter().any(|e| matches!(e, BrokerEvent::Review { .. })) {
+                let o = b.handle("yes, approve it", Source::Voice);
+                let approved_by_voice = ev.lock().iter().any(|e| matches!(e, BrokerEvent::ReviewClosed { approved: true, .. }));
+                b.stop_all();
+                return (o.task_id.is_none(), approved_by_voice);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (false, true)
+    });
+    let o = r.b.handle("delete result 1", Source::Voice);
+    let (no_task, approved_by_voice) = t.join().unwrap();
+    assert!(no_task);
+    assert!(!approved_by_voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(dir.path().join("report.pdf").exists());
+}
+
+#[test]
+fn recycle_after_review_removes_and_verifies() {
+    let (r, dir) = folder_rig();
+    r.b.handle("find report files", Source::Voice);
+    let h = answer_review(&r, true);
+    let o = r.b.handle("delete result 1", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(!dir.path().join("report.pdf").exists());
+}
+
+#[test]
+fn routines_are_saved_after_review_and_run_by_name() {
+    let r = rig(&[("app", "calculator"), ("app", "edge")]);
+    let h = answer_review(&r, true);
+    let o = r.b.handle("When I say work mode, open Calculator and Edge", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.b.list_routines()[0].name, "work mode");
+    let o = r.b.handle("start work mode", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.starts_with("Routine \"work mode\" done."), "{}", o.reply);
+    assert_eq!(r.d.called("launch calculator"), 1);
+    assert_eq!(r.d.called("launch edge"), 1);
+    // A routine can't expand its own permissions.
+    r.b.set_grant("app", "edge", false).unwrap();
+    let o = r.b.handle("start work mode", Source::Voice);
+    assert_eq!(o.label, Some("Partial"), "{}", o.reply);
+}
+
+#[test]
+fn deep_diagnostics_run_in_background_and_notify() {
+    let r = rig(&[("connector", "system")]);
+    let o = r.b.handle("why is my PC slow", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.contains("30 seconds"));
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(3) {
+        if r.ev.lock().iter().any(|e| matches!(e, BrokerEvent::Notify { title, .. } if title == "PC check finished")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let notes: Vec<String> = r.ev.lock().iter().filter_map(|e| match e { BrokerEvent::Notify { body, .. } => Some(body.clone()), _ => None }).collect();
+    assert_eq!(notes.len(), 1, "one notice per event");
+    assert!(notes[0].contains("No GPU telemetry"), "never invents GPU numbers: {}", notes[0]);
+}
+
+#[test]
+fn web_open_needs_site_and_browser_grants() {
+    let r = rig(&[("app", "edge")]);
+    let o = r.b.handle("open github.com", Source::Voice);
+    assert!(o.reply.contains("not in your grants"), "{}", o.reply);
+    r.b.set_grant("site", "github.com", true).unwrap();
+    let o = r.b.handle("open github.com", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(r.d.calls.lock().iter().any(|c| c.contains("https://github.com")));
+}

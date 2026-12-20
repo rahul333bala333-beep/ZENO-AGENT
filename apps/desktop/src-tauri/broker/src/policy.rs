@@ -42,6 +42,7 @@ impl Grant {
             Scope::Folder(f) => self.scope_kind == "folder" && self.scope_value == *f,
             Scope::Site(s) => self.scope_kind == "site" && self.scope_value == *s,
             Scope::Connector(c) => self.scope_kind == "connector" && self.scope_value == *c,
+            Scope::Local => true,
         }
     }
 }
@@ -79,21 +80,28 @@ impl Policy {
         before != self.grants.len()
     }
     pub fn is_granted(&self, scope: &Scope, now: OffsetDateTime) -> bool {
-        self.grants.iter().any(|g| g.is_live(now) && g.covers(scope))
+        matches!(scope, Scope::Local) || self.grants.iter().any(|g| g.is_live(now) && g.covers(scope))
     }
 
     pub fn decide(&self, spec: &ToolSpec, confidence: f32, now: OffsetDateTime) -> Decision {
         if !self.is_granted(&spec.scope, now) {
             let what = match &spec.scope {
-                Scope::App(a) => match a.as_str() {
-                    "notepad" => "Notepad".to_string(),
-                    "calculator" => "Calculator".to_string(),
-                    "vscode" => "VS Code".to_string(),
-                    other => format!("The app \"{other}\""),
+                Scope::App(a) => match crate::adapters::desktop::app_by_id(a) {
+                    Some(spec) => spec.name.to_string(),
+                    None if a == "unapproved" => "That window's app".to_string(),
+                    None => format!("The app \"{a}\""),
                 },
                 Scope::Folder(f) => format!("The folder {f}"),
                 Scope::Site(s) => format!("The site {s}"),
-                Scope::Connector(c) => format!("The {c} connector"),
+                Scope::Connector(c) => match c.as_str() {
+                    "media" => "Media control".to_string(),
+                    "audio" => "Volume control".to_string(),
+                    "display" => "Brightness control".to_string(),
+                    "system" => "System diagnostics".to_string(),
+                    "screen_reading" => "Screen reading (OCR)".to_string(),
+                    other => format!("The {other} connector"),
+                },
+                Scope::Local => "ZENO".to_string(),
             };
             return Decision::Reject(format!(
                 "{what} is not in your grants. Allow it in Permissions to use it."

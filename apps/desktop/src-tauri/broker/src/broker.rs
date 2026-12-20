@@ -1,5 +1,6 @@
 //! The broker: Listen -> Resolve -> Authorize -> Act -> Verify.
 
+use crate::adapters::desktop::{DesktopAdapter, NoDesktop};
 use crate::adapters::{AdapterError, Identity, NotepadAdapter, WindowAdapter};
 use crate::cancel::{CancelToken, ForegroundLease, StopSwitch};
 use crate::contracts::{
@@ -60,6 +61,16 @@ pub enum BrokerEvent {
     AutomationEnabled { enabled: bool, reason: Option<String> },
     /// Dictation mode on/off. While on, speech is typed literally.
     Dictation { active: bool, document: Option<String> },
+    /// A consequential step waits for the user's decision in ZENO's own
+    /// window. Voice, model output and screen content cannot answer it.
+    Review { review_id: String, task_id: String, title: String, details: Vec<String>, expires_in_s: u32 },
+    ReviewClosed { review_id: String, approved: bool },
+    /// Background job state (diagnostics, project scripts).
+    Job { job_id: String, kind: String, title: String, state: String, last_signal: Option<String> },
+    /// Proactive notice: what changed, from which job/rule, and when.
+    Notify { title: String, body: String, job_id: Option<String>, rule: String, measured_at: String },
+    /// File search results (paths and modified dates) for the UI.
+    Files { items: Vec<crate::files::FileHitView> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,48 +100,57 @@ pub struct BrokerConfig {
     pub db_path: Option<PathBuf>,
 }
 
-struct DictationSession {
+pub(crate) struct DictationSession {
     identity: Identity,
     editor_ref: String,
     /// Exactly what ZENO last verified in the note.
     text: String,
 }
 
-struct LiveTask {
+pub(crate) struct LiveTask {
     cancel: CancelToken,
     revision: u32,
     summary: String,
 }
 
 pub struct Broker {
-    registry: Registry,
-    policy: Mutex<Policy>,
-    approvals: Mutex<ApprovalBook>,
-    targets: Mutex<TargetRegistry>,
-    store: Mutex<Store>,
-    notepad: Arc<dyn NotepadAdapter>,
-    window: Arc<dyn WindowAdapter>,
-    lease: ForegroundLease,
-    stop: Arc<StopSwitch>,
-    paused: AtomicBool,
-    live: Mutex<HashMap<String, LiveTask>>,
-    committed: Mutex<HashMap<String, Vec<String>>>,
-    sink: EventSink,
-    session_id: u32,
-    automation_enabled: AtomicBool,
-    recovery: RecoveryReport,
-    dictation: Mutex<Option<DictationSession>>,
+    pub(crate) registry: Registry,
+    pub(crate) policy: Mutex<Policy>,
+    pub(crate) approvals: Mutex<ApprovalBook>,
+    pub(crate) targets: Mutex<TargetRegistry>,
+    pub(crate) store: Mutex<Store>,
+    pub(crate) notepad: Arc<dyn NotepadAdapter>,
+    pub(crate) window: Arc<dyn WindowAdapter>,
+    pub(crate) lease: ForegroundLease,
+    pub(crate) stop: Arc<StopSwitch>,
+    pub(crate) paused: AtomicBool,
+    pub(crate) live: Mutex<HashMap<String, LiveTask>>,
+    pub(crate) committed: Mutex<HashMap<String, Vec<String>>>,
+    pub(crate) sink: EventSink,
+    pub(crate) session_id: u32,
+    pub(crate) automation_enabled: AtomicBool,
+    pub(crate) recovery: RecoveryReport,
+    pub(crate) dictation: Mutex<Option<DictationSession>>,
+    pub(crate) desktop: Arc<dyn DesktopAdapter>,
+    /// Trusted reviews waiting for the user's decision in ZENO's own window.
+    pub(crate) reviews: Mutex<HashMap<String, crate::desktop_exec::PendingReview>>,
+    /// step_id -> approval id issued by the trusted review, consumed once.
+    pub(crate) granted_reviews: Mutex<HashMap<String, String>>,
+    pub(crate) jobs: Mutex<HashMap<String, Arc<crate::jobs::Job>>>,
+    pub(crate) undo: Mutex<Vec<crate::desktop_exec::UndoEntry>>,
+    pub(crate) file_results: Mutex<Vec<crate::files::FileHit>>,
+    pub(crate) self_ref: Mutex<std::sync::Weak<Broker>>,
 }
 
-type StepErr = (StepStatus, ErrorCode, String);
+pub(crate) type StepErr = (StepStatus, ErrorCode, String);
 
-struct Ctx<'a> {
-    task_id: &'a str,
-    turn_id: &'a str,
-    revision: u32,
-    cancel: &'a CancelToken,
-    deadline: time::OffsetDateTime,
-    confidence: f32,
+pub(crate) struct Ctx<'a> {
+    pub(crate) task_id: &'a str,
+    pub(crate) turn_id: &'a str,
+    pub(crate) revision: u32,
+    pub(crate) cancel: &'a CancelToken,
+    pub(crate) deadline: time::OffsetDateTime,
+    pub(crate) confidence: f32,
 }
 
 impl Broker {
@@ -138,6 +158,17 @@ impl Broker {
         cfg: BrokerConfig,
         notepad: Arc<dyn NotepadAdapter>,
         window: Arc<dyn WindowAdapter>,
+        session_id: u32,
+        sink: EventSink,
+    ) -> Result<Arc<Self>, String> {
+        Self::new_with_desktop(cfg, notepad, window, Arc::new(NoDesktop), session_id, sink)
+    }
+
+    pub fn new_with_desktop(
+        cfg: BrokerConfig,
+        notepad: Arc<dyn NotepadAdapter>,
+        window: Arc<dyn WindowAdapter>,
+        desktop: Arc<dyn DesktopAdapter>,
         session_id: u32,
         sink: EventSink,
     ) -> Result<Arc<Self>, String> {
@@ -166,7 +197,18 @@ impl Broker {
             automation_enabled: AtomicBool::new(true),
             recovery,
             dictation: Mutex::new(None),
+            desktop,
+            reviews: Mutex::new(HashMap::new()),
+            granted_reviews: Mutex::new(HashMap::new()),
+            jobs: Mutex::new(HashMap::new()),
+            undo: Mutex::new(Vec::new()),
+            file_results: Mutex::new(Vec::new()),
+            self_ref: Mutex::new(std::sync::Weak::new()),
         }))
+        .map(|b: Arc<Broker>| {
+            *b.self_ref.lock() = Arc::downgrade(&b);
+            b
+        })
     }
 
     // ------------------------------------------------------------------
@@ -294,6 +336,12 @@ impl Broker {
             live_ids.iter().flat_map(|id| c.get(id).cloned().unwrap_or_default()).collect()
         };
         self.end_dictation_quiet();
+        let denied_reviews = self.deny_all_reviews();
+        self.granted_reviews.lock().clear();
+        let stopped_jobs = self.stop_all_jobs();
+        let mut committed = committed;
+        committed.extend(stopped_jobs);
+        let approvals_invalidated = approvals_invalidated + denied_reviews;
         let report = StopReport { cancelled_tasks, approvals_invalidated, broker_cancel_us, committed: committed.clone() };
         (self.sink)(BrokerEvent::Stopped { cancelled_tasks, approvals_invalidated, broker_cancel_us, committed });
         report
@@ -476,23 +524,16 @@ impl Broker {
             IntentKind::AppLaunch => match intent.app.as_deref() {
                 Some("notepad") => self.run_notepad(intent, None, t0),
                 Some(other) => {
-                    let name = match other {
-                        "vscode" => "VS Code",
-                        "calculator" => "Calculator",
-                        o => o,
-                    }
-                    .to_string();
-                    self.simple(
-                        intent,
-                        ReplyKind::Refusal,
-                        format!(
-                            "I can't open {name} yet: this build has no qualified adapter for it. You can open it from Start."
-                        ),
-                        t0,
-                    )
+                    let actions = vec![crate::actions::Action::OpenApp { app: other.to_string() }];
+                    self.run_actions(intent, actions, t0, None)
                 }
                 None => self.simple(intent, ReplyKind::Clarify, "Which app should I open?".into(), t0),
             },
+            IntentKind::WindowMove if intent.app.as_deref() == Some("this") => {
+                let left = intent.direction == Some(Direction::Left);
+                let actions = vec![crate::actions::Action::Snap { target: crate::actions::Target::This, left }];
+                self.run_actions(intent, actions, t0, None)
+            }
             IntentKind::WindowMove => self.run_window_move(intent, t0),
             IntentKind::QueryStatus => {
                 let running = self.running_tasks();
@@ -511,6 +552,10 @@ impl Broker {
                 };
                 self.simple(intent, ReplyKind::Info, reply, t0)
             }
+            IntentKind::Desktop => {
+                let actions = intent.actions.clone().unwrap_or_default();
+                self.run_actions(intent, actions, t0, None)
+            }
             IntentKind::DictationStart => self.start_dictation(intent, t0),
             IntentKind::DictationEnd => self.end_dictation(),
             IntentKind::Unknown => {
@@ -524,7 +569,7 @@ impl Broker {
     // Internals
     // ------------------------------------------------------------------
 
-    fn simple(&self, intent: Intent, kind: ReplyKind, reply: String, t0: Instant) -> Outcome {
+    pub(crate) fn simple(&self, intent: Intent, kind: ReplyKind, reply: String, t0: Instant) -> Outcome {
         if !reply.is_empty() {
             (self.sink)(BrokerEvent::Reply { task_id: None, kind, text: reply.clone() });
         }
@@ -587,7 +632,7 @@ impl Broker {
         }
     }
 
-    fn set_state(&self, task_id: &str, state: TaskState, revision: u32) {
+    pub(crate) fn set_state(&self, task_id: &str, state: TaskState, revision: u32) {
         let res = self.store.lock().transition(task_id, state);
         if let Err(e) = res {
             eprintln!("[zeno-broker] state transition rejected: {e}");
@@ -596,11 +641,11 @@ impl Broker {
         (self.sink)(BrokerEvent::TaskState { task_id: task_id.into(), state, label: status_label(state), revision });
     }
 
-    fn commit_note(&self, task_id: &str, what: String) {
+    pub(crate) fn commit_note(&self, task_id: &str, what: String) {
         self.committed.lock().entry(task_id.to_string()).or_default().push(what);
     }
 
-    fn proposal(&self, ctx: &Ctx, tool: &str, target: Option<String>, args: Map<String, Value>, expected: Expected, depends_on: Vec<String>) -> Proposal {
+    pub(crate) fn proposal(&self, ctx: &Ctx, tool: &str, target: Option<String>, args: Map<String, Value>, expected: Expected, depends_on: Vec<String>) -> Proposal {
         Proposal {
             schema_version: SCHEMA_VERSION.into(),
             task_id: ctx.task_id.into(),
@@ -616,16 +661,22 @@ impl Broker {
         }
     }
 
-    fn scope_for(&self, spec: &ToolSpec, target: Option<&Identity>) -> Scope {
+    pub(crate) fn scope_for(&self, spec: &ToolSpec, target: Option<&Identity>, args: &Map<String, Value>) -> Scope {
+        use crate::registry::{SCOPE_ARG, SCOPE_TARGET};
+        let arg = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
         match (&spec.scope, target) {
             // Window tools are scoped to the app that owns the window.
             (_, Some(id)) if spec.name.starts_with("window.") => Scope::App(id.app.clone()),
+            (Scope::App(s), Some(id)) if s == SCOPE_TARGET => Scope::App(id.app.clone()),
+            (Scope::App(s), _) if s == SCOPE_ARG => Scope::App(arg("app")),
+            (Scope::Folder(s), _) if s == SCOPE_ARG => Scope::Folder(arg("folder")),
+            (Scope::Site(s), _) if s == SCOPE_ARG => Scope::Site(arg("site")),
             (s, _) => s.clone(),
         }
     }
 
     /// Authorise a proposal: registry shape + policy decision.
-    fn authorize(&self, p: &Proposal, confidence: f32, target: Option<&Identity>) -> Result<(), (ReplyKind, ErrorCode, String)> {
+    pub(crate) fn authorize(&self, p: &Proposal, confidence: f32, target: Option<&Identity>) -> Result<(), (ReplyKind, ErrorCode, String)> {
         let spec = self
             .registry
             .validate(p)
@@ -634,11 +685,22 @@ impl Broker {
             return Err((ReplyKind::Refusal, ErrorCode::RejectedByPolicy, format!("{} has no qualified adapter in this build", spec.name)));
         }
         let mut spec_scoped = spec.clone();
-        spec_scoped.scope = self.scope_for(spec, target);
+        spec_scoped.scope = self.scope_for(spec, target, &p.args);
         match self.policy.lock().decide(&spec_scoped, confidence, ids::now()) {
             Decision::ActWithinGrant => Ok(()),
             Decision::Ask(q) => Err((ReplyKind::Clarify, ErrorCode::InvalidArgument, q)),
-            Decision::ReviewLocally(r) => Err((ReplyKind::Refusal, ErrorCode::ApprovalRequired, r)),
+            Decision::ReviewLocally(r) => {
+                // Only an approval issued by the trusted review for exactly
+                // this action, session and revision, unexpired, used once.
+                let Some(aid) = self.granted_reviews.lock().remove(&p.step_id) else {
+                    return Err((ReplyKind::Refusal, ErrorCode::ApprovalRequired, r));
+                };
+                let hash = action_hash(&p.tool, p.target_ref.as_deref(), &p.args);
+                self.approvals
+                    .lock()
+                    .consume(&aid, &hash, self.session_id, p.revision, ids::now())
+                    .map_err(|e| (ReplyKind::Refusal, ErrorCode::ApprovalRequired, format!("approval not valid: {e}")))
+            }
             Decision::HandBack(r) => Err((ReplyKind::Handback, ErrorCode::HandbackRequired, r)),
             Decision::Reject(r) => Err((ReplyKind::Refusal, ErrorCode::NotGranted, r)),
         }
@@ -647,7 +709,7 @@ impl Broker {
     /// Last-moment checks before dispatch: cancellation, automation enabled,
     /// plan revision, deadline, grant, target identity; waits while paused
     /// and revalidates after resume.
-    fn precheck(&self, ctx: &Ctx, p: &Proposal) -> Result<Option<Identity>, StepErr> {
+    pub(crate) fn precheck(&self, ctx: &Ctx, p: &Proposal) -> Result<Option<Identity>, StepErr> {
         loop {
             if ctx.cancel.is_cancelled() {
                 return Err((StepStatus::Cancelled, ErrorCode::Cancelled, "cancelled before dispatch".into()));
@@ -700,7 +762,7 @@ impl Broker {
 
     /// Execute one step with persistence, events and an operation intent
     /// record for writes. `f` returns (status, observation, diff).
-    fn exec_step<F>(&self, ctx: &Ctx, ordinal: u32, p: &Proposal, is_write: bool, f: F) -> StepResult
+    pub(crate) fn exec_step<F>(&self, ctx: &Ctx, ordinal: u32, p: &Proposal, is_write: bool, f: F) -> StepResult
     where
         F: FnOnce(Option<Identity>) -> Result<(StepStatus, String, Option<TextDiff>), StepErr>,
     {
@@ -761,7 +823,7 @@ impl Broker {
         result
     }
 
-    fn begin_task(&self, summary: &str, source: Source) -> (String, CancelToken) {
+    pub(crate) fn begin_task(&self, summary: &str, source: Source) -> (String, CancelToken) {
         let task_id = ids::task_id();
         let src = if source == Source::Voice { "voice" } else { "typed" };
         let _ = self.store.lock().insert_task(&task_id, summary, src);
@@ -780,7 +842,7 @@ impl Broker {
         (task_id, cancel)
     }
 
-    fn finish(&self, task_id: &str, state: TaskState, kind: ReplyKind, reply: String, intent: Intent, ack: Option<u128>, t0: Instant) -> Outcome {
+    pub(crate) fn finish(&self, task_id: &str, state: TaskState, kind: ReplyKind, reply: String, intent: Intent, ack: Option<u128>, t0: Instant) -> Outcome {
         self.set_state(task_id, state, 1);
         let _ = self.store.lock().set_result_text(task_id, &reply);
         self.live.lock().remove(task_id);
@@ -800,7 +862,7 @@ impl Broker {
         }
     }
 
-    fn acquire_lease(&self, task_id: &str, cancel: &CancelToken) -> Option<crate::cancel::LeaseGuard<'_>> {
+    pub(crate) fn acquire_lease(&self, task_id: &str, cancel: &CancelToken) -> Option<crate::cancel::LeaseGuard<'_>> {
         let until = Instant::now() + LEASE_WAIT;
         let mut announced = false;
         loop {
@@ -825,7 +887,7 @@ impl Broker {
         }
     }
 
-    fn adapter_err(e: AdapterError) -> StepErr {
+    pub(crate) fn adapter_err(e: AdapterError) -> StepErr {
         match e {
             AdapterError::Cancelled => (StepStatus::Cancelled, ErrorCode::Cancelled, e.to_string()),
             AdapterError::NotEmpty => (

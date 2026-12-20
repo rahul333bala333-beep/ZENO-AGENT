@@ -10,10 +10,16 @@
 //! from the target decides the outcome; "verified" is only reported on
 //! matching evidence.
 
+pub mod actions;
 pub mod adapters;
 pub mod broker;
 pub mod cancel;
 pub mod contracts;
+pub mod desktop_exec;
+pub mod files;
+pub mod jobs;
+pub mod fuzzy;
+pub mod keys;
 pub mod ids;
 pub mod parser;
 pub mod policy;

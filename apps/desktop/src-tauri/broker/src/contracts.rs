@@ -113,6 +113,7 @@ pub enum IntentKind {
     DictationStart,
     DictationEnd,
     QueryStatus,
+    Desktop,
     Unknown,
 }
 
@@ -175,4 +176,6 @@ pub struct Intent {
     pub confidence: f32,
     #[serde(default)]
     pub clarification: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<crate::actions::Action>>,
 }

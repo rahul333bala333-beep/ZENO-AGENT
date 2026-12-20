@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub const REGISTRY_VERSION: &str = "1.0.0";
+pub const REGISTRY_VERSION: &str = "1.1.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,6 +47,9 @@ pub enum TargetResolver {
     WindowRef,
     /// Requires an approved project alias resolved in a granted folder.
     ProjectAlias,
+    /// System-wide state (audio, media, brightness, diagnostics, files in
+    /// granted folders): no window is targeted.
+    NoTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -56,7 +59,15 @@ pub enum Scope {
     Folder(String),
     Site(String),
     Connector(String),
+    /// ZENO's own data (routines, jobs, undo records). Always in scope; the
+    /// risk level still applies.
+    Local,
 }
+
+/// Placeholder scopes resolved per proposal by the broker: the target
+/// window's app, or the `app` / `folder` / `site` argument.
+pub const SCOPE_TARGET: &str = "*target";
+pub const SCOPE_ARG: &str = "*arg";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +78,15 @@ pub enum Effect {
     MovesWindow,
     ReadsDocument,
     RunsProjectCode,
+    SendsInput,
+    ReadsScreen,
+    ChangesSystemSetting,
+    ReadsFiles,
+    CreatesFile,
+    MovesFiles,
+    RecyclesFiles,
+    OpensWebPage,
+    SavesRoutine,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -183,18 +203,25 @@ impl Registry {
             },
             ToolSpec {
                 name: "project.run_script",
-                version: "1.0.0",
-                args: vec![ArgSpec { name: "script", kind: s(128), required: true }],
-                target: TargetResolver::ProjectAlias,
+                version: "1.1.0",
+                args: vec![
+                    ArgSpec { name: "script", kind: s(64), required: true },
+                    ArgSpec { name: "folder", kind: s(260), required: true },
+                    ArgSpec { name: "project", kind: s(64), required: true },
+                    ArgSpec { name: "program", kind: s(260), required: true },
+                ],
+                target: TargetResolver::NoTarget,
                 risk: Risk::ReviewLocally,
-                scope: Scope::Folder("<approved project folder>".into()),
+                scope: Scope::Folder(SCOPE_ARG.into()),
                 timeout_ms: 600_000,
                 effects: vec![Effect::RunsProjectCode, Effect::LaunchesProcess],
-                evidence: "tracked child process + expected local address responds with project marker",
-                rollback: Some("stop only the process ZENO started"),
-                adapter_available: false,
+                evidence: "tracked child process; a printed local address must accept a connection before it is called ready",
+                rollback: Some("stop only the process tree ZENO started"),
+                adapter_available: true,
             },
         ];
+        let mut specs = specs;
+        specs.extend(desktop_tools());
         let mut tools = BTreeMap::new();
         for t in specs {
             tools.insert(t.name, t);
@@ -239,6 +266,11 @@ impl Registry {
                     return Err((ErrorCode::InvalidArgument, "this tool creates its own target".into()));
                 }
             }
+            TargetResolver::NoTarget => {
+                if p.target_ref.is_some() {
+                    return Err((ErrorCode::InvalidArgument, "this tool takes no target".into()));
+                }
+            }
             _ => {
                 if p.target_ref.is_none() {
                     return Err((ErrorCode::TargetStale, "a live target reference is required".into()));
@@ -247,6 +279,95 @@ impl Registry {
         }
         Ok(spec)
     }
+}
+
+/// Phase 3 desktop tools. Every one needs a grant (app, folder, site or
+/// connector) except `Local`; consequential ones need a trusted local review.
+fn desktop_tools() -> Vec<ToolSpec> {
+    use Effect::*;
+    let t = |name: &'static str,
+             args: Vec<ArgSpec>,
+             target: TargetResolver,
+             risk: Risk,
+             scope: Scope,
+             effects: Vec<Effect>,
+             evidence: &'static str,
+             rollback: Option<&'static str>| ToolSpec {
+        name,
+        version: "1.0.0",
+        args,
+        target,
+        risk,
+        scope,
+        timeout_ms: 15_000,
+        effects,
+        evidence,
+        rollback,
+        adapter_available: true,
+    };
+    let a = |name: &'static str, max: usize, required: bool| ArgSpec { name, kind: s(max), required };
+    let e = |name: &'static str, values: Vec<&'static str>| ArgSpec { name, kind: ArgKind::Enum { values }, required: true };
+    let app = || Scope::App(SCOPE_ARG.into());
+    let tgt = || Scope::App(SCOPE_TARGET.into());
+    let apps = vec!["notepad", "calculator", "explorer", "vscode", "antigravity", "edge", "chrome", "paint"];
+    vec![
+        t("app.open", vec![e("app", apps.clone()), a("arg", 1024, false)], TargetResolver::CreatesTarget, Risk::ActWithinGrant, app(), vec![LaunchesProcess, CreatesWindow],
+          "win32: a new top-level window of the approved app appears (or a browser window comes forward with a changed title) and is the foreground window", None),
+        t("app.focus", vec![], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![],
+          "win32: GetForegroundWindow equals the target window after the switch", None),
+        t("window.show", vec![e("cmd", vec!["minimize", "maximize", "restore"])], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![MovesWindow],
+          "win32: IsIconic / IsZoomed report the requested state", Some("restore the previous show state")),
+        t("window.place", vec![e("direction", vec!["left", "right"])], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![MovesWindow],
+          "win32: DWM frame bounds match the requested half of the work area", Some("restore previous window bounds if the window has not moved since")),
+        t("input.keys", vec![a("chord", 32, true)], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![SendsInput],
+          "win32: target is the foreground window immediately before and after SendInput; the app's response is not observed", None),
+        t("input.type", vec![a("text", 2000, true)], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![SendsInput],
+          "uia: focused element is an empty, non-password text field of the target; ValuePattern read-back equals the text", None),
+        t("ui.invoke", vec![a("name", 120, true)], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![SendsInput],
+          "uia: exactly one on-screen control has the name; its Invoke/Select/Toggle pattern call succeeded", None),
+        t("ui.scroll", vec![e("dir", vec!["up", "down", "left", "right"]), a("pages", 4, true)], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![SendsInput],
+          "uia: ScrollPattern position changed in the requested direction", None),
+        t("screen.describe", vec![], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![ReadsScreen],
+          "uia: window title, focused control and named on-screen controls of the approved window", None),
+        t("screen.ocr", vec![], TargetResolver::WindowRef, Risk::ActWithinGrant, Scope::Connector("screen_reading".into()), vec![ReadsScreen],
+          "Windows.Media.Ocr over the approved window's own pixels, in memory only", None),
+        t("media.control", vec![e("op", vec!["play", "pause", "toggle", "next", "previous", "stop"])], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("media".into()), vec![],
+          "GlobalSystemMediaTransportControls: the session's playback status or title changes as requested", None),
+        t("media.status", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("media".into()), vec![],
+          "GlobalSystemMediaTransportControls: current session, title and status", None),
+        t("audio.status", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("audio".into()), vec![],
+          "Core Audio: default output endpoint master level and mute", None),
+        t("audio.set", vec![a("volume", 3, false), a("mute", 5, false)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("audio".into()), vec![ChangesSystemSetting],
+          "Core Audio: master level / mute read back after the change", Some("restore the previous level or mute state if unchanged since")),
+        t("display.status", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("display".into()), vec![],
+          "WMI WmiMonitorBrightness: current panel brightness", None),
+        t("display.set", vec![a("brightness", 3, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("display".into()), vec![ChangesSystemSetting],
+          "WMI: panel brightness read back after WmiSetBrightness", Some("restore the previous brightness if unchanged since")),
+        t("system.status", vec![a("sample_ms", 6, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("system".into()), vec![],
+          "GetSystemTimes, process times, GlobalMemoryStatusEx, GetDiskFreeSpaceEx, GetSystemPowerStatus; GPU only from nvidia-smi", None),
+        t("files.find", vec![a("folder", 260, true), a("query", 120, false), a("ext", 120, false), a("period", 16, false)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![ReadsFiles],
+          "filesystem: entries inside the granted folder (links leaving it are skipped)", None),
+        t("files.open", vec![a("folder", 260, true), a("path", 1024, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![LaunchesProcess],
+          "shell: ShellExecute open of a document or folder inside the grant; the window that came forward is reported", None),
+        t("files.create_folder", vec![a("folder", 260, true), a("path", 1024, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![CreatesFile],
+          "filesystem: the new folder exists and did not exist before", Some("remove the folder if it is still empty")),
+        t("files.recycle", vec![a("folder", 260, true), a("paths", 8000, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Folder(SCOPE_ARG.into()), vec![RecyclesFiles],
+          "shell: SHFileOperation to the Recycle Bin; every source path is gone afterwards", Some("restore from the Recycle Bin (by the user)")),
+        t("files.move", vec![a("folder", 260, true), a("paths", 8000, true), a("dest", 1024, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Folder(SCOPE_ARG.into()), vec![MovesFiles],
+          "filesystem: each destination exists with the source size and the source is gone; collisions are refused", Some("move back if both locations are unchanged since")),
+        t("files.rename", vec![a("folder", 260, true), a("path", 1024, true), a("new_name", 255, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Folder(SCOPE_ARG.into()), vec![MovesFiles],
+          "filesystem: new name exists with the same size, old name is gone; collisions are refused", Some("rename back if unchanged since")),
+        t("web.open", vec![a("site", 253, true), a("url", 2048, true), e("app", vec!["edge", "chrome"])], TargetResolver::CreatesTarget, Risk::ActWithinGrant, Scope::Site(SCOPE_ARG.into()), vec![OpensWebPage, LaunchesProcess],
+          "win32: an approved browser window comes forward with a changed title; the address itself is not read", None),
+        t("project.open", vec![a("project", 64, true), a("folder", 260, true), e("app", vec!["vscode", "antigravity", "explorer"])], TargetResolver::CreatesTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![LaunchesProcess, CreatesWindow],
+          "win32: a new editor window appears whose title names the project folder", None),
+        t("job.stop", vec![a("job", 64, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
+          "win32: the process tree ZENO started has exited", None),
+        t("routine.save", vec![a("name", 64, true), a("steps", 4000, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Local, vec![SavesRoutine],
+          "sqlite: the routine row exists with the reviewed steps and a new version", Some("delete the routine in Automations")),
+        t("undo.apply", vec![a("what", 64, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
+          "the recorded after-state still holds before undoing; the before-state is read back afterwards", None),
+    ]
 }
 
 fn check_arg(a: &ArgSpec, v: &Value) -> Result<(), (ErrorCode, String)> {

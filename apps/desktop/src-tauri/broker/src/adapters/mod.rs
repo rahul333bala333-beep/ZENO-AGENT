@@ -5,8 +5,15 @@
 use crate::cancel::CancelToken;
 use serde::{Deserialize, Serialize};
 
+pub mod desktop;
 #[cfg(windows)]
 pub mod uia;
+#[cfg(windows)]
+pub mod win_ocr;
+#[cfg(windows)]
+pub mod win_system;
+#[cfg(windows)]
+pub mod windows_desktop;
 #[cfg(windows)]
 pub mod windows_notepad;
 #[cfg(windows)]
@@ -49,7 +56,7 @@ pub enum InsertMethod {
     SendInputUnicode,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,
@@ -106,6 +113,18 @@ pub trait WindowAdapter: Send + Sync {
     /// Returns (before, after) visible frame bounds.
     fn snap(&self, id: &Identity, left: bool, cancel: &CancelToken) -> Result<(Rect, Rect), AdapterError>;
     fn set_bounds(&self, id: &Identity, r: &Rect) -> Result<Rect, AdapterError>;
+}
+
+/// Desktop adapter for this build (approved apps, input, screen, system).
+pub fn platform_desktop() -> std::sync::Arc<dyn desktop::DesktopAdapter> {
+    #[cfg(windows)]
+    {
+        std::sync::Arc::new(windows_desktop::WinDesktop)
+    }
+    #[cfg(not(windows))]
+    {
+        std::sync::Arc::new(desktop::NoDesktop)
+    }
 }
 
 /// Current interactive session id of this process.

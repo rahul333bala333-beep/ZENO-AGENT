@@ -16,11 +16,38 @@ struct Migration {
     down: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    up: include_str!("../migrations/0001_init.up.sql"),
-    down: include_str!("../migrations/0001_init.down.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        up: include_str!("../migrations/0001_init.up.sql"),
+        down: include_str!("../migrations/0001_init.down.sql"),
+    },
+    Migration {
+        version: 2,
+        up: include_str!("../migrations/0002_routines_jobs.up.sql"),
+        down: include_str!("../migrations/0002_routines_jobs.down.sql"),
+    },
+];
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RoutineRow {
+    pub name: String,
+    pub version: i64,
+    pub steps_json: String,
+    pub active: bool,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct JobRow {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub state: String,
+    pub last_signal: Option<String>,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -118,6 +145,73 @@ impl Store {
             tx.commit()?;
         }
         Ok(())
+    }
+
+    // ---------- routines ----------
+
+    /// Save a routine; a changed routine gets a new version.
+    pub fn save_routine(&self, name: &str, steps_json: &str) -> Result<i64, StoreError> {
+        let now = ids::now_rfc3339();
+        let current: Option<(i64, String)> = self
+            .conn
+            .query_row("SELECT version, steps_json FROM routines WHERE name = ?1", params![name], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let version = match current {
+            Some((v, s)) if s == steps_json => return Ok(v),
+            Some((v, _)) => v + 1,
+            None => 1,
+        };
+        self.conn.execute(
+            "INSERT INTO routines(name, version, steps_json, active, created_at, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?4)
+             ON CONFLICT(name) DO UPDATE SET version = excluded.version, steps_json = excluded.steps_json, updated_at = excluded.updated_at",
+            params![name, version, steps_json, now],
+        )?;
+        Ok(version)
+    }
+
+    pub fn list_routines(&self) -> Result<Vec<RoutineRow>, StoreError> {
+        let mut st = self.conn.prepare("SELECT name, version, steps_json, active, updated_at FROM routines ORDER BY name")?;
+        let rows = st
+            .query_map([], |r| Ok(RoutineRow { name: r.get(0)?, version: r.get(1)?, steps_json: r.get(2)?, active: r.get::<_, i64>(3)? != 0, updated_at: r.get(4)? }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_routine_active(&self, name: &str, active: bool) -> Result<bool, StoreError> {
+        Ok(self.conn.execute("UPDATE routines SET active = ?2 WHERE name = ?1", params![name, active as i64])? > 0)
+    }
+
+    pub fn delete_routine(&self, name: &str) -> Result<bool, StoreError> {
+        Ok(self.conn.execute("DELETE FROM routines WHERE name = ?1", params![name])? > 0)
+    }
+
+    // ---------- jobs ----------
+
+    pub fn insert_job(&self, id: &str, task_id: Option<&str>, kind: &str, title: &str, deadline: Option<&str>) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO jobs(id, task_id, kind, title, deadline, state, started_at) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6)",
+            params![id, task_id, kind, title, deadline, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_job(&self, id: &str, state: &str, last_signal: Option<&str>) -> Result<(), StoreError> {
+        let ended = if state == "running" { None } else { Some(ids::now_rfc3339()) };
+        self.conn.execute(
+            "UPDATE jobs SET state = ?2, last_signal = COALESCE(?3, last_signal), ended_at = COALESCE(?4, ended_at) WHERE id = ?1",
+            params![id, state, last_signal, ended],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_jobs(&self, limit: usize) -> Result<Vec<JobRow>, StoreError> {
+        let mut st = self.conn.prepare("SELECT id, kind, title, state, last_signal, started_at, ended_at FROM jobs ORDER BY started_at DESC LIMIT ?1")?;
+        let rows = st
+            .query_map(params![limit as i64], |r| {
+                Ok(JobRow { id: r.get(0)?, kind: r.get(1)?, title: r.get(2)?, state: r.get(3)?, last_signal: r.get(4)?, started_at: r.get(5)?, ended_at: r.get(6)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     // ---------- tasks ----------
@@ -335,8 +429,14 @@ impl Store {
             "UPDATE intents SET state='unknown', resolved_at=?1 WHERE state='pending'",
             params![now_s],
         )?;
+        // Background jobs never resume on their own after a restart.
+        let _ = tx.execute(
+            "UPDATE jobs SET state='interrupted', ended_at=?1 WHERE state='running'",
+            params![now_s],
+        )?;
         let cutoff = ids::rfc3339(now - time::Duration::days(RETENTION_DAYS));
         let purged_tasks = tx.execute("DELETE FROM tasks WHERE started_at < ?1", params![cutoff])?;
+        let _ = tx.execute("DELETE FROM jobs WHERE started_at < ?1", params![cutoff])?;
         tx.commit()?;
         Ok(RecoveryReport { interrupted_tasks, unknown_intents, expired_grants, purged_tasks })
     }
@@ -355,11 +455,13 @@ mod tests {
     #[test]
     fn migrations_apply_and_reverse() {
         let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.schema_version().unwrap(), 2);
+        s.migrate_down(1).unwrap();
         assert_eq!(s.schema_version().unwrap(), 1);
         s.migrate_down(0).unwrap();
         assert_eq!(s.schema_version().unwrap(), 0);
         s.migrate_up().unwrap();
-        assert_eq!(s.schema_version().unwrap(), 1);
+        assert_eq!(s.schema_version().unwrap(), 2);
     }
 
     #[test]
@@ -420,6 +522,26 @@ mod tests {
         let rep = s.recover_on_start().unwrap();
         assert_eq!(rep.expired_grants, 1);
         assert_eq!(s.load_grants().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn routines_are_versioned_and_jobs_interrupted_on_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("z.db");
+        {
+            let s = Store::open(&p).unwrap();
+            assert_eq!(s.save_routine("work mode", "[1]").unwrap(), 1);
+            assert_eq!(s.save_routine("work mode", "[1]").unwrap(), 1, "unchanged keeps version");
+            assert_eq!(s.save_routine("work mode", "[1,2]").unwrap(), 2);
+            s.insert_job("job_1", None, "diagnostics", "Measure PC", None).unwrap();
+        }
+        let mut s = Store::open(&p).unwrap();
+        s.recover_on_start().unwrap();
+        assert_eq!(s.list_jobs(5).unwrap()[0].state, "interrupted");
+        assert_eq!(s.list_routines().unwrap()[0].version, 2);
+        assert!(s.delete_routine("work mode").unwrap());
+        s.migrate_down(1).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 1);
     }
 
     #[test]

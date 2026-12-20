@@ -5,19 +5,127 @@
   "description": "Output of the versioned intent parser (deterministic local parser or schema-constrained model). An intent is a request, never an authorization.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "parser", "parser_version", "kind", "source", "confidence"],
+  "required": [
+    "schema_version",
+    "parser",
+    "parser_version",
+    "kind",
+    "source",
+    "confidence"
+  ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
-    "parser": { "enum": ["deterministic", "model"] },
-    "parser_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
-    "kind": { "enum": ["notepad_type", "app_launch", "window_move", "control", "dictation_start", "dictation_end", "query_status", "unknown"] },
-    "source": { "enum": ["typed", "voice"] },
-    "language": { "enum": ["en", "ta", "ta-en", "unknown"] },
-    "app": { "type": ["string", "null"], "maxLength": 64 },
-    "text": { "type": ["string", "null"], "maxLength": 10000 },
-    "control": { "type": ["string", "null"], "enum": [null, "stop", "stop_everything", "quiet", "pause", "resume", "cancel", "forget_session"] },
-    "direction": { "type": ["string", "null"], "enum": [null, "left", "right"] },
-    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
-    "clarification": { "type": ["string", "null"], "maxLength": 500 }
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "parser": {
+      "enum": [
+        "deterministic",
+        "model"
+      ]
+    },
+    "parser_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "kind": {
+      "enum": [
+        "notepad_type",
+        "app_launch",
+        "window_move",
+        "control",
+        "dictation_start",
+        "dictation_end",
+        "query_status",
+        "desktop",
+        "unknown"
+      ]
+    },
+    "source": {
+      "enum": [
+        "typed",
+        "voice"
+      ]
+    },
+    "language": {
+      "enum": [
+        "en",
+        "ta",
+        "ta-en",
+        "unknown"
+      ]
+    },
+    "app": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 10000
+    },
+    "control": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        null,
+        "stop",
+        "stop_everything",
+        "quiet",
+        "pause",
+        "resume",
+        "cancel",
+        "forget_session"
+      ]
+    },
+    "direction": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        null,
+        "left",
+        "right"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "clarification": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 500
+    },
+    "actions": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "maxLength": 32
+          }
+        }
+      },
+      "description": "Desktop steps for kind=desktop, in order. Each is validated again by the broker's tool registry and policy before it runs."
+    }
   }
 }

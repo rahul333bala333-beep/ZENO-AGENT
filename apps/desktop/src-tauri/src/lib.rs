@@ -542,7 +542,7 @@ pub fn run() {
                 let _ = emit_handle.emit("zeno://event", &e);
             });
             let (np, win) = adapters::platform_adapters();
-            let broker = Broker::new(BrokerConfig { db_path: Some(db_path.clone()) }, np, win, adapters::current_session_id(), sink)
+            let broker = Broker::new_with_desktop(BrokerConfig { db_path: Some(db_path.clone()) }, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink)
                 .map_err(|e| format!("broker: {e}"))?;
 
             let accel = broker

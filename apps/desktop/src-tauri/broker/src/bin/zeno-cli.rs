@@ -31,15 +31,20 @@ struct Args {
     report: Option<String>,
     text: Option<String>,
     quiet: bool,
+    scopes: Vec<String>,
+    prefs: Vec<String>,
 }
 
 fn parse_args() -> Args {
     let mut it = std::env::args().skip(1);
     let cmd = it.next().unwrap_or_else(|| usage());
-    let mut a = Args { cmd, grants: vec![], voice: false, db: None, runs: 10, report: None, text: None, quiet: false };
+    let mut a = Args { cmd, grants: vec![], voice: false, db: None, runs: 10, report: None, text: None, quiet: false, scopes: vec![], prefs: vec![] };
     while let Some(x) = it.next() {
         match x.as_str() {
             "--grant" => a.grants.push(it.next().unwrap_or_else(|| usage())),
+            // kind:value, e.g. connector:audio, folder:C:\path, site:example.com
+            "--allow" => a.scopes.push(it.next().unwrap_or_else(|| usage())),
+            "--pref" => a.prefs.push(it.next().unwrap_or_else(|| usage())),
             "--voice" => a.voice = true,
             "--quiet" => a.quiet = true,
             "--db" => a.db = Some(it.next().unwrap_or_else(|| usage())),
@@ -70,9 +75,17 @@ fn make_broker(a: &Args) -> Arc<Broker> {
     });
     let (np, win) = adapters::platform_adapters();
     let cfg = BrokerConfig { db_path: a.db.clone().map(Into::into) };
-    let b = Broker::new(cfg, np, win, adapters::current_session_id(), sink).expect("broker");
+    let b = Broker::new_with_desktop(cfg, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink).expect("broker");
     for g in &a.grants {
         b.set_grant("app", g, true).expect("grant");
+    }
+    for p in &a.prefs {
+        let (k, v) = p.split_once('=').unwrap_or_else(|| usage());
+        b.set_preference(k, v).expect("preference");
+    }
+    for sc in &a.scopes {
+        let (k, v) = sc.split_once(':').unwrap_or_else(|| usage());
+        b.set_grant(k, v, true).expect("grant");
     }
     b
 }
@@ -96,6 +109,20 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        "session" => {
+            // One command per stdin line, same broker (follow-ups, undo, results).
+            let b = make_broker(&a);
+            use std::io::BufRead;
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let t = line.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                let o = b.handle(t, source);
+                println!(">>> {t}\n<<< [{}] {} (ack {} ms, total {} ms)", o.label.unwrap_or("-"), o.reply, o.ack_ms.unwrap_or(0), o.duration_ms);
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+        }
         "t01" => t01(&a),
         "stop-latency" => {
             let b = make_broker(&a);
@@ -110,6 +137,7 @@ fn main() {
             println!("{{\"stop_calls\":100,\"p50_us\":{},\"p95_us\":{}}}", samples[49].0, p95);
         }
         "inspect" => inspect(),
+        "probe" => probe(a.text.as_deref().unwrap_or("all")),
         _ => usage(),
     }
 }
@@ -172,5 +200,43 @@ fn t01(a: &Args) {
     }
     if pass != a.runs {
         std::process::exit(1);
+    }
+}
+
+/// Read-only live probes of the desktop adapter (no writes).
+fn probe(what: &str) {
+    use zeno_broker::cancel::CancelToken;
+    let d = adapters::platform_desktop();
+    let show = |label: &str, v: serde_json::Value| println!("{label}: {v}");
+    let all = what == "all";
+    if all || what == "fg" {
+        show("foreground", serde_json::to_value(d.foreground()).unwrap());
+    }
+    if all || what == "apps" {
+        for app in adapters::desktop::catalog() {
+            let installed = (app.exe)().iter().any(|p| p.is_file());
+            let wins: Vec<String> = d.windows_of(&app).into_iter().map(|w| w.title).collect();
+            println!("app {:<12} installed={installed} windows={wins:?}", app.id);
+        }
+    }
+    if all || what == "audio" {
+        show("audio", d.audio().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+    }
+    if all || what == "media" {
+        show("media", d.media().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+    }
+    if all || what == "brightness" {
+        show("brightness", d.brightness().map(|a| a.into()).unwrap_or_else(|e| e.to_string().into()));
+    }
+    if all || what == "sys" {
+        show("system", d.system_snapshot(1500, &CancelToken::detached()).map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+    }
+    if what == "describe" || what == "ocr" {
+        let Some(fg) = d.foreground() else { return };
+        if what == "describe" {
+            show("screen", d.describe(&fg.identity).map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+        } else {
+            show("ocr", d.ocr(&fg.identity).map(|t| t.into()).unwrap_or_else(|e| e.to_string().into()));
+        }
     }
 }

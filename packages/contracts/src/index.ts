@@ -67,7 +67,13 @@ export interface StepResult {
 
 export type IntentKind =
   | "notepad_type" | "app_launch" | "window_move" | "control"
-  | "dictation_start" | "dictation_end" | "query_status" | "unknown";
+  | "dictation_start" | "dictation_end" | "query_status" | "desktop" | "unknown";
+
+/** One desktop step (kind = "desktop"); see broker/src/actions.rs. */
+export interface DesktopAction {
+  action: string;
+  [field: string]: unknown;
+}
 
 export interface Intent {
   schema_version: typeof SCHEMA_VERSION;
@@ -82,6 +88,7 @@ export interface Intent {
   direction?: "left" | "right" | null;
   confidence: number;
   clarification?: string | null;
+  actions?: DesktopAction[] | null;
 }
 
 export type ReplyKind = "result" | "clarify" | "refusal" | "info" | "handback";

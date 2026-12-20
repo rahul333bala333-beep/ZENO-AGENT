@@ -38,6 +38,10 @@ impl CancelToken {
         let epoch_at_start = switch.epoch();
         CancelToken { own: Arc::new(AtomicBool::new(false)), switch, epoch_at_start }
     }
+    /// A token not tied to the global stop (callers that already checked it).
+    pub fn detached() -> Self {
+        Self::new(StopSwitch::new())
+    }
     pub fn cancel(&self) {
         self.own.store(true, Ordering::SeqCst);
     }
