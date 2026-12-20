@@ -4,6 +4,7 @@ import type { StatusLabel } from "@zeno/contracts";
 import { Robot } from "@/components/Robot";
 import { Waveform } from "@/components/Waveform";
 import { TaskCard } from "@/components/TaskCard";
+import { FileResults } from "@/components/Notices";
 import { Kbd } from "@/components/ui/primitives";
 import type { VoicePhase } from "@/hooks/useVoiceLoop";
 import { isBusy, onDevice, type RobotState, type UiState } from "@/lib/store";
@@ -53,6 +54,7 @@ export function AssistantView(props: {
   speechWarming: boolean;
   onToggleHandsFree: () => void;
   onEndDictation: () => void;
+  onCloseFiles: () => void;
   speechAvailable: boolean;
   speechReason: string | null;
   spokenReplies: boolean;
@@ -228,6 +230,8 @@ export function AssistantView(props: {
         {ui.task && (
           <TaskCard task={ui.task} busy={busy} paused={ui.paused} onPause={props.onPause} onResume={props.onResume} onStop={props.onStop} />
         )}
+
+        <FileResults files={ui.files} onClose={props.onCloseFiles} />
 
         {recent.length > 0 && (
           <div aria-live="polite" className="space-y-1.5 text-[15px]">

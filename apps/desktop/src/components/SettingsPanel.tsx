@@ -17,6 +17,9 @@ export interface Prefs {
   vocabulary: string;
   voice_name: string;
   overlay: "on" | "off";
+  project_aliases: string;
+  browser: string;
+  search_site: string;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -32,7 +35,64 @@ export const DEFAULT_PREFS: Prefs = {
   vocabulary: "",
   voice_name: "",
   overlay: "on",
+  project_aliases: "{}",
+  browser: "edge",
+  search_site: "duckduckgo.com",
 };
+
+function Projects({ value, onSave }: { value: string; onSave: (json: string) => void }) {
+  let map: Record<string, string> = {};
+  try {
+    map = JSON.parse(value || "{}");
+  } catch {
+    map = {};
+  }
+  const [name, setName] = useState("");
+  const [folder, setFolder] = useState("");
+  return (
+    <fieldset className="mb-5 rounded-xl border border-line p-3">
+      <legend className="px-1 text-sm font-semibold">Projects</legend>
+      <p className="mb-2 text-xs text-muted">
+        “Open Stayzy in VS Code”, “run dev in Stayzy”. The folder must also be allowed in Permissions. Names are matched even when
+        speech recognition spells them slightly differently.
+      </p>
+      <ul className="mb-2 space-y-1 text-sm">
+        {Object.entries(map).map(([n, f]) => (
+          <li key={n} className="flex items-center gap-2">
+            <span className="font-semibold">{n}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{f}</span>
+            <button
+              className="text-muted hover:text-text"
+              aria-label={`Remove project ${n}`}
+              onClick={() => {
+                const next = { ...map };
+                delete next[n];
+                onSave(JSON.stringify(next));
+              }}
+            >
+              ×
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Project name" className="h-9 w-28 rounded-lg border border-line-strong bg-bg px-2 text-sm" />
+        <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="D:\projects\stayzy" aria-label="Project folder" className="h-9 min-w-0 flex-1 rounded-lg border border-line-strong bg-bg px-2 font-mono text-xs" />
+        <Button
+          size="sm"
+          onClick={() => {
+            if (!name.trim() || !folder.trim()) return;
+            onSave(JSON.stringify({ ...map, [name.trim()]: folder.trim() }));
+            setName("");
+            setFolder("");
+          }}
+        >
+          Add
+        </Button>
+      </div>
+    </fieldset>
+  );
+}
 
 export function SettingsPanel({ prefs, onChange, onClose }: { prefs: Prefs; onChange: (p: Prefs) => void; onClose: () => void }) {
   const [shortcut, setShortcut] = useState(prefs.stop_shortcut);
@@ -148,6 +208,28 @@ export function SettingsPanel({ prefs, onChange, onClose }: { prefs: Prefs; onCh
               </option>
             ))}
           </select>
+        </fieldset>
+
+        <Projects value={prefs.project_aliases} onSave={(json) => set("project_aliases", json)} />
+
+        <fieldset className="mb-5">
+          <legend className="mb-2 text-sm font-semibold">Web</legend>
+          <label className="mr-3 text-sm">
+            Browser{" "}
+            <select value={prefs.browser} onChange={(e) => set("browser", e.target.value)} className="ml-1 h-9 rounded-lg border border-line-strong bg-bg px-2">
+              <option value="edge">Microsoft Edge</option>
+              <option value="chrome">Google Chrome</option>
+            </select>
+          </label>
+          <label className="text-sm">
+            Search with{" "}
+            <select value={prefs.search_site} onChange={(e) => set("search_site", e.target.value)} className="ml-1 h-9 rounded-lg border border-line-strong bg-bg px-2">
+              <option value="duckduckgo.com">DuckDuckGo</option>
+              <option value="bing.com">Bing</option>
+              <option value="google.com">Google</option>
+            </select>
+          </label>
+          <p className="mt-1 text-xs text-muted">The browser and the search site must also be allowed in Permissions.</p>
         </fieldset>
 
         <div className="mb-5 flex items-center justify-between">

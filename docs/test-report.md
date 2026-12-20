@@ -1,5 +1,64 @@
 # Test report: build 0.1.0-dev (unsigned, not released)
 
+## Run of 2026-12-21 (commits 0b83ad7, c0c8568 and the Phase 3 UI commit)
+
+* OS: Windows 11 Home Single Language 22631 x64 · i5-12500H, 7.7 GB RAM · NVIDIA RTX 3050 Laptop GPU (4 GB, driver 621.14)
+* Speech: faster-whisper 1.1.1 `small` multilingual; CUDA float16 (cuBLAS 12.9, cuDNN 9.29 pip wheels) and CPU int8
+* Account: the developer's own interactive account. Live checks used a scratch folder in the session temp directory, the repository's `fixtures/stayzy`, example.com and Calculator. ZENO never closed user windows; the test windows it opened (Calculator, the Stayzy editor window) were closed afterwards by the tester. An example.com tab was left in the existing Edge window.
+
+### Automated suites (`scripts\test-all.ps1`): all pass
+
+| Suite | Result |
+|---|---|
+| Rust broker unit tests (parser, actions parser incl. Tanglish/Tamil script, numbers, fuzzy names, keys allow-list, catalog, files, jobs, registry, policy, approvals, store incl. migration 0002) | 70 / 70 |
+| Rust workflow tests, Notepad + dictation (test doubles) | 17 / 17 |
+| Rust desktop workflow tests (test double + real temp folders): multi-step, grants, "this" behind ZENO, unapproved window refused, allow-listed keys, no overwrite, risky controls, volume undo + conflict, brightness unsupported, files find/refine/open, programs never opened, rename/move with review approve/deny + undo, Stop denies a review, spoken "yes" cannot approve, recycle, routines save + run + grant re-check, 30 s diagnostics job with one notice, web grants | 17 / 17 |
+| Rust contract fixtures / utterance sets (EN 30, TA-EN 6) | 3 / 3, 2 / 2 |
+| Contracts JSON Schema (ajv) | 15 / 15 |
+| Desktop reducer + VAD (vitest) + `tsc` | 17 / 17, typecheck clean |
+| Python sidecar (pytest): protocol incl. audio_b64/mode/warm, in-memory WAV, keep-warm worker regression | 27 / 27 |
+
+### Speech performance (synthesized English, no microphone)
+
+| Measure | CPU int8 | GPU float16 |
+|---|---|---|
+| Model load / warm-up | 1.0 s / 3.0 s | 1.2 s / 1.8 s (first-ever CUDA load 30 s) |
+| Decode, warm, 12 clips × 3 | median 2.47–4.94 s, p95 2.7–5.2 s (CPU load varied) | median 260–310 ms, p95 315–540 ms |
+| Decode after 6 s idle, no keep-warm (pipe) | — | median 515, p95 614 ms |
+| Decode after 6 s idle, keep-warm while speaking (pipe) | — | **median 308, p95 387 ms** |
+| Speech end → transcript incl. 650 ms end-of-speech wait (pipe) | ≈ 3.1–5.6 s | **median 1010, p95 1088 ms** |
+| WER (same clips) | 1.7 % | 1.7 % |
+
+`docs/bench/*.json` hold the raw numbers. The acknowledgement target (p95 < 1.5 s) is met on GPU in the pipe test; the desktop app's own measurement with a real microphone (System › Voice latency) has **not** been recorded yet. Defects found and fixed: GPU chosen without cuBLAS (every decode failed); keep-warm worker never woke (blocked on its queue).
+
+### Live desktop checks (`zeno-cli session` against the real adapters)
+
+| Check | Result |
+|---|---|
+| Volume: read 68 %, set 60 %, undo → 68 % | ✔ verified read-backs. A test-script mistake then set 30 %; restored to 68 % and verified |
+| Brightness read | ✔ 100 % (WMI) |
+| Media status with no player | ✔ "Nothing is playing" (not faked) |
+| System status without / with grant | ✔ refused / CPU, memory, battery, RTX 3050 from nvidia-smi |
+| Open Calculator; click Seven, Plus, Five, Equals (UIA) | ✔ each control invoked once |
+| Describe screen; OCR | ✔ "Display is 12"; OCR read "12" |
+| Snap left + undo; minimize; restore | ✔ bounds / show-state read back |
+| "Press escape" with Calculator in front | ✔ display 12 → 0 |
+| "Open Calculator then switch to Notepad" (no Notepad window) | ✔ step 1 done, step 2 clarified, stopped |
+| Find PDFs, refine, create folder + undo (scratch folder) | ✔ |
+| Rename without a trusted review (CLI has no review UI) | ✔ review raised with exact paths, expired after 60 s, refused, file unchanged |
+| Open example.com (Edge + site grant) | ✔ window title named the site |
+| Open the Stayzy fixture in Antigravity | ✔ title "stayzy - Antigravity IDE" |
+| Overlay window | ✔ 414×126, visible, topmost, WS_EX_NOACTIVATE, tool window, not foreground |
+| Desktop app with hands-free on (tester's microphone) | Observed in Task history: two voice "open a new note" tasks verified, a voice "Open Calculator" refused (not granted), a "Zeno, open." that ran nothing. Transcript accuracy and latency of these were **not** recorded |
+
+### Pending (need a person or not implemented)
+
+T02 false triggers, T03 Tamil/Tanglish with a bilingual reviewer, real-microphone latency, the global stop during a live task, approving a review in the panel, live scroll/type-in-field/move/recycle/npm script, media control with a real player, brightness change. See `docs/STATUS.md`.
+
+---
+
+## Run of 2026-12-20 (earlier build)
+
 * Date: 2026-12-20
 * OS: Windows 11 Home Single Language, build 22631, x64
 * Hardware: 12th Gen Intel Core i5-12500H, 7.7 GB RAM

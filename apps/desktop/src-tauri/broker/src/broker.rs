@@ -228,25 +228,61 @@ impl Broker {
     }
 
     /// Change a grant. Only called from the trusted Permissions UI.
-    pub fn set_grant(&self, scope_kind: &str, scope_value: &str, allow: bool) -> Result<(), String> {
-        let valid_kind = matches!(scope_kind, "app" | "folder" | "site" | "connector");
-        if !valid_kind || scope_value.trim().is_empty() || scope_value.len() > 260 {
+    /// Known connector scopes (system-wide capabilities without a window).
+    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading"];
+
+    /// Normalise a grant value: canonical folder path, bare host for sites,
+    /// known connector or catalog app id. Unknown values fail closed.
+    pub fn normalize_scope(scope_kind: &str, scope_value: &str) -> Result<String, String> {
+        let v = scope_value.trim();
+        if v.is_empty() || v.len() > 260 {
             return Err("invalid grant scope".into());
         }
+        match scope_kind {
+            "app" => {
+                let id = v.to_ascii_lowercase();
+                crate::adapters::desktop::app_by_id(&id).map(|_| id).ok_or_else(|| format!("\"{v}\" is not an approved app"))
+            }
+            "connector" => {
+                let id = v.to_ascii_lowercase();
+                if Self::CONNECTORS.contains(&id.as_str()) {
+                    Ok(id)
+                } else {
+                    Err(format!("unknown connector \"{v}\""))
+                }
+            }
+            "folder" => crate::files::folder_key(std::path::Path::new(v)).ok_or_else(|| format!("the folder \"{v}\" doesn't exist")),
+            "site" => {
+                let h = v.trim_start_matches("https://").trim_start_matches("http://").split(['/', '?', '#']).next().unwrap_or("").to_ascii_lowercase();
+                let h = h.trim_start_matches("www.").to_string();
+                if h.contains('.') && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+                    Ok(h)
+                } else {
+                    Err(format!("\"{v}\" is not a site address"))
+                }
+            }
+            _ => Err("invalid grant scope".into()),
+        }
+    }
+
+    /// Change a grant. Only called from the trusted Permissions UI.
+    pub fn set_grant(&self, scope_kind: &str, scope_value: &str, allow: bool) -> Result<(), String> {
+        let value = match Self::normalize_scope(scope_kind, scope_value) {
+            Ok(v) => v,
+            // Revoking a folder that no longer exists must still work.
+            Err(_) if !allow => scope_value.trim().to_ascii_lowercase(),
+            Err(e) => return Err(e),
+        };
         if allow {
-            let g = Grant {
-                id: ids::new_id("grant"),
-                scope_kind: scope_kind.into(),
-                scope_value: scope_value.trim().to_ascii_lowercase(),
-                expires_at: None,
-            };
+            let g = Grant { id: ids::new_id("grant"), scope_kind: scope_kind.into(), scope_value: value, expires_at: None };
             self.store.lock().upsert_grant(&g).map_err(|e| e.to_string())?;
             self.policy.lock().add(g);
         } else {
-            self.store.lock().delete_grant(scope_kind, scope_value).map_err(|e| e.to_string())?;
-            self.policy.lock().revoke(scope_kind, scope_value);
-            // Revoking a grant invalidates pending approvals.
+            self.store.lock().delete_grant(scope_kind, &value).map_err(|e| e.to_string())?;
+            self.policy.lock().revoke(scope_kind, &value);
+            // Revoking a grant invalidates pending approvals and reviews.
             self.approvals.lock().invalidate_all();
+            self.deny_all_reviews();
         }
         Ok(())
     }
@@ -286,6 +322,9 @@ impl Broker {
             "voice_name",
             "overlay",
             "project_aliases",
+            "browser",
+            "search_site",
+            "notifications",
         ];
         if !ALLOWED.contains(&key) || value.len() > 200 {
             return Err("unknown or invalid preference".into());

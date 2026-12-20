@@ -191,3 +191,6 @@ textarea {
 }
 
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+/* Overlay window: the whole window is the panel. */
+.overlay-root, .overlay-root body, .overlay-root #root { height: 100%; overflow: hidden; background: var(--bg); }

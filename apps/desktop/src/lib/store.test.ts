@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialState, isBusy, onDevice, reduce, statusLabel, type UiState } from "./store";
+import { initialState, isBusy, onDevice, reduce, robotState, statusLabel, type UiState } from "./store";
 import type { BrokerEvent } from "@zeno/contracts";
 
 const T = "task_0123456789abcdef0123456789abcdef";
@@ -55,5 +55,39 @@ describe("ui reducer", () => {
       result: { schema_version: "1.0.0", task_id: T, step_id: "s", operation_id: "o", status: "verified", observation: "", error_code: null, timestamp: "" },
     });
     expect(Object.keys(s.task!.steps)).toHaveLength(0);
+  });
+
+  it("tracks a trusted review until it closes, and Stop clears it", () => {
+    let s = ev(initialState, { type: "review", review_id: "rev_1", task_id: T, title: "Rename?", details: ["a -> b"], expires_in_s: 60 }, 1000);
+    expect(s.review?.expiresAt).toBe(61000);
+    s = ev(s, { type: "review_closed", review_id: "rev_other", approved: false });
+    expect(s.review).not.toBeNull();
+    s = ev(s, { type: "review_closed", review_id: "rev_1", approved: true });
+    expect(s.review).toBeNull();
+    s = ev(s, { type: "review", review_id: "rev_2", task_id: T, title: "Delete?", details: [], expires_in_s: 60 });
+    s = ev(s, { type: "stopped", cancelled_tasks: 1, approvals_invalidated: 1, broker_cancel_us: 1, committed: [] });
+    expect(s.review).toBeNull();
+  });
+
+  it("shows one notice per event and groups repeats", () => {
+    const n = { type: "notify", title: "Server ready", body: "x is ready", job_id: "j", rule: "r", measured_at: "" } as const;
+    let s = ev(initialState, n, 1000);
+    s = ev(s, n, 2000);
+    expect(s.notices).toHaveLength(1);
+    s = reduce(s, { type: "dismiss_notice", id: s.notices[0].id });
+    expect(s.notices).toHaveLength(0);
+  });
+
+  it("robot states follow the real pipeline", () => {
+    expect(robotState(initialState)).toBe("idle");
+    let s = reduce(initialState, { type: "mic", mic: "listening" });
+    expect(robotState(s)).toBe("listening");
+    s = reduce(s, { type: "mic", mic: "off" });
+    s = ev(s, { type: "task_state", task_id: T, state: "planning", label: "Planning", revision: 1 });
+    expect(robotState(s)).toBe("thinking");
+    s = ev(s, { type: "task_state", task_id: T, state: "executing", label: "Acting", revision: 1 });
+    expect(robotState(s)).toBe("executing");
+    s = reduce(s, { type: "speaking", speaking: true });
+    expect(robotState(s)).toBe("speaking");
   });
 });

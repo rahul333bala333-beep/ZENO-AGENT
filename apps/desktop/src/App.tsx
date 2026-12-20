@@ -12,6 +12,9 @@ import { inTauri, onBrokerEvent, onHeard, onNavigate, onSpeechStatus, zeno } fro
 import { quiet, speak, spokenForm } from "@/lib/speech";
 import { useMic } from "@/hooks/useMic";
 import { useVoiceLoop } from "@/hooks/useVoiceLoop";
+import { ReviewPanel } from "@/components/ReviewPanel";
+import { Notices } from "@/components/Notices";
+import { emitOverlayState } from "@/lib/zeno";
 
 export default function App() {
   const [ui, dispatch] = useReducer(reduce, initialState);
@@ -112,6 +115,40 @@ export default function App() {
 
   const label = statusLabel(ui, now);
 
+  // Compact overlay: only while ZENO works, listens or waits for a review and
+  // the main window is not in front. It never takes focus.
+  const [mainFocused, setMainFocused] = useState(document.hasFocus());
+  useEffect(() => {
+    const on = () => setMainFocused(true);
+    const off = () => setMainFocused(false);
+    window.addEventListener("focus", on);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("focus", on);
+      window.removeEventListener("blur", off);
+    };
+  }, []);
+  const busy = isBusy(ui);
+  const listening = ui.mic === "listening" || ui.mic === "armed";
+  const overlayWanted = inTauri && prefs.overlay === "on" && !mainFocused && (busy || !!ui.review || listening || ui.speaking);
+  useEffect(() => {
+    void zeno.overlay(overlayWanted).catch(() => {});
+  }, [overlayWanted]);
+  const currentStep = ui.task ? ui.task.plan.find((p) => !ui.task!.steps[p.ordinal])?.summary ?? ui.task.plan.at(-1)?.summary ?? null : null;
+  useEffect(() => {
+    if (!overlayWanted) return;
+    void emitOverlayState({
+      label,
+      robot: robotState(ui),
+      step: busy ? currentStep : null,
+      app: ui.task?.target?.app ?? null,
+      paused: ui.paused,
+      busy,
+      review: ui.review?.title ?? null,
+      listening,
+    }).catch(() => {});
+  }, [overlayWanted, label, ui, busy, currentStep, listening]);
+
   const stop = useCallback(async () => {
     voiceRef.current.stopVoice();
     if (prefsRef.current.hands_free === "on") {
@@ -191,6 +228,7 @@ export default function App() {
             void zeno.setPref("hands_free", next).catch(() => {});
           }}
           onEndDictation={() => void zeno.endDictation().catch(() => {})}
+          onCloseFiles={() => dispatch({ type: "clear_files" })}
           speechAvailable={!!status?.speech.available}
           speechReason={status?.speech.reason ?? null}
           spokenReplies={prefs.reply_style !== "silent"}
@@ -212,10 +250,20 @@ export default function App() {
         />
       )}
       {view === "history" && <HistoryView refreshKey={refreshKey} />}
-      {view === "automations" && <AutomationsView />}
+      {view === "automations" && <AutomationsView liveJobs={ui.jobs} refreshKey={refreshKey} />}
       {view === "system" && <SystemView status={status} refreshKey={refreshKey} />}
       {view === "permissions" && <PermissionsView onChanged={refreshStatus} />}
       {settings && <SettingsPanel prefs={prefs} onChange={setPrefs} onClose={() => setSettings(false)} />}
+      <Notices notices={ui.notices} onDismiss={(id) => dispatch({ type: "dismiss_notice", id })} />
+      {ui.review && (
+        <ReviewPanel
+          review={ui.review}
+          onAnswer={(approve) => {
+            const id = ui.review!.id;
+            void zeno.resolveReview(id, approve).catch((e) => dispatch({ type: "local_reply", text: String(e), kind: "info", now: Date.now() }));
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 //! live in the broker crate; this layer wires it to the UI, the tray, the
 //! global stop shortcut and the speech sidecar.
 
+mod overlay;
 mod sidecar;
 
 use base64::Engine;
@@ -299,7 +300,77 @@ fn voice_prefetch(state: State<'_, AppState>, wav_base64: String, language: Stri
 
 /// Proper names Whisper should prefer: the user's vocabulary preference.
 fn vocabulary(b: &Arc<Broker>) -> String {
-    b.preferences().into_iter().find(|(k, _)| k == "vocabulary").map(|(_, v)| v).unwrap_or_default()
+    let prefs = b.preferences();
+    let mut words: Vec<String> = prefs.iter().find(|(k, _)| k == "vocabulary").map(|(_, v)| v.replace(',', " ")).into_iter().collect();
+    // Project names from Settings > Projects are proper names too.
+    if let Some((_, json)) = prefs.iter().find(|(k, _)| k == "project_aliases") {
+        if let Ok(serde_json::Value::Object(m)) = serde_json::from_str::<serde_json::Value>(json) {
+            words.extend(m.keys().cloned());
+        }
+    }
+    words.join(" ").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect()
+}
+
+/// Trusted review answer. Accepted only from ZENO's main window: the overlay,
+/// voice, model output and screen content can't approve anything.
+#[tauri::command]
+fn resolve_review(window: tauri::Window, state: State<'_, AppState>, review_id: String, approve: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("reviews can only be answered in ZENO's main window".into());
+    }
+    state.broker.resolve_review(&review_id, approve)
+}
+
+#[tauri::command]
+fn list_routines(state: State<'_, AppState>) -> Value {
+    json!(state.broker.list_routines())
+}
+
+/// Trusted UI only (Automations view).
+#[tauri::command]
+fn delete_routine(window: tauri::Window, state: State<'_, AppState>, name: String) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("only from the main window".into());
+    }
+    state.broker.delete_routine(&name)
+}
+
+#[tauri::command]
+fn set_routine_active(window: tauri::Window, state: State<'_, AppState>, name: String, active: bool) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("only from the main window".into());
+    }
+    state.broker.set_routine_active(&name, active)
+}
+
+#[tauri::command]
+fn list_jobs(state: State<'_, AppState>) -> Value {
+    json!(state.broker.list_jobs())
+}
+
+#[tauri::command]
+fn file_results(state: State<'_, AppState>) -> Value {
+    json!(state.broker.file_results())
+}
+
+#[tauri::command]
+fn catalog() -> Value {
+    let apps: Vec<Value> = zeno_broker::adapters::desktop::catalog()
+        .into_iter()
+        .map(|a| json!({"id": a.id, "name": a.name, "installed": (a.exe)().iter().any(|p| p.is_file()), "browser": a.browser}))
+        .collect();
+    json!({"apps": apps, "connectors": Broker::CONNECTORS})
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle) {
+    show_main(&app);
+}
+
+/// Show or hide the compact overlay without taking focus from the app in front.
+#[tauri::command]
+fn overlay_visible(app: AppHandle, show: bool) {
+    overlay::set_visible(&app, show);
 }
 
 #[tauri::command]
@@ -510,6 +581,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -540,6 +612,23 @@ pub fn run() {
             let emit_handle = handle.clone();
             let sink: zeno_broker::EventSink = Arc::new(move |e: BrokerEvent| {
                 let _ = emit_handle.emit("zeno://event", &e);
+                match &e {
+                    // Proactive notices also go to Windows notifications; they
+                    // never take focus.
+                    BrokerEvent::Notify { title, body, .. } => {
+                        use tauri_plugin_notification::NotificationExt;
+                        let _ = emit_handle.notification().builder().title(title).body(body).show();
+                    }
+                    // A review needs the user: flash ZENO in the taskbar and
+                    // show the overlay (no focus change).
+                    BrokerEvent::Review { .. } => {
+                        if let Some(w) = emit_handle.get_webview_window("main") {
+                            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+                        }
+                        overlay::set_visible(&emit_handle, true);
+                    }
+                    _ => {}
+                }
             });
             let (np, win) = adapters::platform_adapters();
             let broker = Broker::new_with_desktop(BrokerConfig { db_path: Some(db_path.clone()) }, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink)
@@ -582,6 +671,7 @@ pub fn run() {
             });
 
             build_tray(&handle)?;
+            overlay::create(&handle);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -613,7 +703,16 @@ pub fn run() {
             end_dictation,
             dictate_typed,
             voice_keep_warm,
-            voice_prefetch
+            voice_prefetch,
+            resolve_review,
+            list_routines,
+            delete_routine,
+            set_routine_active,
+            list_jobs,
+            file_results,
+            catalog,
+            overlay_visible,
+            show_main_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

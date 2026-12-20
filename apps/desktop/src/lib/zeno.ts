@@ -1,6 +1,6 @@
 // Typed bridge to the Rust broker. In a plain browser (no Tauri) every call
 // rejects: the UI shows "broker not connected" instead of faking results.
-import type { AppStatus, BrokerEvent, Grant, Outcome, SpeechStatus, StepRow, TaskRow, ToolSpecView } from "@zeno/contracts";
+import type { AppStatus, BrokerEvent, Catalog, FileHit, Grant, JobRow, Outcome, RoutineRow, SpeechStatus, StepRow, TaskRow, ToolSpecView } from "@zeno/contracts";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -63,6 +63,15 @@ export const zeno = {
   setPref: (key: string, value: string) => call<void>("set_preference", { key, value }),
   exportMemory: () => call<unknown>("export_memory"),
   setStopShortcut: (accel: string) => call<void>("set_stop_shortcut", { accel }),
+  resolveReview: (reviewId: string, approve: boolean) => call<void>("resolve_review", { reviewId, approve }),
+  routines: () => call<RoutineRow[]>("list_routines"),
+  deleteRoutine: (name: string) => call<boolean>("delete_routine", { name }),
+  setRoutineActive: (name: string, active: boolean) => call<boolean>("set_routine_active", { name, active }),
+  jobs: () => call<JobRow[]>("list_jobs"),
+  fileResults: () => call<FileHit[]>("file_results"),
+  catalog: () => call<Catalog>("catalog"),
+  overlay: (show: boolean) => call<void>("overlay_visible", { show }),
+  showMain: () => call<void>("show_main_window"),
 };
 
 export async function onBrokerEvent(cb: (e: BrokerEvent) => void): Promise<() => void> {
@@ -96,4 +105,28 @@ export async function windowAction(a: "minimize" | "maximize" | "close") {
   if (a === "minimize") await w.minimize();
   else if (a === "maximize") await w.toggleMaximize();
   else await w.close();
+}
+
+/** Compact status the main window shares with the overlay window. */
+export interface OverlayState {
+  label: string;
+  robot: string;
+  step: string | null;
+  app: string | null;
+  paused: boolean;
+  busy: boolean;
+  review: string | null;
+  listening: boolean;
+}
+
+export async function emitOverlayState(s: OverlayState) {
+  if (!inTauri) return;
+  const { emitTo } = await import("@tauri-apps/api/event");
+  await emitTo("overlay", "zeno://overlay-state", s);
+}
+
+export async function onOverlayState(cb: (s: OverlayState) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+  return getCurrentWebviewWindow().listen<OverlayState>("zeno://overlay-state", (e) => cb(e.payload));
 }

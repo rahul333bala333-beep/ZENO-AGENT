@@ -111,7 +111,44 @@ export type BrokerEvent =
   | { type: "quiet" }
   | { type: "target"; task_id: string; app: string; document: string; kind: "editor" | "window" }
   | { type: "automation_enabled"; enabled: boolean; reason: string | null }
-  | { type: "dictation"; active: boolean; document: string | null };
+  | { type: "dictation"; active: boolean; document: string | null }
+  | { type: "review"; review_id: string; task_id: string; title: string; details: string[]; expires_in_s: number }
+  | { type: "review_closed"; review_id: string; approved: boolean }
+  | { type: "job"; job_id: string; kind: string; title: string; state: string; last_signal: string | null }
+  | { type: "notify"; title: string; body: string; job_id: string | null; rule: string; measured_at: string }
+  | { type: "files"; items: FileHit[] };
+
+export interface FileHit {
+  index: number;
+  name: string;
+  path: string;
+  modified: string;
+  size_kb: number;
+  is_dir: boolean;
+}
+
+export interface RoutineRow {
+  name: string;
+  version: number;
+  steps_json: string;
+  active: boolean;
+  updated_at: string;
+}
+
+export interface JobRow {
+  id: string;
+  kind: string;
+  title: string;
+  state: string;
+  last_signal: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface Catalog {
+  apps: { id: string; name: string; installed: boolean; browser: boolean }[];
+  connectors: string[];
+}
 
 export interface Outcome {
   task_id: string | null;

@@ -32,10 +32,17 @@ Stop at any time: **Esc** (window in focus), **Ctrl+Alt+Q** (global, configurabl
 ## Voice (local speech)
 
 ```powershell
-.\scripts\setup-assistant.ps1 -DownloadModel
+.\scripts\setup-assistant.ps1 -DownloadModel -Gpu
 ```
 
-This creates `workers\assistant\.venv`, installs `faster-whisper==1.1.1` and downloads the multilingual `small` model (~480 MB) to `%LOCALAPPDATA%\ZENO\models`. That is the only network step. Add `-Model base` (~145 MB, faster, weaker for Tamil) on a slow connection. Run it from a normal PowerShell window. Restart ZENO and the mic button turns gold. Click the mic (or press **Ctrl+Space** in the window), speak, then click again to send.
+`-Gpu` adds NVIDIA's CUDA 12 cuBLAS and cuDNN 9 libraries (~1.1 GB) so an NVIDIA GPU decodes in ~0.3 s instead of ~2.5 s on the CPU; leave it out on PCs without one. This creates `workers\assistant\.venv`, installs `faster-whisper==1.1.1` and downloads the multilingual `small` model (~480 MB) to `%LOCALAPPDATA%\ZENO\models`. That is the only network step. Add `-Model base` (~145 MB, faster, weaker for Tamil) on a slow connection. Run it from a normal PowerShell window. Restart ZENO and the mic button turns gold once the model has loaded (System shows the device). Click the mic (or press **Ctrl+Space** in the window) and speak: ZENO stops listening by itself after a short pause, and listens for 8 more seconds for a follow-up. **Hands-free** (opt-in, experimental) listens for "Hey Zeno". **Start dictation** types what you say literally until "Zeno, end dictation". System › Voice latency shows acknowledgement and transcription times for your own voice.
+
+Benchmarks (no microphone):
+
+```powershell
+workers\assistant\.venv\Scripts\python.exe tests\interactive\bench_speech.py --devices cuda,cpu
+workers\assistant\.venv\Scripts\python.exe tests\interactive\latency_pipe.py
+```
 
 Check the speech pipeline without a microphone (a local Windows voice speaks the command into a WAV file):
 
@@ -62,7 +69,13 @@ Broker harness without the UI:
 ```powershell
 cd apps\desktop\src-tauri
 cargo run -p zeno-broker --bin zeno-cli -- run --grant notepad "Open Notepad and type project review at four"
+cargo run -p zeno-broker --bin zeno-cli -- probe all
+"open calculator`nclick the seven button`nwhat's on my screen" | cargo run -q -p zeno-broker --bin zeno-cli -- session --grant calculator
 ```
+
+`probe` only reads (foreground window, approved apps, audio, media, brightness, system). `session` runs one command per line in one broker; grant capabilities, folders and sites with `--allow connector:audio`, `--allow folder:C:\path`, `--allow site:example.com`. The CLI has no review panel, so steps that need your review are refused after 60 s.
+
+What ZENO can do, with grants, policy and evidence per command: `docs/capabilities.md`.
 
 ## Recovery
 

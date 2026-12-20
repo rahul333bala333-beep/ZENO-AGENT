@@ -1,34 +1,81 @@
 # ZENO capabilities and permission matrix
 
-Every row is enforced by the broker's tool registry (`apps/desktop/src-tauri/broker/src/registry.rs`, v1.0.0). Anything not listed is refused (unknown tools fail closed).
+Every row is enforced by the broker's tool registry (`apps/desktop/src-tauri/broker/src/registry.rs`, **v1.1.0**). Anything not listed is refused (unknown tools fail closed). "Live ✔" means it was run against the real Windows adapter on the development PC (Windows 11 22631, i5-12500H, RTX 3050 Laptop) and the evidence column was read back; see `docs/test-report.md`. Workflow tests with test doubles check broker logic only and never qualify an adapter.
 
-| Command family | Example (typed or spoken) | Tool(s) | Required grant | Policy | Adapter | OS build tested | Evidence read back | Undo | Tested |
-|---|---|---|---|---|---|---|---|---|---|
-| New note with text | "Open Notepad and type project review at four" | notepad.open_new_document → insert_literal_text → verify_text → check_unsaved | app: notepad | Act within grant | UIA (ValuePattern; SendInput fallback with focus checks) | Win 11 22631, Store Notepad | new window absent before launch; editor empty + focused; exact text read-back; untitled + modified marker | none (note left unsaved, never closed) | Live ✔ (test-report T01 ×1); `broker_flow::first_demonstration_verified_once` |
-| New empty note | "Open Notepad", "Notepad open pannu" | notepad.open_new_document, check_unsaved | app: notepad | Act within grant | UIA | Win 11 22631 | as above | none | parser + workflow tests; live pending |
-| Follow-up window snap | "Move it left", "Idha left side-la vai", "Put that window on the left side" | window.snap | app owning the window | Act within grant | Win32 SetWindowPos + DWM frame bounds | — | visible frame within 8 px of the monitor work-area half | previous bounds recorded (undo command pending) | `followup_move_uses_last_verified_window`; live pending |
-| Stop | Esc, tray Stop, Ctrl+Alt+Q, "Zeno, stop", "Stop everything", "Cancel" | (broker control) | none | Always available | local | Win 11 22631 | stopped report: cancelled tasks, invalidated approvals, committed work | never reverses committed work | `stop_during_dispatch_*`, `spoken_stop_is_local_and_reserved` |
-| Pause / resume | "Pause", "Resume" | (broker control) | none | Always available | local | — | no step starts while paused; targets revalidated on resume | — | `pause_freezes_new_steps_until_resume` |
-| Quiet | "Quiet", "Stop speaking" | (UI) | none | Always available | local voice cancel | — | speech stops; tasks continue | — | reducer test |
-| Status | "What is still running?", "What did you finish?" | (broker query) | none | Read only | local | — | running list / last task state | — | utterance set |
-| Forget session | "Forget this session" | (broker control) | none | Always available | local | — | target refs + conversation cleared | — | workflow test |
-| Run project script | "Run it" (Stayzy dialogue) | project.run_script | folder grant | **Review locally** (voice cannot approve) | **not in this build** | — | tracked process + expected address with project marker | stop only the process ZENO started | approval logic unit tests only |
-| Dictation | "Start dictation" / "Zeno, end dictation" | — | — | — | **not in this build** | — | — | — | parser only |
-| Calculator, VS Code, browser, files, media, devices, power | e.g. "Open Calculator" | — | — | Refused with manual route | **not in this build** | — | — | — | `unknown_and_unsupported_requests_do_nothing` |
+Grants live in **Permissions**: apps, capabilities (connectors), folders and sites. Review-locally steps show a panel in ZENO's main window; only a click there approves (never voice, model output, screen content or the overlay), once, within 60 s, bound to the exact action, session and plan revision. Stop, a grant change or the 60 s timeout deny it.
+
+## Apps, windows and input
+
+| Command family | Examples (typed or spoken) | Tool | Grant | Policy | Evidence read back | Undo | Tested |
+|---|---|---|---|---|---|---|---|
+| New note with text | "Open Notepad and type project review at four" | notepad.* | app: notepad | Act | new window absent before launch; empty focused editor; exact read-back; unsaved | none (note left open, unsaved) | Live ✔ (T01 ×1, earlier build); workflow tests |
+| Dictation | "Start dictation" … "Zeno, end dictation" | notepad.append_literal_text | app: notepad | Act | document equals last verified text before the write; read-back equals it plus the new text | none | 3 workflow tests; live mic pending |
+| Open / switch app | "Open Calculator and switch back to Notepad", "Calculator open pannu", "notepad-ku po", "நோட்பேட் திற" | app.open, app.focus | app: \<id\> | Act | a new top-level window of the approved app appears and is the foreground window / the target is the foreground window | none | Live ✔ Calculator open & switch; workflow tests |
+| Minimize / maximize / restore | "Minimize Calculator", "Restore it" | window.show | app owning the window | Act | IsIconic / IsZoomed match | "undo that" restores the previous state if unchanged | Live ✔ |
+| Snap | "Snap this left", "Put the browser on the right", "Idha left side-la vai", "Move it left" | window.place / window.snap | app owning the window | Act | DWM frame within 8 px of the work-area half | "undo that" restores bounds if the window hasn't moved | Live ✔ snap + undo |
+| Shortcuts | "Press Control F", "go back", "refresh", "new tab", "zoom in", "page down" | input.keys | app in front | Act (allow-list) | target is the foreground window right before and after SendInput; the app's response is not observed | — | Live ✔ Esc in Calculator (display 12 → 0) |
+| Refused shortcuts | Ctrl+S, Ctrl+W, Alt+F4, Delete, Ctrl+V, Ctrl+P, Win+L | — | — | Reject (manual route) | nothing sent | — | unit + workflow tests |
+| Type in a field | "Press Control F and find billing" | input.type | app in front | Act | focused element is an **empty, non-password** text field of the target; ValuePattern read-back equals the text | — | workflow tests; live pending |
+| Press a control | "Click the Seven button", "click Next" | ui.invoke | app in front | Act; controls named delete/send/pay/buy/install/save/close… are refused | exactly one on-screen control has the name; Invoke/Select/Toggle succeeded (effect not observed) | — | Live ✔ Calculator 7 + 5 = 12 |
+| Scroll | "Scroll down two pages" | ui.scroll | app in front | Act | ScrollPattern position moved in that direction | — | workflow tests; live pending |
+| Screen understanding | "What's on my screen?", "screen-la enna irukku" | screen.describe | app in front | Act | UIA title, focused control, visible text and named controls | — | Live ✔ ("Display is 12") |
+| Read the screen (OCR) | "Read the screen" | screen.ocr | connector: screen_reading **and** the app's grant | Act | Windows.Media.Ocr over the window's own pixels, in memory | — | Live ✔ (read "12") |
+
+"This" is the approved window in front, or the window behind ZENO when ZENO itself is in front; "it/that" is the last window ZENO verified (2 minutes); an unapproved app in front is never acted on.
+
+## System
+
+| Command family | Examples | Tool | Grant | Policy | Evidence | Undo | Tested |
+|---|---|---|---|---|---|---|---|
+| Volume | "What's my volume?", "Set the volume to forty percent", "volume kammi pannu", "mute" | audio.status, audio.set | connector: audio | Act | Core Audio master level / mute read back (±1) | "undo that" if unchanged since | Live ✔ 68 → 60 → undo 68 |
+| Media | "Pause the music", "next song", "what's playing", "paatu nirutthu" | media.control, media.status | connector: media | Act | media session status/title changes as requested | — | Live ✔ "nothing playing" path; play/pause with a real player pending |
+| Brightness | "What's the brightness?", "Set brightness to 60" | display.status, display.set | connector: display | Act | WMI read-back (±2); external monitors report "unsupported" | "undo that" if unchanged | Live ✔ read (100%); set pending |
+| Diagnostics | "System status", "Why is my PC slow?" (30 s background job + notification) | system.status | connector: system | Act (read) | GetSystemTimes, process times, memory, disks, battery; **GPU only from nvidia-smi** | — | Live ✔ quick status incl. RTX 3050; 30 s job: workflow test |
+
+Wi-Fi, Bluetooth device switching, power profiles, printing and installing apps are **not implemented**; ZENO says so and never claims that opening Settings completed a change.
+
+## Files (granted folders only)
+
+| Command family | Examples | Tool | Grant | Policy | Evidence | Undo | Tested |
+|---|---|---|---|---|---|---|---|
+| Find / refine | "Find this week's PDFs", "Only show invoices" | files.find | folder | Act (read) | entries inside the grant; links leaving it skipped; list with paths and modified dates | — | Live ✔ (scratch folder) |
+| Open | "Open result two", "Open the Archive folder" | files.open | folder | Act; programs and scripts refused | the window that came forward | — | workflow tests; live pending |
+| Create folder | "Create a folder called Reports 2026" | files.create_folder | folder | Act | folder exists and did not before | "undo that" removes it if still empty | Live ✔ create + undo |
+| Rename / move | "Rename result 1 to Invoice March", "Move them to Archive" | files.rename, files.move | folder | **Review locally** | destination exists with the source size; source gone; no overwrite; no cross-drive moves | "undo that" moves back if unchanged | workflow tests (approve/deny/stop/voice); live: review raised, expired after 60 s, file unchanged ✔ |
+| Delete | "Delete result 3" | files.recycle | folder | **Review locally** | every path gone; to the Recycle Bin (restorable) | Recycle Bin | workflow tests; live pending |
+
+## Web, projects, routines, jobs
+
+| Command family | Examples | Tool | Grant | Policy | Evidence | Tested |
+|---|---|---|---|---|---|---|
+| Open a site | "Open github.com" | web.open | site + browser app | Act | approved browser window comes forward with a title naming the site; address bar is not read | Live ✔ example.com in Edge |
+| Web search | "Search the web for Tauri overlay windows" | web.open | search site + browser app | Act | title names the engine or query words | workflow tests |
+| Open project | "Open Stayzy in VS Code / Antigravity" | project.open | folder (project in a granted folder) + editor app | Act | editor window title names the project folder | Live ✔ fixtures/stayzy in Antigravity |
+| Run project script | "Run dev in Stayzy" | project.run_script | folder | **Review locally** (shows working directory and the exact npm command) | tracked process tree; "ready" only when the printed local address accepts connections; notification on ready/exit | workflow logic; live pending |
+| Jobs | "What jobs are running?", "Stop the server" | job.stop | — | Act | ZENO's own process tree exited | workflow tests |
+| Routines | "When I say work mode, open Notepad, Calculator and Edge" → "Start work mode" | routine.save | — | **Review locally** (dry run) | saved row with steps and version; every step re-checked at run time | workflow tests |
+| Undo | "Undo that" | undo.apply | same grant as the original change | Act | after-state still holds before undoing; before-state read back | Live ✔ (volume, snap, folder) |
+
+## Voice and control
+
+| Command family | Examples | Notes |
+|---|---|---|
+| Stop | Esc, overlay Stop, tray Stop, Ctrl+Alt+Q, "Zeno, stop", "Stop everything" | Cancels tasks and jobs, denies pending reviews, closes the mic, silences speech, ends hands-free; never reverses committed work |
+| Quiet / Pause / Resume / Forget this session | | as before |
+| Hands-free | "Hey Zeno …" | opt-in; segments without the wake word are discarded; own voice ignored; 8 s follow-up window |
 
 ## Literal text and dictation rules
 
-* Text after *type / write / enter / put* is literal data: case is kept, and phrases such as "delete the file" or "stop everything" are typed, never executed.
-* Wrap text in quotes to keep it exactly, including trailing punctuation: `Open Notepad and type "delete the file."`
-* Without quotes, one trailing `.`, `!` or `?` (the end of the command sentence) is removed.
-* Verification compares exactly, except that `\r\n` / `\r` equal `\n` and a single implicit trailing paragraph mark from the editor is ignored.
+* Text after *type / write / enter* is literal: case is kept, and phrases such as "delete the file" or "stop everything" are typed, never executed. In a multi-step command, "type …" takes the rest of the sentence.
+* Spoken numbers are converted only for command slots (volume, brightness, pages, result numbers); typed text keeps the words as spoken.
+* Quotes keep text exactly; otherwise one trailing `.`, `!` or `?` is removed.
 
 ## Policy classes (SOP section 11)
 
 | Class | Applies to | Behaviour |
 |---|---|---|
-| Act within grant | benign tools inside an explicit grant, confidence ≥ 0.85 | runs automatically, shows the current target and Stop, verifies, reports |
-| Ask | low confidence, missing or ambiguous target | one focused question; nothing runs |
-| Review locally | overwrite/delete/move files, settings, installs, project code, forms, sends, restart | approval bound to exact action, target, args, session, revision; 60 s; single use; only the trusted local UI can issue it |
-| Hand back | passwords, codes, payments, elevation, protected apps, lost focus | ZENO stops and you complete the step |
-| Reject | ungranted app/site, unknown tool, model-supplied shell text | nothing runs; reason + manual route |
+| Act within grant | benign tools inside an explicit grant, confidence ≥ 0.85 | runs automatically, shows the target and Stop, verifies, reports |
+| Ask | low confidence, missing or ambiguous target, several matches | one focused question; nothing runs |
+| Review locally | move, rename, recycle files; run project code; save a routine | trusted panel in ZENO's main window; bound to exact action, session, revision; 60 s; single use |
+| Hand back | password fields, codes, payments, elevation, lost focus | ZENO stops and you complete the step |
+| Reject | ungranted app/folder/site/capability, unknown tool, refused shortcut or risky control | nothing runs; reason + manual route |

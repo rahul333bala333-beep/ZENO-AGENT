@@ -1,6 +1,6 @@
 // UI state reducer driven by broker events. Conversation state lives in
 // memory only and is cleared on "Forget this session".
-import type { BrokerEvent, PlanStep, ReplyKind, StatusLabel, StepResult, TaskState } from "@zeno/contracts";
+import type { BrokerEvent, FileHit, PlanStep, ReplyKind, StatusLabel, StepResult, TaskState } from "@zeno/contracts";
 
 /** armed = hands-free, waiting for "Hey Zeno" (stream open, nothing kept). */
 export type MicState = "off" | "armed" | "listening" | "transcribing" | "denied" | "unavailable";
@@ -27,6 +27,30 @@ export interface LogEntry {
   at: number;
 }
 
+export interface Review {
+  id: string;
+  taskId: string;
+  title: string;
+  details: string[];
+  expiresAt: number;
+}
+
+export interface Notice {
+  id: number;
+  title: string;
+  body: string;
+  rule: string;
+  at: number;
+}
+
+export interface JobView {
+  id: string;
+  kind: string;
+  title: string;
+  state: string;
+  lastSignal: string | null;
+}
+
 export interface UiState {
   task: ActiveTask | null;
   paused: boolean;
@@ -35,6 +59,10 @@ export interface UiState {
   mic: MicState;
   speaking: boolean;
   dictation: { active: boolean; document: string | null };
+  review: Review | null;
+  notices: Notice[];
+  jobs: Record<string, JobView>;
+  files: FileHit[];
   log: LogEntry[];
   lastStop: { committed: string[]; cancelled: number; us: number } | null;
 }
@@ -47,6 +75,10 @@ export const initialState: UiState = {
   mic: "off",
   speaking: false,
   dictation: { active: false, document: null },
+  review: null,
+  notices: [],
+  jobs: {},
+  files: [],
   log: [],
   lastStop: null,
 };
@@ -57,7 +89,9 @@ export type Action =
   | { type: "mic"; mic: MicState }
   | { type: "speaking"; speaking: boolean }
   | { type: "local_reply"; text: string; kind: ReplyKind; now: number }
-  | { type: "forget" };
+  | { type: "forget" }
+  | { type: "dismiss_notice"; id: number }
+  | { type: "clear_files" };
 
 let seq = 0;
 const MAX_LOG = 60;
@@ -80,7 +114,11 @@ export function reduce(s: UiState, a: Action): UiState {
     case "local_reply":
       return { ...s, log: pushLog(s.log, { role: "zeno", text: a.text, kind: a.kind, at: a.now }) };
     case "forget":
-      return { ...s, log: [], task: null, lastStop: null };
+      return { ...s, log: [], task: null, lastStop: null, files: [] };
+    case "clear_files":
+      return { ...s, files: [] };
+    case "dismiss_notice":
+      return { ...s, notices: s.notices.filter((n) => n.id !== a.id) };
     case "broker": {
       const e = a.event;
       switch (e.type) {
@@ -113,6 +151,7 @@ export function reduce(s: UiState, a: Action): UiState {
             paused: false,
             mic: s.mic === "listening" || s.mic === "transcribing" || s.mic === "armed" ? "off" : s.mic,
             lastStop: { committed: e.committed, cancelled: e.cancelled_tasks, us: e.broker_cancel_us },
+            review: null,
           };
         case "automation_enabled":
           return { ...s, automationEnabled: e.enabled, automationReason: e.reason };
@@ -120,6 +159,24 @@ export function reduce(s: UiState, a: Action): UiState {
           return { ...s, speaking: false };
         case "dictation":
           return { ...s, dictation: { active: e.active, document: e.document } };
+        case "review":
+          return {
+            ...s,
+            review: { id: e.review_id, taskId: e.task_id, title: e.title, details: e.details, expiresAt: a.now + e.expires_in_s * 1000 },
+          };
+        case "review_closed":
+          return s.review?.id === e.review_id ? { ...s, review: null } : s;
+        case "job":
+          return { ...s, jobs: { ...s.jobs, [e.job_id]: { id: e.job_id, kind: e.kind, title: e.title, state: e.state, lastSignal: e.last_signal } } };
+        case "notify": {
+          // One notice per event; repeated identical notices within 15 min are grouped.
+          const dup = s.notices.find((n) => n.title === e.title && n.body === e.body && a.now - n.at < 15 * 60_000);
+          if (dup) return s;
+          const notices = [...s.notices, { id: ++seq, title: e.title, body: e.body, rule: e.rule, at: a.now }].slice(-5);
+          return { ...s, notices };
+        }
+        case "files":
+          return { ...s, files: e.items };
       }
       return s;
     }
