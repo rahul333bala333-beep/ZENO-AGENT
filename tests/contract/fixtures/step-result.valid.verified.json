@@ -1,0 +1,1 @@
+{"schema_version":"1.0.0","task_id":"task_0123456789abcdef0123456789abcdef","step_id":"step_22222222222222222222222222222222","operation_id":"op_44444444444444444444444444444444","status":"verified","observation":"wrote 22 characters once via UiaValuePattern; read-back matches","error_code":null,"timestamp":"2026-12-20T10:00:01Z"}

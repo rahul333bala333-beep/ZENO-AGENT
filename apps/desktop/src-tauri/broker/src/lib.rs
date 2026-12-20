@@ -1,0 +1,26 @@
+//! ZENO trusted action broker.
+//!
+//! Listen -> Resolve -> Authorize -> Act -> Verify.
+//!
+//! A planner (the deterministic parser here, or an optional schema-constrained
+//! model in the sidecar) can only *propose* steps. The broker independently
+//! validates every proposal against the versioned tool registry, the consent
+//! policy, the live target registry, the plan revision, the deadline and the
+//! cancellation state, at the last point before dispatch. Evidence read back
+//! from the target decides the outcome; "verified" is only reported on
+//! matching evidence.
+
+pub mod adapters;
+pub mod broker;
+pub mod cancel;
+pub mod contracts;
+pub mod ids;
+pub mod parser;
+pub mod policy;
+pub mod registry;
+pub mod store;
+pub mod targets;
+pub mod task;
+pub mod text;
+
+pub use broker::{Broker, BrokerConfig, BrokerEvent, EventSink};

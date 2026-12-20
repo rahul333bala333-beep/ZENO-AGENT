@@ -1,0 +1,11 @@
+{
+  "name": "stayzy-fixture",
+  "private": true,
+  "version": "0.0.0",
+  "description": "DISPOSABLE TEST FIXTURE for ZENO's Stayzy dialogue (SOP section 05). Not a real project; no live deployment.",
+  "scripts": {
+    "dev": "node server.js",
+    "build": "node -e \"console.log('build ok')\""
+  },
+  "zeno": { "projectMarker": "stayzy-fixture-7f3a", "expectedUrl": "http://127.0.0.1:5173/" }
+}

@@ -1,0 +1,944 @@
+//! The broker: Listen -> Resolve -> Authorize -> Act -> Verify.
+
+use crate::adapters::{AdapterError, Identity, NotepadAdapter, WindowAdapter};
+use crate::cancel::{CancelToken, ForegroundLease, StopSwitch};
+use crate::contracts::{
+    ControlWord, Direction, ErrorCode, Expected, Intent, IntentKind, Proposal, Source, StepResult, StepStatus,
+    TextDiff, SCHEMA_VERSION,
+};
+use crate::ids;
+use crate::parser;
+use crate::policy::{action_hash, ApprovalBook, Decision, Grant, Policy};
+use crate::registry::{Registry, Scope, ToolSpec};
+use crate::store::{RecoveryReport, StepRow, Store, TaskRow};
+use crate::targets::{TargetKind, TargetRegistry};
+use crate::task::{status_label, TaskState};
+use crate::text::compare_exact;
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub type EventSink = Arc<dyn Fn(BrokerEvent) + Send + Sync>;
+
+pub const TASK_DEADLINE_SECS: i64 = 30;
+pub const LEASE_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyKind {
+    Result,
+    Clarify,
+    Refusal,
+    Info,
+    Handback,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanStep {
+    pub ordinal: u32,
+    pub step_id: String,
+    pub tool: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BrokerEvent {
+    TaskState { task_id: String, state: TaskState, label: &'static str, revision: u32 },
+    Plan { task_id: String, revision: u32, steps: Vec<PlanStep> },
+    Step { task_id: String, ordinal: u32, result: StepResult, tool: String },
+    Reply { task_id: Option<String>, kind: ReplyKind, text: String },
+    Stopped { cancelled_tasks: usize, approvals_invalidated: usize, broker_cancel_us: u128, committed: Vec<String> },
+    Paused { paused: bool },
+    Quiet,
+    Target { task_id: String, app: String, document: String, kind: TargetKind },
+    AutomationEnabled { enabled: bool, reason: Option<String> },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Outcome {
+    pub task_id: Option<String>,
+    pub state: Option<TaskState>,
+    pub label: Option<&'static str>,
+    pub kind: ReplyKind,
+    pub reply: String,
+    pub intent: Intent,
+    /// Command received -> plan shown (acknowledgement), ms.
+    pub ack_ms: Option<u128>,
+    pub duration_ms: u128,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StopReport {
+    pub cancelled_tasks: usize,
+    pub approvals_invalidated: usize,
+    pub broker_cancel_us: u128,
+    pub committed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BrokerConfig {
+    /// SQLite path; None = in-memory (tests).
+    pub db_path: Option<PathBuf>,
+}
+
+struct LiveTask {
+    cancel: CancelToken,
+    revision: u32,
+    summary: String,
+}
+
+pub struct Broker {
+    registry: Registry,
+    policy: Mutex<Policy>,
+    approvals: Mutex<ApprovalBook>,
+    targets: Mutex<TargetRegistry>,
+    store: Mutex<Store>,
+    notepad: Arc<dyn NotepadAdapter>,
+    window: Arc<dyn WindowAdapter>,
+    lease: ForegroundLease,
+    stop: Arc<StopSwitch>,
+    paused: AtomicBool,
+    live: Mutex<HashMap<String, LiveTask>>,
+    committed: Mutex<HashMap<String, Vec<String>>>,
+    sink: EventSink,
+    session_id: u32,
+    automation_enabled: AtomicBool,
+    recovery: RecoveryReport,
+}
+
+type StepErr = (StepStatus, ErrorCode, String);
+
+struct Ctx<'a> {
+    task_id: &'a str,
+    turn_id: &'a str,
+    revision: u32,
+    cancel: &'a CancelToken,
+    deadline: time::OffsetDateTime,
+    confidence: f32,
+}
+
+impl Broker {
+    pub fn new(
+        cfg: BrokerConfig,
+        notepad: Arc<dyn NotepadAdapter>,
+        window: Arc<dyn WindowAdapter>,
+        session_id: u32,
+        sink: EventSink,
+    ) -> Result<Arc<Self>, String> {
+        let mut store = match &cfg.db_path {
+            Some(p) => Store::open(p),
+            None => Store::open_in_memory(),
+        }
+        .map_err(|e| e.to_string())?;
+        let recovery = store.recover_on_start().map_err(|e| e.to_string())?;
+        let grants = store.load_grants().map_err(|e| e.to_string())?;
+        Ok(Arc::new(Broker {
+            registry: Registry::v1(),
+            policy: Mutex::new(Policy::new(grants)),
+            approvals: Mutex::new(ApprovalBook::default()),
+            targets: Mutex::new(TargetRegistry::new(session_id)),
+            store: Mutex::new(store),
+            notepad,
+            window,
+            lease: ForegroundLease::default(),
+            stop: StopSwitch::new(),
+            paused: AtomicBool::new(false),
+            live: Mutex::new(HashMap::new()),
+            committed: Mutex::new(HashMap::new()),
+            sink,
+            session_id,
+            automation_enabled: AtomicBool::new(true),
+            recovery,
+        }))
+    }
+
+    // ------------------------------------------------------------------
+    // Public API
+    // ------------------------------------------------------------------
+
+    pub fn recovery_report(&self) -> RecoveryReport {
+        self.recovery.clone()
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    pub fn grants(&self) -> Vec<Grant> {
+        self.policy.lock().grants().to_vec()
+    }
+
+    /// Change a grant. Only called from the trusted Permissions UI.
+    pub fn set_grant(&self, scope_kind: &str, scope_value: &str, allow: bool) -> Result<(), String> {
+        let valid_kind = matches!(scope_kind, "app" | "folder" | "site" | "connector");
+        if !valid_kind || scope_value.trim().is_empty() || scope_value.len() > 260 {
+            return Err("invalid grant scope".into());
+        }
+        if allow {
+            let g = Grant {
+                id: ids::new_id("grant"),
+                scope_kind: scope_kind.into(),
+                scope_value: scope_value.trim().to_ascii_lowercase(),
+                expires_at: None,
+            };
+            self.store.lock().upsert_grant(&g).map_err(|e| e.to_string())?;
+            self.policy.lock().add(g);
+        } else {
+            self.store.lock().delete_grant(scope_kind, scope_value).map_err(|e| e.to_string())?;
+            self.policy.lock().revoke(scope_kind, scope_value);
+            // Revoking a grant invalidates pending approvals.
+            self.approvals.lock().invalidate_all();
+        }
+        Ok(())
+    }
+
+    pub fn list_tasks(&self, limit: usize) -> Vec<TaskRow> {
+        self.store.lock().list_tasks(limit).unwrap_or_default()
+    }
+
+    pub fn task_steps(&self, task_id: &str) -> Vec<StepRow> {
+        self.store.lock().list_steps(task_id).unwrap_or_default()
+    }
+
+    pub fn clear_history(&self) -> Result<usize, String> {
+        self.store.lock().clear_history().map_err(|e| e.to_string())
+    }
+
+    pub fn preferences(&self) -> Vec<(String, String)> {
+        self.store.lock().list_prefs().unwrap_or_default()
+    }
+
+    pub fn set_preference(&self, key: &str, value: &str) -> Result<(), String> {
+        const ALLOWED: &[&str] = &[
+            "reply_style",
+            "preferred_name",
+            "language",
+            "language_lock",
+            "followups_enabled",
+            "stop_shortcut",
+            "talk_shortcut",
+            "reduced_motion",
+            "theme",
+            "quiet_hours",
+            "microphone",
+        ];
+        if !ALLOWED.contains(&key) || value.len() > 200 {
+            return Err("unknown or invalid preference".into());
+        }
+        self.store.lock().set_pref(key, value).map_err(|e| e.to_string())
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+
+    pub fn automation_enabled(&self) -> bool {
+        self.automation_enabled.load(Ordering::SeqCst)
+    }
+
+    /// If the global stop shortcut cannot be registered, automation is
+    /// disabled until it is fixed (SOP section 11, emergency stop).
+    pub fn set_automation_enabled(&self, enabled: bool, reason: Option<String>) {
+        self.automation_enabled.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            self.stop_all();
+        }
+        (self.sink)(BrokerEvent::AutomationEnabled { enabled, reason });
+    }
+
+    pub fn running_tasks(&self) -> Vec<(String, String)> {
+        self.live.lock().iter().map(|(k, v)| (k.clone(), v.summary.clone())).collect()
+    }
+
+    /// Emergency stop: cancel the queue, invalidate approvals, report any
+    /// committed changes. Never promises that stopping reverses them.
+    pub fn stop_all(&self) -> StopReport {
+        let t0 = Instant::now();
+        self.stop.stop_all();
+        let cancelled_tasks = {
+            let live = self.live.lock();
+            for t in live.values() {
+                t.cancel.cancel();
+            }
+            live.len()
+        };
+        let broker_cancel_us = t0.elapsed().as_micros();
+        let approvals_invalidated = self.approvals.lock().invalidate_all();
+        self.paused.store(false, Ordering::SeqCst);
+        let committed: Vec<String> = {
+            let live_ids: Vec<String> = self.live.lock().keys().cloned().collect();
+            let c = self.committed.lock();
+            live_ids.iter().flat_map(|id| c.get(id).cloned().unwrap_or_default()).collect()
+        };
+        let report = StopReport { cancelled_tasks, approvals_invalidated, broker_cancel_us, committed: committed.clone() };
+        (self.sink)(BrokerEvent::Stopped { cancelled_tasks, approvals_invalidated, broker_cancel_us, committed });
+        report
+    }
+
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        (self.sink)(BrokerEvent::Paused { paused: true });
+    }
+
+    pub fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+        (self.sink)(BrokerEvent::Paused { paused: false });
+    }
+
+    pub fn forget_session(&self) {
+        self.targets.lock().clear();
+    }
+
+    /// Entry point for a typed or transcribed command. Blocking: run it on a
+    /// worker thread. Controls (stop/pause) may be sent concurrently.
+    pub fn handle(&self, input: &str, source: Source) -> Outcome {
+        let t0 = Instant::now();
+        // Reserved stop phrase is detected locally before any planning.
+        if let Some(c) = parser::is_reserved_stop(input) {
+            let mut intent = parser::parse(input, source);
+            intent.kind = IntentKind::Control;
+            intent.control = Some(c);
+            return self.control(intent, t0);
+        }
+        let intent = parser::parse(input, source);
+        self.handle_intent(intent, t0)
+    }
+
+    pub fn handle_intent(&self, intent: Intent, t0: Instant) -> Outcome {
+        match intent.kind {
+            IntentKind::Control => self.control(intent, t0),
+            IntentKind::NotepadType => {
+                let text = intent.text.clone().unwrap_or_default();
+                self.run_notepad(intent, Some(text), t0)
+            }
+            IntentKind::AppLaunch => match intent.app.as_deref() {
+                Some("notepad") => self.run_notepad(intent, None, t0),
+                Some(other) => {
+                    let name = match other {
+                        "vscode" => "VS Code",
+                        "calculator" => "Calculator",
+                        o => o,
+                    }
+                    .to_string();
+                    self.simple(
+                        intent,
+                        ReplyKind::Refusal,
+                        format!(
+                            "I can't open {name} yet: this build has no qualified adapter for it. You can open it from Start."
+                        ),
+                        t0,
+                    )
+                }
+                None => self.simple(intent, ReplyKind::Clarify, "Which app should I open?".into(), t0),
+            },
+            IntentKind::WindowMove => self.run_window_move(intent, t0),
+            IntentKind::QueryStatus => {
+                let running = self.running_tasks();
+                let reply = if running.is_empty() {
+                    match self.list_tasks(1).first() {
+                        Some(t) => format!(
+                            "Nothing is running. Last task: {} ({}).",
+                            t.summary,
+                            status_label(TaskState::parse(&t.state).unwrap_or(TaskState::Unverified))
+                        ),
+                        None => "Nothing is running.".into(),
+                    }
+                } else {
+                    let list = running.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("; ");
+                    format!("{} running: {list}.", running.len())
+                };
+                self.simple(intent, ReplyKind::Info, reply, t0)
+            }
+            IntentKind::DictationStart | IntentKind::DictationEnd => self.simple(
+                intent,
+                ReplyKind::Refusal,
+                "Dictation mode isn't available in this build yet. Use \"Open Notepad and type …\" or the keyboard.".into(),
+                t0,
+            ),
+            IntentKind::Unknown => {
+                let q = intent.clarification.clone().unwrap_or_else(|| "Can you rephrase that?".into());
+                self.simple(intent, ReplyKind::Clarify, q, t0)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------
+
+    fn simple(&self, intent: Intent, kind: ReplyKind, reply: String, t0: Instant) -> Outcome {
+        (self.sink)(BrokerEvent::Reply { task_id: None, kind, text: reply.clone() });
+        Outcome {
+            task_id: None,
+            state: None,
+            label: None,
+            kind,
+            reply,
+            intent,
+            ack_ms: Some(t0.elapsed().as_millis()),
+            duration_ms: t0.elapsed().as_millis(),
+        }
+    }
+
+    fn control(&self, intent: Intent, t0: Instant) -> Outcome {
+        let reply = match intent.control {
+            Some(ControlWord::Stop) | Some(ControlWord::StopEverything) | Some(ControlWord::Cancel) => {
+                let r = self.stop_all();
+                let mut s = if r.cancelled_tasks == 0 {
+                    "Stopped. Nothing was running.".to_string()
+                } else {
+                    format!("Stopped {} task{}.", r.cancelled_tasks, if r.cancelled_tasks == 1 { "" } else { "s" })
+                };
+                if !r.committed.is_empty() {
+                    s.push_str(&format!(" Already done and not reversed: {}.", r.committed.join("; ")));
+                }
+                s
+            }
+            Some(ControlWord::Quiet) => {
+                (self.sink)(BrokerEvent::Quiet);
+                String::new()
+            }
+            Some(ControlWord::Pause) => {
+                self.pause();
+                "Paused. No new steps will start. Say \"resume\" to continue.".into()
+            }
+            Some(ControlWord::Resume) => {
+                self.resume();
+                "Resuming. I'll recheck targets and permissions first.".into()
+            }
+            Some(ControlWord::ForgetSession) => {
+                self.forget_session();
+                "Done. I've forgotten the windows and documents from this session.".into()
+            }
+            None => "Okay.".into(),
+        };
+        if !reply.is_empty() {
+            (self.sink)(BrokerEvent::Reply { task_id: None, kind: ReplyKind::Info, text: reply.clone() });
+        }
+        Outcome {
+            task_id: None,
+            state: None,
+            label: None,
+            kind: ReplyKind::Info,
+            reply,
+            intent,
+            ack_ms: Some(t0.elapsed().as_millis()),
+            duration_ms: t0.elapsed().as_millis(),
+        }
+    }
+
+    fn set_state(&self, task_id: &str, state: TaskState, revision: u32) {
+        let res = self.store.lock().transition(task_id, state);
+        if let Err(e) = res {
+            eprintln!("[zeno-broker] state transition rejected: {e}");
+            return;
+        }
+        (self.sink)(BrokerEvent::TaskState { task_id: task_id.into(), state, label: status_label(state), revision });
+    }
+
+    fn commit_note(&self, task_id: &str, what: String) {
+        self.committed.lock().entry(task_id.to_string()).or_default().push(what);
+    }
+
+    fn proposal(&self, ctx: &Ctx, tool: &str, target: Option<String>, args: Map<String, Value>, expected: Expected, depends_on: Vec<String>) -> Proposal {
+        Proposal {
+            schema_version: SCHEMA_VERSION.into(),
+            task_id: ctx.task_id.into(),
+            turn_id: ctx.turn_id.into(),
+            revision: ctx.revision,
+            step_id: ids::step_id(),
+            depends_on,
+            tool: tool.into(),
+            target_ref: target,
+            args,
+            expected,
+            deadline: ids::rfc3339(ctx.deadline),
+        }
+    }
+
+    fn scope_for(&self, spec: &ToolSpec, target: Option<&Identity>) -> Scope {
+        match (&spec.scope, target) {
+            // Window tools are scoped to the app that owns the window.
+            (_, Some(id)) if spec.name.starts_with("window.") => Scope::App(id.app.clone()),
+            (s, _) => s.clone(),
+        }
+    }
+
+    /// Authorise a proposal: registry shape + policy decision.
+    fn authorize(&self, p: &Proposal, confidence: f32, target: Option<&Identity>) -> Result<(), (ReplyKind, ErrorCode, String)> {
+        let spec = self
+            .registry
+            .validate(p)
+            .map_err(|(c, m)| (ReplyKind::Refusal, c, m))?;
+        if !spec.adapter_available {
+            return Err((ReplyKind::Refusal, ErrorCode::RejectedByPolicy, format!("{} has no qualified adapter in this build", spec.name)));
+        }
+        let mut spec_scoped = spec.clone();
+        spec_scoped.scope = self.scope_for(spec, target);
+        match self.policy.lock().decide(&spec_scoped, confidence, ids::now()) {
+            Decision::ActWithinGrant => Ok(()),
+            Decision::Ask(q) => Err((ReplyKind::Clarify, ErrorCode::InvalidArgument, q)),
+            Decision::ReviewLocally(r) => Err((ReplyKind::Refusal, ErrorCode::ApprovalRequired, r)),
+            Decision::HandBack(r) => Err((ReplyKind::Handback, ErrorCode::HandbackRequired, r)),
+            Decision::Reject(r) => Err((ReplyKind::Refusal, ErrorCode::NotGranted, r)),
+        }
+    }
+
+    /// Last-moment checks before dispatch: cancellation, automation enabled,
+    /// plan revision, deadline, grant, target identity; waits while paused
+    /// and revalidates after resume.
+    fn precheck(&self, ctx: &Ctx, p: &Proposal) -> Result<Option<Identity>, StepErr> {
+        loop {
+            if ctx.cancel.is_cancelled() {
+                return Err((StepStatus::Cancelled, ErrorCode::Cancelled, "cancelled before dispatch".into()));
+            }
+            if !self.paused.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        if !self.automation_enabled() {
+            return Err((StepStatus::Refused, ErrorCode::RejectedByPolicy, "automation is disabled until the stop shortcut works".into()));
+        }
+        let current_rev = self.live.lock().get(ctx.task_id).map(|t| t.revision).unwrap_or(0);
+        if p.revision != current_rev {
+            return Err((StepStatus::Skipped, ErrorCode::RevisionSuperseded, "plan revision superseded".into()));
+        }
+        if ids::now() > ctx.deadline {
+            return Err((StepStatus::Failed, ErrorCode::DeadlineExceeded, "task deadline passed".into()));
+        }
+        let identity = match &p.target_ref {
+            None => None,
+            Some(r) => {
+                let b = self
+                    .targets
+                    .lock()
+                    .get(r)
+                    .map(|b| b.clone())
+                    .map_err(|e| (StepStatus::Refused, ErrorCode::TargetStale, format!("target reference invalid: {e:?}")))?;
+                let alive = match b.kind {
+                    TargetKind::Editor => self.notepad.is_alive(&b.identity),
+                    TargetKind::Window => self.window.is_alive(&b.identity),
+                };
+                if !alive {
+                    return Err((StepStatus::Refused, ErrorCode::TargetStale, "the target window or document is gone or changed".into()));
+                }
+                // Agent tools never operate ZENO's own (review/confirmation) UI.
+                if b.identity.pid == std::process::id() {
+                    return Err((StepStatus::Refused, ErrorCode::RejectedByPolicy, "ZENO never operates its own window".into()));
+                }
+                if b.identity.session_id != self.session_id {
+                    return Err((StepStatus::Refused, ErrorCode::TargetStale, "target belongs to another user session".into()));
+                }
+                Some(b.identity)
+            }
+        };
+        self.authorize(p, ctx.confidence, identity.as_ref())
+            .map_err(|(_, c, m)| (StepStatus::Refused, c, m))?;
+        Ok(identity)
+    }
+
+    /// Execute one step with persistence, events and an operation intent
+    /// record for writes. `f` returns (status, observation, diff).
+    fn exec_step<F>(&self, ctx: &Ctx, ordinal: u32, p: &Proposal, is_write: bool, f: F) -> StepResult
+    where
+        F: FnOnce(Option<Identity>) -> Result<(StepStatus, String, Option<TextDiff>), StepErr>,
+    {
+        let operation_id = ids::op_id();
+        {
+            let st = self.store.lock();
+            let _ = st.insert_step(&p.step_id, ctx.task_id, ctx.revision, ordinal, &p.tool);
+        }
+        let outcome = match self.precheck(ctx, p) {
+            Err(e) => Err(e),
+            Ok(identity) => {
+                let mut ok_to_run = true;
+                if is_write {
+                    let digest = action_hash(&p.tool, p.target_ref.as_deref(), &p.args);
+                    if let Err(e) = self.store.lock().record_intent(&operation_id, &p.step_id, &p.tool, &digest) {
+                        ok_to_run = false;
+                        eprintln!("[zeno-broker] could not persist intent: {e}");
+                    }
+                }
+                if ok_to_run {
+                    f(identity)
+                } else {
+                    Err((StepStatus::Refused, ErrorCode::AdapterError, "could not persist the operation intent; nothing was done".into()))
+                }
+            }
+        };
+        let (status, observation, error_code, diff) = match outcome {
+            Ok((s, o, d)) => (s, o, None, d),
+            Err((s, c, o)) => (s, o, Some(c), None),
+        };
+        if is_write {
+            let resolved = match status {
+                StepStatus::Verified => "committed",
+                StepStatus::Refused | StepStatus::Cancelled | StepStatus::Skipped => "not_committed",
+                _ => "unknown",
+            };
+            let _ = self.store.lock().resolve_intent(&operation_id, resolved);
+        }
+        let result = StepResult {
+            schema_version: SCHEMA_VERSION.into(),
+            task_id: ctx.task_id.into(),
+            step_id: p.step_id.clone(),
+            operation_id: operation_id.clone(),
+            status,
+            observation: observation.chars().take(2000).collect(),
+            error_code,
+            timestamp: ids::now_rfc3339(),
+            undo_ref: None,
+            diff,
+        };
+        {
+            let st = self.store.lock();
+            let status_s = serde_json::to_value(status).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+            let code_s = error_code.and_then(|c| serde_json::to_value(c).ok()).and_then(|v| v.as_str().map(String::from));
+            let _ = st.update_step(&p.step_id, &status_s, code_s.as_deref(), &result.observation, Some(&operation_id));
+        }
+        (self.sink)(BrokerEvent::Step { task_id: ctx.task_id.into(), ordinal, result: result.clone(), tool: p.tool.clone() });
+        result
+    }
+
+    fn begin_task(&self, summary: &str, source: Source) -> (String, CancelToken) {
+        let task_id = ids::task_id();
+        let src = if source == Source::Voice { "voice" } else { "typed" };
+        let _ = self.store.lock().insert_task(&task_id, summary, src);
+        let cancel = CancelToken::new(self.stop.clone());
+        self.live.lock().insert(
+            task_id.clone(),
+            LiveTask { cancel: cancel.clone(), revision: 1, summary: summary.to_string() },
+        );
+        (self.sink)(BrokerEvent::TaskState {
+            task_id: task_id.clone(),
+            state: TaskState::Queued,
+            label: status_label(TaskState::Queued),
+            revision: 1,
+        });
+        self.set_state(&task_id, TaskState::Planning, 1);
+        (task_id, cancel)
+    }
+
+    fn finish(&self, task_id: &str, state: TaskState, kind: ReplyKind, reply: String, intent: Intent, ack: Option<u128>, t0: Instant) -> Outcome {
+        self.set_state(task_id, state, 1);
+        let _ = self.store.lock().set_result_text(task_id, &reply);
+        self.live.lock().remove(task_id);
+        self.committed.lock().remove(task_id);
+        (self.sink)(BrokerEvent::Reply { task_id: Some(task_id.into()), kind, text: reply.clone() });
+        Outcome {
+            task_id: Some(task_id.into()),
+            state: Some(state),
+            label: Some(status_label(state)),
+            kind,
+            reply,
+            intent,
+            ack_ms: ack,
+            duration_ms: t0.elapsed().as_millis(),
+        }
+    }
+
+    fn acquire_lease(&self, task_id: &str, cancel: &CancelToken) -> Option<crate::cancel::LeaseGuard<'_>> {
+        let until = Instant::now() + LEASE_WAIT;
+        let mut announced = false;
+        loop {
+            if let Some(g) = self.lease.try_acquire(task_id) {
+                if announced {
+                    self.set_state(task_id, TaskState::Executing, 1);
+                }
+                return Some(g);
+            }
+            if cancel.is_cancelled() || Instant::now() > until {
+                return None;
+            }
+            if !announced {
+                announced = true;
+                (self.sink)(BrokerEvent::Reply {
+                    task_id: Some(task_id.into()),
+                    kind: ReplyKind::Info,
+                    text: "Waiting: another task owns keyboard and mouse input.".into(),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn adapter_err(e: AdapterError) -> StepErr {
+        match e {
+            AdapterError::Cancelled => (StepStatus::Cancelled, ErrorCode::Cancelled, e.to_string()),
+            AdapterError::NotEmpty => (
+                StepStatus::Refused,
+                ErrorCode::EditorNotEmpty,
+                "the editor already contains text, so I did not type anything".into(),
+            ),
+            AdapterError::NotFocused => (
+                StepStatus::HandedBack,
+                ErrorCode::HandbackRequired,
+                "the new note did not keep keyboard focus; click it and ask again".into(),
+            ),
+            AdapterError::Inaccessible(m) => (StepStatus::HandedBack, ErrorCode::EditorInaccessible, format!("editor not accessible: {m}")),
+            AdapterError::Stale => (StepStatus::Refused, ErrorCode::TargetStale, e.to_string()),
+            AdapterError::Partial { .. } => (StepStatus::Unverified, ErrorCode::AdapterError, e.to_string()),
+            AdapterError::Unsupported => (StepStatus::Refused, ErrorCode::UnsupportedPlatform, e.to_string()),
+            AdapterError::NoNewWindow(m) => (StepStatus::Failed, ErrorCode::AdapterError, m),
+            AdapterError::Timeout(m) | AdapterError::Other(m) => (StepStatus::Failed, ErrorCode::AdapterError, m),
+        }
+    }
+
+    /// "Open Notepad [and type <text>]"
+    fn run_notepad(&self, intent: Intent, text: Option<String>, t0: Instant) -> Outcome {
+        let summary = match &text {
+            Some(t) => format!("Notepad: type {} characters", t.chars().count()),
+            None => "Notepad: open a new note".to_string(),
+        };
+        let (task_id, cancel) = self.begin_task(&summary, intent.source);
+        let turn_id = ids::turn_id();
+        let ctx = Ctx {
+            task_id: &task_id,
+            turn_id: &turn_id,
+            revision: 1,
+            cancel: &cancel,
+            deadline: ids::now() + time::Duration::seconds(TASK_DEADLINE_SECS),
+            confidence: intent.confidence,
+        };
+
+        // ---- Plan
+        let p_open = self.proposal(&ctx, "notepad.open_new_document", None, Map::new(), Expected { editor_empty: Some(true), ..Default::default() }, vec![]);
+        let mut plan = vec![PlanStep { ordinal: 1, step_id: p_open.step_id.clone(), tool: p_open.tool.clone(), summary: "Open a new, empty Notepad note".into() }];
+        if let Some(t) = &text {
+            plan.push(PlanStep { ordinal: 2, step_id: String::new(), tool: "notepad.insert_literal_text".into(), summary: format!("Type {} characters once", t.chars().count()) });
+            plan.push(PlanStep { ordinal: 3, step_id: String::new(), tool: "notepad.verify_text".into(), summary: "Read the note back and compare exactly".into() });
+        }
+        plan.push(PlanStep { ordinal: plan.len() as u32 + 1, step_id: String::new(), tool: "notepad.check_unsaved".into(), summary: "Confirm the note is unsaved and still open".into() });
+        (self.sink)(BrokerEvent::Plan { task_id: task_id.clone(), revision: 1, steps: plan });
+        let ack = Some(t0.elapsed().as_millis());
+
+        // ---- Authorize the whole plan up front (and again per step).
+        if let Err((kind, _code, msg)) = self.authorize(&p_open, intent.confidence, None) {
+            // Uncertainty is never consent: ask, and close this attempt with nothing done.
+            let state = if kind == ReplyKind::Clarify {
+                self.set_state(&task_id, TaskState::Clarifying, 1);
+                TaskState::Cancelled
+            } else {
+                TaskState::Failed
+            };
+            return self.finish(&task_id, state, kind, msg, intent, ack, t0);
+        }
+
+        // ---- Act (single foreground lease)
+        let Some(_lease) = self.acquire_lease(&task_id, &cancel) else {
+            let st = if cancel.is_cancelled() { TaskState::Cancelled } else { TaskState::Failed };
+            return self.finish(&task_id, st, ReplyKind::Refusal, "Another task is using the keyboard and mouse. Try again when it finishes.".into(), intent, ack, t0);
+        };
+        self.set_state(&task_id, TaskState::Executing, 1);
+
+        // Step 1: open new document
+        let notepad = self.notepad.clone();
+        let timeout = self.registry.get("notepad.open_new_document").map(|s| s.timeout_ms).unwrap_or(10_000);
+        let mut new_identity: Option<Identity> = None;
+        let r1 = self.exec_step(&ctx, 1, &p_open, true, |_| {
+            let id = notepad.open_new_document(&cancel, timeout).map_err(Self::adapter_err)?;
+            new_identity = Some(id.clone());
+            Ok((StepStatus::Verified, format!("new Notepad window; document \"{}\" is empty and focused", id.document), None))
+        });
+        if r1.status != StepStatus::Verified {
+            let (state, msg) = match r1.status {
+                StepStatus::Cancelled => (TaskState::Cancelled, "Cancelled. A Notepad window may have opened; nothing was typed.".to_string()),
+                StepStatus::HandedBack => (TaskState::Unverified, format!("I opened Notepad but {}. Nothing was typed.", r1.observation)),
+                _ => (TaskState::Failed, format!("I couldn't get a fresh, empty note: {}. Nothing was typed.", r1.observation)),
+            };
+            let kind = if r1.status == StepStatus::HandedBack { ReplyKind::Handback } else { ReplyKind::Result };
+            return self.finish(&task_id, state, kind, msg, intent, ack, t0);
+        }
+        let identity = new_identity.expect("identity on verified open");
+        self.commit_note(&task_id, "opened a new Notepad window".into());
+        let (editor_ref, window_ref) = {
+            let mut tr = self.targets.lock();
+            (tr.mint(TargetKind::Editor, identity.clone(), &task_id), tr.mint(TargetKind::Window, identity.clone(), &task_id))
+        };
+        (self.sink)(BrokerEvent::Target { task_id: task_id.clone(), app: "Notepad".into(), document: identity.document.clone(), kind: TargetKind::Editor });
+
+        let mut last_dep = p_open.step_id.clone();
+        let mut ordinal = 2;
+
+        if let Some(t) = &text {
+            // Step 2: insert literal text exactly once.
+            let mut args = Map::new();
+            args.insert("text".into(), json!(t));
+            let p_ins = self.proposal(&ctx, "notepad.insert_literal_text", Some(editor_ref.clone()), args.clone(), Expected { text_equals: Some(t.clone()), ..Default::default() }, vec![last_dep.clone()]);
+            let r2 = self.exec_step(&ctx, ordinal, &p_ins, true, |id| {
+                let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+                let method = notepad.insert_literal_text(&id, t, &cancel).map_err(Self::adapter_err)?;
+                // From here the write may have happened. Resolve it from observed
+                // state; a failed read is "unverified", never "refused".
+                let actual = match notepad.read_text(&id) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        return Ok((StepStatus::Unverified, format!("wrote once via {:?}; could not read the note back ({e})", method), None))
+                    }
+                };
+                match compare_exact(t, &actual) {
+                    Ok(()) => Ok((StepStatus::Verified, format!("wrote {} characters once via {:?}; read-back matches", t.chars().count(), method), None)),
+                    Err(d) => Ok((StepStatus::Unverified, format!("wrote once via {:?}; read-back differs", method), Some(d))),
+                }
+            });
+            ordinal += 1;
+            last_dep = p_ins.step_id.clone();
+            match r2.status {
+                StepStatus::Verified => self.commit_note(&task_id, format!("typed {} characters in the new note", t.chars().count())),
+                StepStatus::Unverified => {
+                    // Show the difference; never retype.
+                    let d = r2.diff.clone();
+                    let msg = match d {
+                        Some(d) => format!(
+                            "The note doesn't match what you asked for (expected {} characters, found {}, first difference at character {}). I didn't retype it. Please check the note.",
+                            d.expected_len, d.actual_len, d.first_difference_at + 1
+                        ),
+                        None => format!("I'm not sure the text was entered correctly: {}. I didn't retype it.", r2.observation),
+                    };
+                    return self.finish(&task_id, TaskState::Unverified, ReplyKind::Result, msg, intent, ack, t0);
+                }
+                StepStatus::Cancelled => {
+                    return self.finish(&task_id, TaskState::Cancelled, ReplyKind::Result, "Cancelled before typing. The new note is open and empty.".into(), intent, ack, t0);
+                }
+                StepStatus::HandedBack => {
+                    return self.finish(&task_id, TaskState::Unverified, ReplyKind::Handback, format!("I opened a new note but {}. Nothing was typed.", r2.observation), intent, ack, t0);
+                }
+                _ => {
+                    return self.finish(&task_id, TaskState::Failed, ReplyKind::Result, format!("I opened a new note but couldn't type: {}.", r2.observation), intent, ack, t0);
+                }
+            }
+
+            // Step 3: independent verification read.
+            self.set_state(&task_id, TaskState::Verifying, 1);
+            let mut vargs = Map::new();
+            vargs.insert("text".into(), json!(t));
+            let p_ver = self.proposal(&ctx, "notepad.verify_text", Some(editor_ref.clone()), vargs, Expected { text_equals: Some(t.clone()), ..Default::default() }, vec![last_dep.clone()]);
+            let r3 = self.exec_step(&ctx, ordinal, &p_ver, false, |id| {
+                let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+                let actual = notepad.read_text(&id).map_err(Self::adapter_err)?;
+                match compare_exact(t, &actual) {
+                    Ok(()) => Ok((StepStatus::Verified, "note text matches exactly".into(), None)),
+                    Err(d) => Ok((StepStatus::Unverified, "note text differs".into(), Some(d))),
+                }
+            });
+            ordinal += 1;
+            last_dep = p_ver.step_id.clone();
+            if r3.status != StepStatus::Verified {
+                let msg = match r3.diff {
+                    Some(d) => format!("The note changed after typing (expected {} characters, found {}). I didn't retype it.", d.expected_len, d.actual_len),
+                    None => format!("I typed once but couldn't verify the note: {}.", r3.observation),
+                };
+                let state = if r3.status == StepStatus::Cancelled { TaskState::Cancelled } else { TaskState::Unverified };
+                return self.finish(&task_id, state, ReplyKind::Result, msg, intent, ack, t0);
+            }
+        } else {
+            self.set_state(&task_id, TaskState::Verifying, 1);
+        }
+
+        // Final step: unsaved and still open.
+        let p_uns = self.proposal(&ctx, "notepad.check_unsaved", Some(editor_ref.clone()), Map::new(), Expected { document_unsaved: Some(true), ..Default::default() }, vec![last_dep]);
+        let typed = text.is_some();
+        let r4 = self.exec_step(&ctx, ordinal, &p_uns, false, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let st = notepad.document_state(&id).map_err(Self::adapter_err)?;
+            let ok = if typed {
+                // Opened untitled, and the app now shows unsaved changes.
+                st.untitled_at_open && st.unsaved_changes
+            } else {
+                st.untitled_at_open && st.modified_marker != Some(true)
+            };
+            if ok {
+                Ok((
+                    StepStatus::Verified,
+                    format!("document opened untitled, still open, unsaved changes: {} (\"{}\")", st.unsaved_changes, st.display_name),
+                    None,
+                ))
+            } else {
+                Ok((StepStatus::Unverified, format!("could not confirm the note is unsaved (title \"{}\")", st.title), None))
+            }
+        });
+        if r4.status == StepStatus::Verified {
+            self.targets.lock().note_verified_window(&window_ref);
+            let msg = if typed {
+                "The note contains your text. It is still unsaved.".to_string()
+            } else {
+                "Notepad is open with a new, empty note.".to_string()
+            };
+            self.finish(&task_id, TaskState::Succeeded, ReplyKind::Result, msg, intent, ack, t0)
+        } else if r4.status == StepStatus::Cancelled {
+            self.finish(&task_id, TaskState::Cancelled, ReplyKind::Result, "Cancelled. The note is open; I didn't save anything.".into(), intent, ack, t0)
+        } else {
+            let msg = if typed {
+                format!("The note contains your text, but I couldn't confirm it's unsaved: {}.", r4.observation)
+            } else {
+                format!("Notepad is open, but I couldn't confirm the note: {}.", r4.observation)
+            };
+            self.finish(&task_id, TaskState::Partial, ReplyKind::Result, msg, intent, ack, t0)
+        }
+    }
+
+    /// "Move it left" — follow-up on the last uniquely verified window.
+    fn run_window_move(&self, intent: Intent, t0: Instant) -> Outcome {
+        let left = intent.direction == Some(Direction::Left);
+        let target = self.targets.lock().resolve_followup(Instant::now());
+        let window_ref = match target {
+            Ok(r) => r,
+            Err(_) => {
+                return self.simple(
+                    intent,
+                    ReplyKind::Clarify,
+                    "Which window? I only move a window I verified in the last two minutes. Open it with me first or name it.".into(),
+                    t0,
+                )
+            }
+        };
+        let (task_id, cancel) = self.begin_task(&format!("Window: snap {}", if left { "left" } else { "right" }), intent.source);
+        let turn_id = ids::turn_id();
+        let ctx = Ctx {
+            task_id: &task_id,
+            turn_id: &turn_id,
+            revision: 1,
+            cancel: &cancel,
+            deadline: ids::now() + time::Duration::seconds(TASK_DEADLINE_SECS),
+            confidence: intent.confidence,
+        };
+        let mut args = Map::new();
+        args.insert("direction".into(), json!(if left { "left" } else { "right" }));
+        let p = self.proposal(&ctx, "window.snap", Some(window_ref), args, Expected::default(), vec![]);
+        (self.sink)(BrokerEvent::Plan {
+            task_id: task_id.clone(),
+            revision: 1,
+            steps: vec![PlanStep { ordinal: 1, step_id: p.step_id.clone(), tool: p.tool.clone(), summary: format!("Snap the last verified window to the {}", if left { "left" } else { "right" }) }],
+        });
+        let ack = Some(t0.elapsed().as_millis());
+        let Some(_lease) = self.acquire_lease(&task_id, &cancel) else {
+            return self.finish(&task_id, TaskState::Failed, ReplyKind::Refusal, "Another task is using the keyboard and mouse.".into(), intent, ack, t0);
+        };
+        self.set_state(&task_id, TaskState::Executing, 1);
+        let window = self.window.clone();
+        let mut app = String::new();
+        let r = self.exec_step(&ctx, 1, &p, true, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            app = id.app.clone();
+            let (before, after) = window.snap(&id, left, &cancel).map_err(Self::adapter_err)?;
+            Ok((StepStatus::Verified, format!("bounds {:?} -> {:?}", before, after), None))
+        });
+        let side = if left { "left" } else { "right" };
+        match r.status {
+            StepStatus::Verified => {
+                self.set_state(&task_id, TaskState::Verifying, 1);
+                let name = if app == "notepad" { "Notepad" } else { app.as_str() };
+                self.finish(&task_id, TaskState::Succeeded, ReplyKind::Result, format!("Moved {name} to the {side} half of its display."), intent, ack, t0)
+            }
+            StepStatus::Cancelled => self.finish(&task_id, TaskState::Cancelled, ReplyKind::Result, "Cancelled. The window was not moved.".into(), intent, ack, t0),
+            _ => self.finish(&task_id, TaskState::Failed, ReplyKind::Result, format!("I couldn't move it: {}.", r.observation), intent, ack, t0),
+        }
+    }
+}

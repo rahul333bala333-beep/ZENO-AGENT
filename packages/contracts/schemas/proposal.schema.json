@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zeno.local/contracts/proposal/1.0.0",
+  "title": "ZENO step proposal",
+  "description": "A planner (deterministic parser or schema-constrained model) proposes one step. The broker independently decides whether to run it. target_ref is minted by the local target registry only; a model output that carries a target_ref it did not receive is rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "task_id", "turn_id", "revision", "step_id", "depends_on", "tool", "target_ref", "args", "expected", "deadline"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "task_id": { "type": "string", "pattern": "^task_[0-9a-f]{32}$" },
+    "turn_id": { "type": "string", "pattern": "^turn_[0-9a-f]{32}$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "step_id": { "type": "string", "pattern": "^step_[0-9a-f]{32}$" },
+    "depends_on": { "type": "array", "items": { "type": "string", "pattern": "^step_[0-9a-f]{32}$" }, "maxItems": 16, "uniqueItems": true },
+    "tool": { "type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)+$", "maxLength": 64 },
+    "target_ref": { "type": ["string", "null"], "pattern": "^tref_[0-9a-f]{32}$" },
+    "args": { "type": "object", "maxProperties": 16 },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text_equals": { "type": "string", "maxLength": 10000 },
+        "editor_empty": { "type": "boolean" },
+        "document_unsaved": { "type": "boolean" },
+        "foreground_app": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "deadline": { "type": "string", "format": "date-time" }
+  }
+}

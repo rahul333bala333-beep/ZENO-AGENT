@@ -1,0 +1,90 @@
+# ZENO AI: Windows voice agent
+
+ZENO controls approved Windows apps by typed or spoken command and **verifies every result from the target itself**. A local Rust broker decides what may run. Planners, including any future AI model, can only propose steps. Core commands need no AI key and no network.
+
+**Status:** Stage 1 (trusted desktop core) is working: the typed Notepad demonstration has been verified live. Voice needs the local speech engine (Python), which isn't installed on the build machine. See [docs/STATUS.md](docs/STATUS.md) and [docs/test-report.md](docs/test-report.md). **Not a release; do not distribute.**
+
+## Prerequisites (Windows 11 x64)
+
+* Node.js 20+ and npm
+* Rust (stable, `x86_64-pc-windows-msvc`) and Visual Studio 2022 Build Tools (C++ workload)
+* WebView2 runtime (included in Windows 11)
+* Voice only: Python 3.11+ (`winget install Python.Python.3.12`)
+
+## Set up and run
+
+```powershell
+cd D:\agent\ZENO-AGENT
+npm install
+npm run dev
+```
+
+On first launch, open **Permissions** and allow **Notepad**, then type:
+
+```
+Open Notepad and type project review at four
+```
+
+ZENO opens a new Notepad window, writes the text once, reads it back, confirms the note is unsaved, and says "The note contains your text. It is still unsaved."
+
+Stop at any time: **Esc** (window in focus), **Ctrl+Alt+Q** (global, configurable in Settings), tray → **Stop everything**, or "Zeno, stop".
+
+## Voice (local speech)
+
+```powershell
+.\scripts\setup-assistant.ps1 -DownloadModel
+```
+
+This creates `workers\assistant\.venv`, installs `faster-whisper==1.1.1` and downloads the multilingual `small` model to `%LOCALAPPDATA%\ZENO\models` (the only network step). Restart ZENO; the mic button turns gold. Hold the mic button or press **Ctrl+Space** in the window to talk.
+
+## Tests
+
+```powershell
+.\scripts\test-all.ps1
+```
+
+Runs the Rust broker suites (unit, workflow with test doubles, contract fixtures, utterance sets), the JSON-Schema contract tests, the UI reducer tests and typecheck, and the Python sidecar tests if the venv exists.
+
+Interactive desktop check (T01). It opens N Notepad windows, so run it in a test account with nobody using the mouse:
+
+```powershell
+.\scripts\run-t01.ps1 -Runs 10
+```
+
+Broker harness without the UI:
+
+```powershell
+cd apps\desktop\src-tauri
+cargo run -p zeno-broker --bin zeno-cli -- run --grant notepad "Open Notepad and type project review at four"
+```
+
+## Recovery
+
+* Data lives in `%LOCALAPPDATA%\ai.zeno.desktop\zeno.db`. On startup ZENO closes expired grants, marks unfinished tasks *interrupted*, and marks unresolved writes *unknown*. It never replays them and doesn't resume until you ask.
+* Clear history: **Task history → Clear history** (this also removes undo data).
+* Full reset: quit ZENO from the tray, then delete `%LOCALAPPDATA%\ai.zeno.desktop`.
+
+## Build an installer (internal testing only)
+
+```powershell
+.\scripts\build-release.ps1
+```
+
+This produces an **unsigned** NSIS installer under `apps\desktop\src-tauri\target\release\bundle\nsis`. The speech sidecar isn't bundled yet and update signature checks aren't configured (Stage 5).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `apps/desktop` | Tauri 2 + React UI |
+| `apps/desktop/src-tauri` | desktop shell (commands, tray, shortcut, sidecar pipe) |
+| `apps/desktop/src-tauri/broker` | trusted broker crate + `zeno-cli` harness + tests |
+| `workers/assistant` | Python sidecar (speech, optional planner) |
+| `packages/contracts` | JSON Schemas + TypeScript types |
+| `tests/contract` | shared cross-language fixtures |
+| `fixtures` | disposable Stayzy project, utterance sets, injection documents |
+| `docs` | STATUS, capabilities, architecture, privacy, test report, design concept |
+
+## Brand assets
+
+The emblem, wordmark and robot art are crops of the supplied concept image (`docs/design/concept-v2-assistant.png`). The official vector emblem and wordmark are **missing**. Drop them into `assets/brand/`, replace `apps/desktop/src/assets/brand/*.png`, and regenerate the app icons with `npx tauri icon <png>` in `apps/desktop`.

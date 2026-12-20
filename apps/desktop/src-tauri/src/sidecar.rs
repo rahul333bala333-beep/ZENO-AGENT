@@ -1,0 +1,226 @@
+//! Private child-process pipe to the Python assistant sidecar
+//! (workers/assistant): local Faster-Whisper transcription and optional
+//! schema-constrained planning. One JSON object per line, request IDs,
+//! 1 MiB line limit, per-request timeouts. Replies for requests that are no
+//! longer pending (cancelled / timed out) are ignored.
+
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const MAX_LINE: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SpeechStatus {
+    pub available: bool,
+    pub engine: Option<String>,
+    pub reason: Option<String>,
+    pub languages: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Sidecar {
+    child: Mutex<Option<Child>>,
+    stdin: Mutex<Option<ChildStdin>>,
+    pending: Arc<Mutex<HashMap<String, mpsc::Sender<Value>>>>,
+    status: Mutex<SpeechStatus>,
+}
+
+fn request_id() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 16];
+    rand::rng().fill_bytes(&mut b);
+    format!("req_{}", hex::encode(b))
+}
+
+/// Locate the sidecar. Order: ZENO_ASSISTANT_PYTHON env var, the dev venv in
+/// the repository, a packaged `zeno-assistant.exe` next to the app.
+pub fn locate(resource_dir: Option<&Path>) -> Option<(PathBuf, Vec<String>, PathBuf)> {
+    let worker_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../workers/assistant");
+    if let Some(py) = std::env::var_os("ZENO_ASSISTANT_PYTHON") {
+        return Some((PathBuf::from(py), vec!["-I".into(), "-m".into(), "zeno_assistant".into()], worker_dir));
+    }
+    let venv = worker_dir.join(".venv").join("Scripts").join("python.exe");
+    if venv.exists() {
+        return Some((venv, vec!["-m".into(), "zeno_assistant".into()], worker_dir));
+    }
+    if let Some(rd) = resource_dir {
+        let exe = rd.join("zeno-assistant").join("zeno-assistant.exe");
+        if exe.exists() {
+            let cwd = exe.parent().unwrap().to_path_buf();
+            return Some((exe, vec![], cwd));
+        }
+    }
+    None
+}
+
+impl Sidecar {
+    pub fn unavailable(reason: &str) -> Arc<Self> {
+        let s = Sidecar::default();
+        *s.status.lock() = SpeechStatus { available: false, engine: None, reason: Some(reason.into()), languages: vec![] };
+        Arc::new(s)
+    }
+
+    pub fn status(&self) -> SpeechStatus {
+        self.status.lock().clone()
+    }
+
+    pub fn start(program: &Path, args: &[String], cwd: &Path, audio_dir: &Path) -> Arc<Self> {
+        let mut cmd = Command::new(program);
+        cmd.args(args).current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // Keep the model offline unless the user provisions it explicitly, and
+        // confine audio reads to the broker's private clip directory.
+        cmd.env("HF_HUB_OFFLINE", "1").env("PYTHONUTF8", "1").env("ZENO_AUDIO_DIR", audio_dir);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => return Self::unavailable(&format!("could not start the speech engine: {e}")),
+        };
+        let stdout = child.stdout.take().expect("piped stdout");
+        let stdin = child.stdin.take().expect("piped stdin");
+        let s = Arc::new(Sidecar {
+            child: Mutex::new(Some(child)),
+            stdin: Mutex::new(Some(stdin)),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            status: Mutex::new(SpeechStatus::default()),
+        });
+        let pending = s.pending.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = Vec::new();
+                let n = match (&mut reader).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut line) {
+                    Ok(n) => n,
+                    Err(_) => break,
+                };
+                if n == 0 {
+                    break;
+                }
+                if line.len() > MAX_LINE {
+                    // Oversized message: drop it and resynchronise on the next newline.
+                    let mut sink = Vec::new();
+                    let _ = reader.read_until(b'\n', &mut sink);
+                    continue;
+                }
+                let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+                if v.get("v").and_then(|x| x.as_i64()) != Some(1) {
+                    continue;
+                }
+                let Some(id) = v.get("request_id").and_then(|x| x.as_str()) else { continue };
+                if let Some(tx) = pending.lock().remove(id) {
+                    let _ = tx.send(v);
+                } // else: late reply for a cancelled/timed-out request -> ignored
+            }
+        });
+        // Handshake.
+        match s.request(json!({"type": "hello"}), Duration::from_secs(30)) {
+            Ok(v) if v["type"] == "hello_ok" => {
+                let caps = &v["capabilities"];
+                let available = caps["speech"].as_bool().unwrap_or(false);
+                *s.status.lock() = SpeechStatus {
+                    available,
+                    engine: caps["engine"].as_str().map(String::from),
+                    reason: caps["reason"].as_str().map(String::from),
+                    languages: caps["languages"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                        .unwrap_or_default(),
+                };
+            }
+            Ok(v) => {
+                *s.status.lock() = SpeechStatus { reason: Some(format!("unexpected handshake: {}", v["type"])), ..Default::default() }
+            }
+            Err(e) => *s.status.lock() = SpeechStatus { reason: Some(format!("speech engine did not answer: {e}")), ..Default::default() },
+        }
+        s
+    }
+
+    pub fn request(&self, mut msg: Value, timeout: Duration) -> Result<Value, String> {
+        let id = request_id();
+        msg["v"] = json!(1);
+        msg["request_id"] = json!(id.clone());
+        let line = serde_json::to_string(&msg).map_err(|e| e.to_string())?;
+        if line.len() > MAX_LINE {
+            return Err("request too large".into());
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending.lock().insert(id.clone(), tx);
+        {
+            let mut g = self.stdin.lock();
+            let Some(stdin) = g.as_mut() else {
+                self.pending.lock().remove(&id);
+                return Err("speech engine not running".into());
+            };
+            if stdin.write_all(line.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).is_err() {
+                self.pending.lock().remove(&id);
+                return Err("speech engine pipe closed".into());
+            }
+        }
+        match rx.recv_timeout(timeout) {
+            Ok(v) => {
+                if v["type"] == "error" {
+                    Err(v["error"].as_str().unwrap_or("error").to_string())
+                } else {
+                    Ok(v)
+                }
+            }
+            Err(_) => {
+                self.pending.lock().remove(&id);
+                let _ = self.cancel(&id);
+                Err("timed out".into())
+            }
+        }
+    }
+
+    fn cancel(&self, id: &str) -> Result<(), String> {
+        let line = serde_json::to_string(&json!({"v":1,"request_id": id, "type":"cancel"})).unwrap();
+        let mut g = self.stdin.lock();
+        if let Some(stdin) = g.as_mut() {
+            let _ = stdin.write_all(line.as_bytes());
+            let _ = stdin.write_all(b"\n");
+            let _ = stdin.flush();
+        }
+        Ok(())
+    }
+
+    /// Drop every pending request (Stop): their late replies will be ignored.
+    pub fn cancel_all(&self) {
+        let ids: Vec<String> = self.pending.lock().drain().map(|(k, _)| k).collect();
+        for id in ids {
+            let _ = self.cancel(&id);
+        }
+    }
+
+    pub fn transcribe(&self, wav: &Path, language: &str) -> Result<(String, String, f64), String> {
+        if !self.status().available {
+            return Err(self.status().reason.unwrap_or_else(|| "speech engine unavailable".into()));
+        }
+        let v = self.request(
+            json!({"type":"transcribe","audio_path": wav.to_string_lossy(), "language": language, "timeout_ms": 20000}),
+            Duration::from_secs(25),
+        )?;
+        Ok((
+            v["text"].as_str().unwrap_or("").to_string(),
+            v["detected_language"].as_str().unwrap_or("unknown").to_string(),
+            v["language_probability"].as_f64().unwrap_or(0.0),
+        ))
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.request(json!({"type":"shutdown"}), Duration::from_millis(500));
+        if let Some(mut c) = self.child.lock().take() {
+            let _ = c.kill();
+        }
+    }
+}

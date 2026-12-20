@@ -1,0 +1,19 @@
+{
+  "name": "zeno",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ZENO AI - Windows voice agent with a trusted local action broker",
+  "workspaces": [
+    "apps/desktop",
+    "packages/contracts"
+  ],
+  "scripts": {
+    "dev": "npm run tauri:dev -w apps/desktop",
+    "build": "npm run tauri:build -w apps/desktop",
+    "test": "npm run test -w packages/contracts && npm run test -w apps/desktop",
+    "typecheck": "npm run typecheck -w apps/desktop && npm run typecheck -w packages/contracts"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

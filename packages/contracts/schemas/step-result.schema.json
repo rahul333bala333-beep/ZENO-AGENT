@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zeno.local/contracts/step-result/1.0.0",
+  "title": "ZENO step result",
+  "description": "Result of one executed (or refused) step. Observation is sanitized: it never contains raw dictation beyond the verified comparison, credentials, screenshots or message bodies.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "task_id", "step_id", "operation_id", "status", "observation", "error_code", "timestamp"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "task_id": { "type": "string", "pattern": "^task_[0-9a-f]{32}$" },
+    "step_id": { "type": "string", "pattern": "^step_[0-9a-f]{32}$" },
+    "operation_id": { "type": "string", "pattern": "^op_[0-9a-f]{32}$" },
+    "status": { "enum": ["verified", "unverified", "failed", "refused", "cancelled", "handed_back", "skipped"] },
+    "observation": { "type": "string", "maxLength": 2000 },
+    "error_code": {
+      "type": ["string", "null"],
+      "enum": [null, "unknown_tool", "unknown_field", "invalid_argument", "not_granted", "target_stale", "target_ambiguous", "editor_not_empty", "editor_inaccessible", "text_mismatch", "deadline_exceeded", "cancelled", "revision_superseded", "lease_unavailable", "adapter_error", "unsupported_platform", "approval_required", "handback_required", "rejected_by_policy"]
+    },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "undo_ref": { "type": ["string", "null"], "pattern": "^undo_[0-9a-f]{32}$" },
+    "diff": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "expected_len": { "type": "integer" },
+        "actual_len": { "type": "integer" },
+        "first_difference_at": { "type": "integer" }
+      }
+    }
+  }
+}

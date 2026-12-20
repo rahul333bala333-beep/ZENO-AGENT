@@ -1,0 +1,22 @@
+node_modules/
+dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+workers/assistant/.venv/
+workers/assistant/build/
+workers/assistant/dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+tests/reports/*.local.json
+# Signing material and secrets never go in source control.
+*.key
+*.pfx
+*.pem
+.env
+.env.*
+zeno.config.local.json
+*.tsbuildinfo

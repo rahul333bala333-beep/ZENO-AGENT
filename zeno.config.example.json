@@ -1,0 +1,24 @@
+{
+  "_comment": "Example settings. ZENO stores these in its SQLite preferences table; this file documents the keys and safe defaults. No secrets belong here: provider keys go to Windows Credential Manager.",
+  "preferences": {
+    "preferred_name": "",
+    "reply_style": "concise",
+    "language": "auto",
+    "theme": "dark",
+    "reduced_motion": "off",
+    "stop_shortcut": "Ctrl+Alt+Q"
+  },
+  "grants": [
+    { "scope_kind": "app", "scope_value": "notepad" }
+  ],
+  "speech": {
+    "engine": "faster-whisper",
+    "model_dir": "%LOCALAPPDATA%\\ZENO\\models\\faster-whisper-small",
+    "python_override_env": "ZENO_ASSISTANT_PYTHON"
+  },
+  "planner": {
+    "enabled": false,
+    "provider": null,
+    "cloud_requires_data_preview_consent": true
+  }
+}

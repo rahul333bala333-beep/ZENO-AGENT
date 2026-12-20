@@ -1,0 +1,12 @@
+{
+  "language": "ta-en",
+  "status": "EXPERIMENTAL - requires review by a bilingual (Tamil-English) reviewer before any pass is claimed (T03).",
+  "items": [
+    {"u": "Zeno, Notepad open pannu", "kind": "app_launch", "app": "notepad"},
+    {"u": "Notepad-a open pannunga", "kind": "app_launch", "app": "notepad"},
+    {"u": "Notepad thira", "kind": "app_launch", "app": "notepad"},
+    {"u": "Idha left side-la vai", "kind": "window_move", "direction": "left"},
+    {"u": "Idhu right side-la podu", "kind": "window_move", "direction": "right"},
+    {"u": "notepad open panni Stayzy review type pannu", "kind": "notepad_type", "text": "Stayzy review"}
+  ]
+}

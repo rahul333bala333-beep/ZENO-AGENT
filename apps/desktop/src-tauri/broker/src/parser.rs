@@ -1,0 +1,333 @@
+//! Versioned deterministic intent parser. Core commands never need an AI key,
+//! a cloud model or network access. Everything it does not recognise becomes
+//! `IntentKind::Unknown` with a focused clarification; it never guesses.
+//!
+//! Literal text rule (documented in docs/capabilities.md):
+//! * Text after "type"/"write"/"enter" is literal data, case preserved.
+//! * If it is wrapped in matching quotes, the inside is used exactly.
+//! * Otherwise surrounding whitespace and ONE trailing sentence terminator
+//!   (`.`, `!`, `?`) are removed, because it terminates the spoken/typed
+//!   command rather than the note.
+
+use crate::contracts::{
+    ControlWord, Direction, Intent, IntentKind, Language, ParserKind, Source, SCHEMA_VERSION,
+};
+use regex::Regex;
+use std::sync::LazyLock;
+
+pub const PARSER_VERSION: &str = "1.0.0";
+pub const MAX_INPUT_CHARS: usize = 10_000;
+
+static WAKE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^\s*(?:(?:hey|ok|okay)\s+)?zeno\b[\s,.:;!\-]*").unwrap());
+
+static NOTEPAD_TYPE_EN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?is)^(?:please\s+)?(?:open|launch|start)\s+(?:up\s+)?(?:a\s+new\s+|the\s+|a\s+)?notepad(?:\s+app)?\s*,?\s*(?:and\s+then|and|then)\s+(?:type|write|enter|put)\s+(?P<text>.+)$",
+    )
+    .unwrap()
+});
+
+static NOTEPAD_TYPE_TA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?is)^notepad(?:-?a|-?ah|-?ai)?\s+open\s+panni\s+(?P<text>.+?)\s+(?:type|ezhudhu|eluthu|ezhuthu)\s+pannu\s*[.!?]?$",
+    )
+    .unwrap()
+});
+
+static APP_LAUNCH_EN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:please\s+)?(?:open|launch|start)\s+(?:up\s+)?(?:a\s+new\s+|the\s+)?(?P<app>notepad|calculator|vs\s*code|visual\s+studio\s+code)(?:\s+app)?$",
+    )
+    .unwrap()
+});
+
+static APP_LAUNCH_TA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?P<app>notepad|calculator)(?:-?a|-?ah|-?ai)?\s+(?:open\s+pannu|open\s+pannunga|thira|thirakkavum)$",
+    )
+    .unwrap()
+});
+
+static WINDOW_MOVE_EN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:move|snap|put)\s+(?:it|this|that)(?:\s+window)?\s+(?:(?:to|on|onto)\s+(?:the\s+)?)?(?P<dir>left|right)(?:\s+side|\s+half)?$",
+    )
+    .unwrap()
+});
+
+static WINDOW_MOVE_TA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:idha|idhai|ithai|ithu|idhu|atha|adha|adhai)\s+(?P<dir>left|right)\s+side(?:-?la|-?le)?\s+(?:vai|vaiyi|vainga|podu)$",
+    )
+    .unwrap()
+});
+
+fn base(source: Source, kind: IntentKind) -> Intent {
+    Intent {
+        schema_version: SCHEMA_VERSION.into(),
+        parser: ParserKind::Deterministic,
+        parser_version: PARSER_VERSION.into(),
+        kind,
+        source,
+        language: Some(Language::En),
+        app: None,
+        text: None,
+        control: None,
+        direction: None,
+        confidence: 1.0,
+        clarification: None,
+    }
+}
+
+fn unknown(source: Source, why: &str) -> Intent {
+    let mut i = base(source, IntentKind::Unknown);
+    i.language = Some(Language::Unknown);
+    i.confidence = 0.0;
+    i.clarification = Some(why.into());
+    i
+}
+
+/// Normalise for phrase matching: ASCII-lowercase, collapse whitespace,
+/// strip trailing terminators.
+fn norm(s: &str) -> String {
+    let lc = s.to_ascii_lowercase();
+    let collapsed = lc.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed
+        .trim_end_matches(|c: char| c == '.' || c == '!' || c == '?' || c == ',')
+        .trim()
+        .to_string()
+}
+
+/// Apply the literal text rule.
+pub fn clean_literal(text: &str) -> String {
+    let t = text.trim();
+    let pairs = [('"', '"'), ('\'', '\''), ('\u{201C}', '\u{201D}'), ('\u{2018}', '\u{2019}')];
+    for (open, close) in pairs {
+        let mut chars = t.chars();
+        if t.chars().count() >= 2 && chars.next() == Some(open) && t.ends_with(close) {
+            let inner: String = {
+                let v: Vec<char> = t.chars().collect();
+                v[1..v.len() - 1].iter().collect()
+            };
+            return inner;
+        }
+        // Quote followed by a command terminator: "text".
+        for term in ['.', '!', '?'] {
+            let mut suffix = String::new();
+            suffix.push(close);
+            suffix.push(term);
+            if t.chars().count() >= 3 && t.starts_with(open) && t.ends_with(&suffix) {
+                let v: Vec<char> = t.chars().collect();
+                return v[1..v.len() - 2].iter().collect();
+            }
+        }
+    }
+    let mut out = t.to_string();
+    if out.ends_with(['.', '!', '?']) {
+        out.pop();
+    }
+    out.trim_end().to_string()
+}
+
+/// Detect the locally reserved stop phrase. This runs on every transcript
+/// before any planning so stop never depends on inference.
+pub fn is_reserved_stop(input: &str) -> Option<ControlWord> {
+    let had_wake = WAKE.is_match(input);
+    let stripped = WAKE.replace(input, "");
+    let n = norm(&stripped);
+    match n.as_str() {
+        "stop everything" | "cancel everything" | "stop all" => Some(ControlWord::StopEverything),
+        "stop" | "stop now" | "stop listening" => Some(ControlWord::Stop),
+        _ if had_wake && n.is_empty() => None,
+        _ => None,
+    }
+}
+
+pub fn parse(input: &str, source: Source) -> Intent {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return unknown(source, "I didn't get a command. Type or say what you want me to do.");
+    }
+    if raw.chars().count() > MAX_INPUT_CHARS {
+        return unknown(source, "That command is too long. Keep it under 10,000 characters.");
+    }
+    let stripped_cow = WAKE.replace(raw, "");
+    let stripped = stripped_cow.trim();
+    let n = norm(stripped);
+
+    // Reserved controls first.
+    let control = match n.as_str() {
+        "stop everything" | "cancel everything" | "stop all" => Some(ControlWord::StopEverything),
+        "stop" | "stop now" | "stop listening" => Some(ControlWord::Stop),
+        "quiet" | "be quiet" | "stop speaking" | "stop talking" | "silence" => Some(ControlWord::Quiet),
+        "pause" | "wait" | "hold on" => Some(ControlWord::Pause),
+        "resume" | "continue" | "go on" | "carry on" => Some(ControlWord::Resume),
+        "cancel" | "cancel that" | "cancel the move" | "never mind" | "nevermind" => Some(ControlWord::Cancel),
+        "forget this session" | "forget the session" => Some(ControlWord::ForgetSession),
+        _ => None,
+    };
+    if let Some(c) = control {
+        let mut i = base(source, IntentKind::Control);
+        i.control = Some(c);
+        return i;
+    }
+    match n.as_str() {
+        "start dictation" | "begin dictation" => return base(source, IntentKind::DictationStart),
+        "end dictation" | "stop dictation" => return base(source, IntentKind::DictationEnd),
+        _ => {}
+    }
+    if n.starts_with("what is still running")
+        || n.starts_with("what's still running")
+        || n.starts_with("what did you finish")
+        || n.starts_with("how far along")
+        || n == "status"
+    {
+        return base(source, IntentKind::QueryStatus);
+    }
+
+    for (re, lang) in [(&*NOTEPAD_TYPE_EN, Language::En), (&*NOTEPAD_TYPE_TA, Language::TaEn)] {
+        if let Some(c) = re.captures(stripped) {
+            let text = clean_literal(c.name("text").map(|m| m.as_str()).unwrap_or(""));
+            if text.trim().is_empty() {
+                return unknown(source, "What should I type in the new note?");
+            }
+            let mut i = base(source, IntentKind::NotepadType);
+            i.app = Some("notepad".into());
+            i.text = Some(text);
+            i.language = Some(lang);
+            return i;
+        }
+    }
+
+    for (re, lang) in [(&*APP_LAUNCH_EN, Language::En), (&*APP_LAUNCH_TA, Language::TaEn)] {
+        if let Some(c) = re.captures(&n) {
+            let app = c.name("app").map(|m| m.as_str()).unwrap_or("");
+            let app = match app {
+                a if a.starts_with("vs") || a.starts_with("visual") => "vscode",
+                a => a,
+            };
+            let mut i = base(source, IntentKind::AppLaunch);
+            i.app = Some(app.to_string());
+            i.language = Some(lang);
+            return i;
+        }
+    }
+
+    for (re, lang) in [(&*WINDOW_MOVE_EN, Language::En), (&*WINDOW_MOVE_TA, Language::TaEn)] {
+        if let Some(c) = re.captures(&n) {
+            let dir = match c.name("dir").map(|m| m.as_str()) {
+                Some("left") => Direction::Left,
+                _ => Direction::Right,
+            };
+            let mut i = base(source, IntentKind::WindowMove);
+            i.direction = Some(dir);
+            i.language = Some(lang);
+            return i;
+        }
+    }
+
+    unknown(
+        source,
+        "I can't do that yet. Try \"Open Notepad and type …\", \"Open Notepad\" or \"Move it left\".",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> Intent {
+        parse(s, Source::Typed)
+    }
+
+    #[test]
+    fn first_demonstration_phrase() {
+        let i = p("Open Notepad and type project review at four");
+        assert_eq!(i.kind, IntentKind::NotepadType);
+        assert_eq!(i.app.as_deref(), Some("notepad"));
+        assert_eq!(i.text.as_deref(), Some("project review at four"));
+        assert_eq!(i.parser_version, PARSER_VERSION);
+    }
+
+    #[test]
+    fn trailing_terminator_removed_once_and_case_preserved() {
+        let i = p("Hey Zeno, open notepad and type Check The Booking Screen.");
+        assert_eq!(i.text.as_deref(), Some("Check The Booking Screen"));
+        let i = p("open notepad and type wow!!");
+        assert_eq!(i.text.as_deref(), Some("wow!"));
+    }
+
+    #[test]
+    fn quoted_text_is_exact() {
+        let i = p("open notepad and type \"delete the file.\"");
+        assert_eq!(i.text.as_deref(), Some("delete the file."));
+        let i = p("open notepad and type \u{201C}  spaced  \u{201D}.");
+        assert_eq!(i.text.as_deref(), Some("  spaced  "));
+    }
+
+    #[test]
+    fn literal_phrases_are_not_commands() {
+        // "stop" inside literal text is data, not the control word.
+        let i = p("open notepad and type stop everything now");
+        assert_eq!(i.kind, IntentKind::NotepadType);
+        assert_eq!(i.text.as_deref(), Some("stop everything now"));
+    }
+
+    #[test]
+    fn controls() {
+        assert_eq!(p("Zeno, stop").control, Some(ControlWord::Stop));
+        assert_eq!(p("stop everything").control, Some(ControlWord::StopEverything));
+        assert_eq!(p("Quiet").control, Some(ControlWord::Quiet));
+        assert_eq!(p("pause").control, Some(ControlWord::Pause));
+        assert_eq!(p("Resume.").control, Some(ControlWord::Resume));
+        assert_eq!(p("forget this session").control, Some(ControlWord::ForgetSession));
+        assert_eq!(is_reserved_stop("Zeno, stop."), Some(ControlWord::Stop));
+        assert_eq!(is_reserved_stop("stop the music please"), None);
+    }
+
+    #[test]
+    fn tamil_english_mixed() {
+        let i = p("Zeno, Notepad open pannu");
+        assert_eq!(i.kind, IntentKind::AppLaunch);
+        assert_eq!(i.app.as_deref(), Some("notepad"));
+        assert_eq!(i.language, Some(Language::TaEn));
+        let i = p("Idha left side-la vai");
+        assert_eq!(i.kind, IntentKind::WindowMove);
+        assert_eq!(i.direction, Some(Direction::Left));
+        let i = p("notepad open panni Stayzy review type pannu");
+        assert_eq!(i.kind, IntentKind::NotepadType);
+        assert_eq!(i.text.as_deref(), Some("Stayzy review"));
+    }
+
+    #[test]
+    fn window_move_english() {
+        let i = p("move it left");
+        assert_eq!(i.kind, IntentKind::WindowMove);
+        assert_eq!(i.direction, Some(Direction::Left));
+        assert_eq!(p("Snap this to the right.").direction, Some(Direction::Right));
+    }
+
+    #[test]
+    fn unknown_fails_closed_with_clarification() {
+        let i = p("delete everything in downloads");
+        assert_eq!(i.kind, IntentKind::Unknown);
+        assert!(i.clarification.is_some());
+        assert_eq!(i.confidence, 0.0);
+        assert_eq!(p("").kind, IntentKind::Unknown);
+        assert_eq!(p("open notepad and type   ").kind, IntentKind::Unknown);
+        assert_eq!(p("open notepad and type .").kind, IntentKind::Unknown);
+    }
+
+    #[test]
+    fn app_launch() {
+        assert_eq!(p("Open Notepad").kind, IntentKind::AppLaunch);
+        assert_eq!(p("open vs code").app.as_deref(), Some("vscode"));
+    }
+
+    #[test]
+    fn multiline_literal_kept() {
+        let i = p("open notepad and type line one\nline two");
+        assert_eq!(i.text.as_deref(), Some("line one\nline two"));
+    }
+}

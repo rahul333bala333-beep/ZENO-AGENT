@@ -1,0 +1,26 @@
+[project]
+name = "zeno-assistant"
+version = "0.1.0"
+description = "ZENO assistant sidecar: local Faster-Whisper speech and optional schema-constrained planning"
+requires-python = ">=3.11"
+license = { text = "UNLICENSED" }
+# Core protocol uses only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# Pinned for reproducible installs; faster-whisper is MIT, CTranslate2 is MIT.
+speech = ["faster-whisper==1.1.1"]
+dev = ["pytest==8.3.4"]
+
+[project.scripts]
+zeno-assistant = "zeno_assistant.__main__:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["zeno_assistant*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

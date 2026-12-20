@@ -1,0 +1,40 @@
+<#
+.SYNOPSIS
+  Sets up the ZENO speech sidecar (workers/assistant) in a local venv.
+
+.DESCRIPTION
+  Requires Python 3.11+ (https://www.python.org/downloads/windows/ or
+  `winget install Python.Python.3.12`). Creates workers\assistant\.venv,
+  installs pinned dependencies, and with -DownloadModel fetches the
+  multilingual faster-whisper "small" model (Systran/faster-whisper-small,
+  MIT) into %LOCALAPPDATA%\ZENO\models\faster-whisper-small. This is the
+  only step that uses the network; at runtime the sidecar runs offline.
+
+.EXAMPLE
+  .\scripts\setup-assistant.ps1 -DownloadModel
+#>
+param(
+  [switch]$DownloadModel,
+  [string]$Python = "python"
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$worker = Join-Path $root "workers\assistant"
+
+$ver = & $Python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+if (-not $ver -or [version]$ver -lt [version]"3.11") {
+  throw "Python 3.11+ is required (found: '$ver'). Install it, then rerun with -Python <path-to-python.exe>."
+}
+& $Python -m venv (Join-Path $worker ".venv")
+$py = Join-Path $worker ".venv\Scripts\python.exe"
+& $py -m pip install --upgrade pip
+& $py -m pip install -e "$worker[speech,dev]"
+
+if ($DownloadModel) {
+  $dest = Join-Path $env:LOCALAPPDATA "ZENO\models\faster-whisper-small"
+  New-Item -ItemType Directory -Force $dest | Out-Null
+  & $py -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small', local_dir=r'$dest')"
+  Write-Host "Model provisioned at $dest"
+}
+& $py -m pytest -q $worker\tests
+Write-Host "ZENO assistant ready. Restart ZENO to enable voice."

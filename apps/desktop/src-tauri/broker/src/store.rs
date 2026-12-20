@@ -1,0 +1,432 @@
+//! SQLite store with reversible migrations, foreign keys and transactional
+//! state transitions. Retention: redacted task summaries for 7 days.
+
+use crate::ids;
+use crate::policy::Grant;
+use crate::task::TaskState;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::path::Path;
+
+pub const RETENTION_DAYS: i64 = 7;
+
+struct Migration {
+    version: i64,
+    up: &'static str,
+    down: &'static str,
+}
+
+const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    up: include_str!("../migrations/0001_init.up.sql"),
+    down: include_str!("../migrations/0001_init.down.sql"),
+}];
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("invalid state transition {0} -> {1}")]
+    BadTransition(String, String),
+    #[error("not found")]
+    NotFound,
+}
+
+pub struct Store {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskRow {
+    pub id: String,
+    pub state: String,
+    pub revision: i64,
+    pub summary: String,
+    pub source: String,
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    pub result_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StepRow {
+    pub id: String,
+    pub ordinal: i64,
+    pub revision: i64,
+    pub tool: String,
+    pub status: String,
+    pub error_code: Option<String>,
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct RecoveryReport {
+    pub interrupted_tasks: usize,
+    pub unknown_intents: usize,
+    pub expired_grants: usize,
+    pub purged_tasks: usize,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    pub fn open_in_memory() -> Result<Self, StoreError> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self, StoreError> {
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "journal_mode", "WAL").ok();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+        )?;
+        let mut s = Store { conn };
+        s.migrate_up()?;
+        Ok(s)
+    }
+
+    pub fn schema_version(&self) -> Result<i64, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?)
+    }
+
+    pub fn migrate_up(&mut self) -> Result<(), StoreError> {
+        let current = self.schema_version()?;
+        for m in MIGRATIONS.iter().filter(|m| m.version > current) {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(m.up)?;
+            tx.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
+                params![m.version, ids::now_rfc3339()],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Reverse migrations down to `target` (exclusive of target's own up).
+    pub fn migrate_down(&mut self, target: i64) -> Result<(), StoreError> {
+        let current = self.schema_version()?;
+        for m in MIGRATIONS.iter().rev().filter(|m| m.version > target && m.version <= current) {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(m.down)?;
+            tx.execute("DELETE FROM schema_migrations WHERE version = ?1", params![m.version])?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    // ---------- tasks ----------
+
+    pub fn insert_task(&self, id: &str, summary: &str, source: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO tasks(id, state, revision, summary, source, started_at) VALUES (?1,'queued',1,?2,?3,?4)",
+            params![id, summary, source, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// Transactional, validated state transition.
+    pub fn transition(&mut self, id: &str, next: TaskState) -> Result<TaskState, StoreError> {
+        let tx = self.conn.transaction()?;
+        let cur: Option<String> = tx
+            .query_row("SELECT state FROM tasks WHERE id = ?1", params![id], |r| r.get(0))
+            .optional()?;
+        let cur = cur.ok_or(StoreError::NotFound)?;
+        let cur_state = TaskState::parse(&cur).ok_or(StoreError::NotFound)?;
+        if cur_state == next {
+            tx.commit()?;
+            return Ok(next);
+        }
+        if !cur_state.can_transition_to(next) {
+            return Err(StoreError::BadTransition(cur, next.as_str().into()));
+        }
+        let ended = if next.is_terminal() { Some(ids::now_rfc3339()) } else { None };
+        tx.execute(
+            "UPDATE tasks SET state = ?2, ended_at = COALESCE(?3, ended_at) WHERE id = ?1",
+            params![id, next.as_str(), ended],
+        )?;
+        tx.commit()?;
+        Ok(next)
+    }
+
+    pub fn set_revision(&self, id: &str, revision: u32) -> Result<(), StoreError> {
+        self.conn.execute("UPDATE tasks SET revision = ?2 WHERE id = ?1", params![id, revision])?;
+        Ok(())
+    }
+
+    pub fn set_result_text(&self, id: &str, text: &str) -> Result<(), StoreError> {
+        self.conn.execute("UPDATE tasks SET result_text = ?2 WHERE id = ?1", params![id, text])?;
+        Ok(())
+    }
+
+    pub fn task_state(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT state FROM tasks WHERE id = ?1", params![id], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn list_tasks(&self, limit: usize) -> Result<Vec<TaskRow>, StoreError> {
+        let mut st = self.conn.prepare(
+            "SELECT id,state,revision,summary,source,started_at,ended_at,result_text FROM tasks ORDER BY started_at DESC LIMIT ?1",
+        )?;
+        let rows = st
+            .query_map(params![limit as i64], |r| {
+                Ok(TaskRow {
+                    id: r.get(0)?,
+                    state: r.get(1)?,
+                    revision: r.get(2)?,
+                    summary: r.get(3)?,
+                    source: r.get(4)?,
+                    started_at: r.get(5)?,
+                    ended_at: r.get(6)?,
+                    result_text: r.get(7)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    // ---------- steps ----------
+
+    pub fn insert_step(&self, id: &str, task_id: &str, revision: u32, ordinal: u32, tool: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO steps(id, task_id, revision, ordinal, tool, status, updated_at) VALUES (?1,?2,?3,?4,?5,'planned',?6)",
+            params![id, task_id, revision, ordinal, tool, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_step(
+        &self,
+        id: &str,
+        status: &str,
+        error_code: Option<&str>,
+        evidence: &str,
+        operation_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE steps SET status=?2, error_code=?3, evidence=?4, operation_id=COALESCE(?5,operation_id), updated_at=?6 WHERE id=?1",
+            params![id, status, error_code, evidence, operation_id, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_steps(&self, task_id: &str) -> Result<Vec<StepRow>, StoreError> {
+        let mut st = self.conn.prepare(
+            "SELECT id,ordinal,revision,tool,status,error_code,evidence FROM steps WHERE task_id=?1 ORDER BY revision, ordinal",
+        )?;
+        let rows = st
+            .query_map(params![task_id], |r| {
+                Ok(StepRow {
+                    id: r.get(0)?,
+                    ordinal: r.get(1)?,
+                    revision: r.get(2)?,
+                    tool: r.get(3)?,
+                    status: r.get(4)?,
+                    error_code: r.get(5)?,
+                    evidence: r.get(6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    // ---------- operation intents ----------
+
+    pub fn record_intent(&self, operation_id: &str, step_id: &str, tool: &str, args_digest: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO intents(operation_id, step_id, tool, args_digest, state, created_at) VALUES (?1,?2,?3,?4,'pending',?5)",
+            params![operation_id, step_id, tool, args_digest, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn resolve_intent(&self, operation_id: &str, state: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE intents SET state=?2, resolved_at=?3 WHERE operation_id=?1 AND state='pending'",
+            params![operation_id, state, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn intent_state(&self, operation_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT state FROM intents WHERE operation_id=?1", params![operation_id], |r| r.get(0))
+            .optional()?)
+    }
+
+    // ---------- grants ----------
+
+    pub fn upsert_grant(&self, g: &Grant) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO grants(id, scope_kind, scope_value, expires_at, created_at) VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT(scope_kind, scope_value) DO UPDATE SET expires_at=excluded.expires_at",
+            params![g.id, g.scope_kind, g.scope_value, g.expires_at, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_grant(&self, scope_kind: &str, scope_value: &str) -> Result<bool, StoreError> {
+        Ok(self.conn.execute(
+            "DELETE FROM grants WHERE scope_kind=?1 AND scope_value=?2",
+            params![scope_kind, scope_value],
+        )? > 0)
+    }
+
+    pub fn load_grants(&self) -> Result<Vec<Grant>, StoreError> {
+        let mut st = self.conn.prepare("SELECT id,scope_kind,scope_value,expires_at FROM grants ORDER BY created_at")?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(Grant { id: r.get(0)?, scope_kind: r.get(1)?, scope_value: r.get(2)?, expires_at: r.get(3)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    // ---------- preferences ----------
+
+    pub fn set_pref(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO preferences(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_pref(&self, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM preferences WHERE key=?1", params![key], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn list_prefs(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let mut st = self.conn.prepare("SELECT key,value FROM preferences ORDER BY key")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    // ---------- restart policy / retention ----------
+
+    /// Run at startup: close expired grants, mark in-flight tasks interrupted
+    /// and unresolved write intents unknown (never replayed), purge old rows.
+    pub fn recover_on_start(&mut self) -> Result<RecoveryReport, StoreError> {
+        let now = ids::now();
+        let now_s = ids::rfc3339(now);
+        let tx = self.conn.transaction()?;
+        let expired_grants = tx.execute(
+            "DELETE FROM grants WHERE expires_at IS NOT NULL AND expires_at <= ?1",
+            params![now_s],
+        )?;
+        let interrupted_tasks = tx.execute(
+            "UPDATE tasks SET state='interrupted', ended_at=?1,
+               result_text=COALESCE(result_text,'Interrupted by a restart. Actual state must be checked before resuming.')
+             WHERE state NOT IN ('succeeded','partial','unverified','failed','interrupted','cancelled')",
+            params![now_s],
+        )?;
+        let unknown_intents = tx.execute(
+            "UPDATE intents SET state='unknown', resolved_at=?1 WHERE state='pending'",
+            params![now_s],
+        )?;
+        let cutoff = ids::rfc3339(now - time::Duration::days(RETENTION_DAYS));
+        let purged_tasks = tx.execute("DELETE FROM tasks WHERE started_at < ?1", params![cutoff])?;
+        tx.commit()?;
+        Ok(RecoveryReport { interrupted_tasks, unknown_intents, expired_grants, purged_tasks })
+    }
+
+    /// Local "clear history": removes task/step/intent/change history.
+    /// Undo data stored in `changes` is lost with it.
+    pub fn clear_history(&self) -> Result<usize, StoreError> {
+        Ok(self.conn.execute("DELETE FROM tasks", [])?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_apply_and_reverse() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.schema_version().unwrap(), 1);
+        s.migrate_down(0).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 0);
+        s.migrate_up().unwrap();
+        assert_eq!(s.schema_version().unwrap(), 1);
+    }
+
+    #[test]
+    fn foreign_keys_enforced() {
+        let s = Store::open_in_memory().unwrap();
+        assert!(s.insert_step("step_1", "task_missing", 1, 1, "notepad.verify_text").is_err());
+    }
+
+    #[test]
+    fn unique_ordinal_per_revision() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_task("task_a", "t", "typed").unwrap();
+        s.insert_step("step_1", "task_a", 1, 1, "x").unwrap();
+        assert!(s.insert_step("step_2", "task_a", 1, 1, "x").is_err());
+        s.insert_step("step_3", "task_a", 2, 1, "x").unwrap();
+    }
+
+    #[test]
+    fn transitions_validated() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.insert_task("task_a", "t", "typed").unwrap();
+        assert!(s.transition("task_a", TaskState::Succeeded).is_err());
+        s.transition("task_a", TaskState::Planning).unwrap();
+        s.transition("task_a", TaskState::Executing).unwrap();
+        s.transition("task_a", TaskState::Verifying).unwrap();
+        s.transition("task_a", TaskState::Succeeded).unwrap();
+        assert!(s.transition("task_a", TaskState::Executing).is_err());
+    }
+
+    #[test]
+    fn restart_marks_interrupted_and_unknown_never_replays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("zeno.db");
+        {
+            let mut s = Store::open(&path).unwrap();
+            s.insert_task("task_a", "t", "typed").unwrap();
+            s.transition("task_a", TaskState::Planning).unwrap();
+            s.transition("task_a", TaskState::Executing).unwrap();
+            s.insert_step("step_1", "task_a", 1, 1, "notepad.insert_literal_text").unwrap();
+            s.record_intent("op_1", "step_1", "notepad.insert_literal_text", "digest").unwrap();
+            // simulated crash: no resolve
+        }
+        let mut s = Store::open(&path).unwrap();
+        let rep = s.recover_on_start().unwrap();
+        assert_eq!(rep.interrupted_tasks, 1);
+        assert_eq!(rep.unknown_intents, 1);
+        assert_eq!(s.task_state("task_a").unwrap().as_deref(), Some("interrupted"));
+        assert_eq!(s.intent_state("op_1").unwrap().as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn expired_grants_closed_on_start() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut g = Grant::app("notepad");
+        g.expires_at = Some(ids::rfc3339(ids::now() - time::Duration::seconds(5)));
+        s.upsert_grant(&g).unwrap();
+        s.upsert_grant(&Grant::app("calculator")).unwrap();
+        let rep = s.recover_on_start().unwrap();
+        assert_eq!(rep.expired_grants, 1);
+        assert_eq!(s.load_grants().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn preferences_roundtrip() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_pref("reply_style", "concise").unwrap();
+        s.set_pref("reply_style", "silent").unwrap();
+        assert_eq!(s.get_pref("reply_style").unwrap().as_deref(), Some("silent"));
+    }
+}
