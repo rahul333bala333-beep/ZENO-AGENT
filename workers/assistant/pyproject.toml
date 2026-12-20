@@ -12,6 +12,9 @@ dependencies = []
 # faster-whisper 1.1.1 imports `requests`, which huggingface_hub 1.x+ no longer installs.
 speech = ["faster-whisper==1.1.1", "requests==2.32.3"]
 dev = ["pytest==8.3.4"]
+# NVIDIA GPU acceleration (CUDA 12 cuBLAS + cuDNN 9 for CTranslate2 4.x).
+# ~1.1 GB download. Without it the sidecar uses the CPU (int8).
+gpu = ["nvidia-cublas-cu12==12.9.2.10", "nvidia-cudnn-cu12==9.29.0.40"]
 
 [project.scripts]
 zeno-assistant = "zeno_assistant.__main__:main"

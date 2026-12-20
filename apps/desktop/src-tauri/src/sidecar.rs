@@ -23,6 +23,28 @@ pub struct SpeechStatus {
     pub engine: Option<String>,
     pub reason: Option<String>,
     pub languages: Vec<String>,
+    /// "pending" until the model is loaded and has decoded once, then "ready".
+    pub warm_up: Option<String>,
+    /// e.g. "cuda/float16" or "cpu/int8".
+    pub device: Option<String>,
+    pub warm_ms: Option<u64>,
+    /// Why a present GPU was not used (missing CUDA libraries, ...).
+    pub gpu_fallback: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Transcript {
+    pub text: String,
+    pub detected_language: String,
+    pub language_probability: f64,
+    /// Engine decode time only.
+    pub decode_ms: u64,
+    /// Time the request waited behind other work in the sidecar.
+    pub queued_ms: u64,
+    /// Round trip seen by the broker (pipe + queue + decode).
+    pub round_trip_ms: u64,
+    pub audio_ms: u64,
+    pub device: String,
 }
 
 #[derive(Default)]
@@ -64,7 +86,7 @@ pub fn locate(resource_dir: Option<&Path>) -> Option<(PathBuf, Vec<String>, Path
 impl Sidecar {
     pub fn unavailable(reason: &str) -> Arc<Self> {
         let s = Sidecar::default();
-        *s.status.lock() = SpeechStatus { available: false, engine: None, reason: Some(reason.into()), languages: vec![] };
+        *s.status.lock() = SpeechStatus { available: false, reason: Some(reason.into()), ..Default::default() };
         Arc::new(s)
     }
 
@@ -136,6 +158,9 @@ impl Sidecar {
                         .as_array()
                         .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
                         .unwrap_or_default(),
+                    warm_up: caps["warm_up"].as_str().map(String::from),
+                    device: caps["device"].as_str().map(String::from),
+                    ..Default::default()
                 };
             }
             Ok(v) => {
@@ -202,19 +227,53 @@ impl Sidecar {
         }
     }
 
-    pub fn transcribe(&self, wav: &Path, language: &str) -> Result<(String, String, f64), String> {
+    /// Block until the model is loaded and warmed up (the sidecar queues this
+    /// behind its warm-up), then record the device in the status.
+    pub fn wait_warm(&self) {
+        if !self.status().available {
+            return;
+        }
+        if let Ok(v) = self.request(json!({"type":"warm"}), Duration::from_secs(180)) {
+            let caps = &v["capabilities"];
+            let mut st = self.status.lock();
+            st.warm_up = caps["warm_up"].as_str().map(String::from);
+            st.device = caps["device"].as_str().map(String::from);
+            st.warm_ms = caps["warm_ms"].as_u64();
+            st.gpu_fallback = caps["fallback"].as_str().map(String::from);
+        }
+    }
+
+    /// Keep the GPU clocked up while the user speaks (no-op on CPU).
+    pub fn keep_warm(&self, ms: u64) {
+        if self.status().available {
+            let _ = self.request(json!({"type":"warm","timeout_ms": ms.clamp(100, 20000)}), Duration::from_secs(2));
+        }
+    }
+
+    /// Transcribe an in-memory WAV clip. The audio never touches the disk:
+    /// it goes base64-encoded over the private pipe.
+    pub fn transcribe_b64(&self, wav_b64: &str, language: &str, mode: &str, hotwords: Option<&str>) -> Result<Transcript, String> {
         if !self.status().available {
             return Err(self.status().reason.unwrap_or_else(|| "speech engine unavailable".into()));
         }
-        let v = self.request(
-            json!({"type":"transcribe","audio_path": wav.to_string_lossy(), "language": language, "timeout_ms": 20000}),
-            Duration::from_secs(25),
-        )?;
-        Ok((
-            v["text"].as_str().unwrap_or("").to_string(),
-            v["detected_language"].as_str().unwrap_or("unknown").to_string(),
-            v["language_probability"].as_f64().unwrap_or(0.0),
-        ))
+        let mut msg = json!({"type":"transcribe","audio_b64": wav_b64, "language": language, "mode": mode,
+                              "numbers": "words", "timeout_ms": 20000});
+        if let Some(h) = hotwords.filter(|h| !h.trim().is_empty()) {
+            msg["hotwords"] = json!(h.chars().take(200).collect::<String>());
+        }
+        let t0 = std::time::Instant::now();
+        let v = self.request(msg, Duration::from_secs(25))?;
+        let tm = &v["timings"];
+        Ok(Transcript {
+            text: v["text"].as_str().unwrap_or("").to_string(),
+            detected_language: v["detected_language"].as_str().unwrap_or("unknown").to_string(),
+            language_probability: v["language_probability"].as_f64().unwrap_or(0.0),
+            decode_ms: tm["decode_ms"].as_u64().unwrap_or(0),
+            queued_ms: tm["queued_ms"].as_u64().unwrap_or(0),
+            round_trip_ms: t0.elapsed().as_millis() as u64,
+            audio_ms: tm["audio_ms"].as_u64().unwrap_or(0),
+            device: tm["device"].as_str().unwrap_or("").to_string(),
+        })
     }
 
     pub fn shutdown(&self) {

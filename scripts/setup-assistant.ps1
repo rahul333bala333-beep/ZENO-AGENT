@@ -10,11 +10,15 @@
   MIT) into %LOCALAPPDATA%\ZENO\models\faster-whisper-small. This is the
   only step that uses the network; at runtime the sidecar runs offline.
 
+  With -Gpu it also installs the CUDA 12 cuBLAS and cuDNN 9 runtime wheels
+  (~1.1 GB) so an NVIDIA GPU is used; without them the CPU is used.
+
 .EXAMPLE
-  .\scripts\setup-assistant.ps1 -DownloadModel
+  .\scripts\setup-assistant.ps1 -DownloadModel -Gpu
 #>
 param(
   [switch]$DownloadModel,
+  [switch]$Gpu,
   # small (~480 MB, best for Tamil), base (~145 MB) or tiny (~75 MB). All multilingual.
   [ValidateSet("small", "base", "tiny")][string]$Model = "small",
   [string]$Python = "python"
@@ -30,7 +34,8 @@ if (-not $ver -or [version]$ver -lt [version]"3.11") {
 & $Python -m venv (Join-Path $worker ".venv")
 $py = Join-Path $worker ".venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip
-& $py -m pip install -e "$worker[speech,dev]"
+$extras = if ($Gpu) { "speech,dev,gpu" } else { "speech,dev" }
+& $py -m pip install -e "$worker[$extras]"
 
 if ($DownloadModel) {
   $dest = Join-Path $env:LOCALAPPDATA "ZENO\models\faster-whisper-$Model"

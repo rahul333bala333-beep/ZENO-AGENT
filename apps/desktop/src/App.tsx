@@ -7,10 +7,11 @@ import { AutomationsView } from "@/components/AutomationsView";
 import { SystemView } from "@/components/SystemView";
 import { PermissionsView } from "@/components/PermissionsView";
 import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsPanel";
-import { initialState, reduce, statusLabel } from "@/lib/store";
-import { inTauri, onBrokerEvent, onNavigate, onSpeechStatus, zeno } from "@/lib/zeno";
-import { quiet, speak } from "@/lib/speech";
+import { initialState, isBusy, reduce, robotState, statusLabel } from "@/lib/store";
+import { inTauri, onBrokerEvent, onHeard, onNavigate, onSpeechStatus, zeno } from "@/lib/zeno";
+import { quiet, speak, spokenForm } from "@/lib/speech";
 import { useMic } from "@/hooks/useMic";
+import { useVoiceLoop } from "@/hooks/useVoiceLoop";
 
 export default function App() {
   const [ui, dispatch] = useReducer(reduce, initialState);
@@ -23,6 +24,26 @@ export default function App() {
   const mic = useMic();
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const uiRef = useRef(ui);
+  uiRef.current = ui;
+  const [speechWord, setSpeechWord] = useState(0);
+
+  const voice = useVoiceLoop({
+    mic,
+    dispatch,
+    speechAvailable: !!status?.speech.available && status?.speech.warm_up !== "pending",
+    language: prefs.language,
+    handsFree: prefs.hands_free === "on",
+    followups: prefs.followups_enabled === "on",
+    endOfSpeechMs: Number(prefs.end_of_speech_ms) || 650,
+    speculative: (status?.speech.device ?? "").startsWith("cuda"),
+    speaking: () => uiRef.current.speaking,
+    busy: () => isBusy(uiRef.current),
+    dictation: () => uiRef.current.dictation.active,
+    onError: (text) => dispatch({ type: "local_reply", text, kind: "refusal", now: Date.now() }),
+  });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
 
   const refreshStatus = useCallback(() => {
     zeno.status().then(setStatus).catch(() => setStatus(null));
@@ -46,19 +67,36 @@ export default function App() {
     const unsubs: Array<Promise<() => void>> = [
       onBrokerEvent((event: BrokerEvent) => {
         dispatch({ type: "broker", event, now: Date.now() });
+        voiceRef.current.onBroker(event);
         if (event.type === "reply") {
-          const style = prefsRef.current.reply_style;
-          if (style !== "silent" && !event.text.startsWith("Waiting")) {
-            speak(event.text, (s) => dispatch({ type: "speaking", speaking: s }), prefsRef.current.language === "ta" ? "ta" : "en");
+          const p = prefsRef.current;
+          const style = p.reply_style;
+          if (style !== "silent" && event.text && !event.text.startsWith("Waiting")) {
+            speak(
+              spokenForm(event.text, style, p.preferred_name),
+              {
+                onState: (s) => {
+                  dispatch({ type: "speaking", speaking: s });
+                  voiceRef.current.onSpeaking(s);
+                },
+                onBoundary: () => setSpeechWord((w) => w + 1),
+              },
+              p.language === "ta" ? "ta" : "en",
+              p.voice_name || undefined,
+            );
           }
         }
         if (event.type === "quiet") quiet();
+        // The global shortcut, the tray Stop and "Zeno, stop" all arrive here:
+        // close the microphone and silence speech as well as the broker work.
+        if (event.type === "stopped") voiceRef.current.stopVoice();
         if (event.type === "task_state" && ["succeeded", "partial", "unverified", "failed", "cancelled", "interrupted"].includes(event.state)) {
           setRefreshKey((k) => k + 1);
         }
         if (event.type === "automation_enabled" || event.type === "stopped" || event.type === "paused") refreshStatus();
       }),
       onSpeechStatus(() => refreshStatus()),
+      onHeard((h) => voiceRef.current.onHeard(h.text)),
       onNavigate((v) => setView(v as View)),
     ];
     return () => {
@@ -75,60 +113,31 @@ export default function App() {
   const label = statusLabel(ui, now);
 
   const stop = useCallback(async () => {
-    mic.cancel();
-    dispatch({ type: "mic", mic: "off" });
-    quiet();
+    voiceRef.current.stopVoice();
+    if (prefsRef.current.hands_free === "on") {
+      // Stop also ends hands-free listening; the user re-arms it explicitly.
+      setPrefs((p) => ({ ...p, hands_free: "off" }));
+      void zeno.setPref("hands_free", "off").catch(() => {});
+    }
     try {
       await zeno.stopAll();
     } catch (e) {
       dispatch({ type: "local_reply", text: String(e), kind: "refusal", now: Date.now() });
     }
-  }, [mic]);
+  }, []);
 
   const submit = useCallback(async (text: string) => {
     dispatch({ type: "user", text, source: "typed", now: Date.now() });
     try {
-      const o = await zeno.submit(text, "typed");
+      // Keyboard literal mode while dictating.
+      const o = uiRef.current.dictation.active ? await zeno.dictateTyped(text) : await zeno.submit(text, "typed");
       if (o.intent.control === "forget_session") dispatch({ type: "forget" });
     } catch (e) {
       dispatch({ type: "local_reply", text: String(e), kind: "refusal", now: Date.now() });
     }
   }, []);
 
-  const toggleMic = useCallback(async () => {
-    if (!status?.speech.available) {
-      dispatch({
-        type: "local_reply",
-        text: "Voice isn't available yet: the local speech engine isn't installed. Type your command instead.",
-        kind: "info",
-        now: Date.now(),
-      });
-      return;
-    }
-    if (mic.open) {
-      dispatch({ type: "mic", mic: "transcribing" });
-      const wav = await mic.finish();
-      if (!wav) {
-        dispatch({ type: "mic", mic: "off" });
-        return;
-      }
-      try {
-        const r = await zeno.voice(wav, prefs.language);
-        dispatch({ type: "mic", mic: "off" });
-        if (r.transcript) dispatch({ type: "user", text: r.transcript, source: "voice", now: Date.now() });
-        else dispatch({ type: "local_reply", text: "I didn't catch that.", kind: "clarify", now: Date.now() });
-        if (r.outcome?.intent.control === "forget_session") dispatch({ type: "forget" });
-      } catch (e) {
-        dispatch({ type: "mic", mic: "off" });
-        dispatch({ type: "local_reply", text: String(e), kind: "refusal", now: Date.now() });
-      }
-    } else {
-      quiet();
-      const ok = await mic.start();
-      dispatch({ type: "mic", mic: ok ? "listening" : "denied" });
-      if (!ok) dispatch({ type: "local_reply", text: "I can't use the microphone. Check Windows microphone privacy settings, or type instead.", kind: "info", now: Date.now() });
-    }
-  }, [mic, prefs.language, status]);
+  const toggleMic = voice.toggle;
 
   // Escape (in focus) = stop. Ctrl+Space = push to talk (in focus).
   useEffect(() => {
@@ -169,6 +178,19 @@ export default function App() {
           ui={ui}
           label={label}
           analyser={mic.analyser}
+          robot={robotState(ui)}
+          speechWord={speechWord}
+          handsFree={prefs.hands_free === "on"}
+          voicePhase={voice.phase}
+          followUpEndsAt={voice.followUpEndsAt}
+          speechDevice={status?.speech.device ?? null}
+          speechWarming={status?.speech.warm_up === "pending"}
+          onToggleHandsFree={() => {
+            const next = prefs.hands_free === "on" ? "off" : "on";
+            setPrefs({ ...prefs, hands_free: next });
+            void zeno.setPref("hands_free", next).catch(() => {});
+          }}
+          onEndDictation={() => void zeno.endDictation().catch(() => {})}
           speechAvailable={!!status?.speech.available}
           speechReason={status?.speech.reason ?? null}
           spokenReplies={prefs.reply_style !== "silent"}

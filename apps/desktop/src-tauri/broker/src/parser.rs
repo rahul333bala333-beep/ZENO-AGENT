@@ -134,6 +134,20 @@ pub fn clean_literal(text: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Hands-free wake check on a transcribed segment. Returns `Some(rest)` when
+/// the segment *starts* with the wake word ("Hey Zeno", "Zeno," and common
+/// mis-hearings); `rest` is the command that followed it, possibly empty.
+/// A wake word in the middle of a sentence ("I told Zeno yesterday") does
+/// not wake ZENO: the wake phrase indicates attention only, never consent.
+pub fn split_wake(input: &str) -> Option<String> {
+    let t = input.trim_start_matches(|c: char| c.is_whitespace() || c == '.' || c == ',' || c == '"' || c == '\'');
+    if !WAKE.is_match(t) {
+        return None;
+    }
+    let rest = WAKE.replace(t, "");
+    Some(rest.trim().trim_end_matches(['.', ',']).trim().to_string())
+}
+
 /// Detect the locally reserved stop phrase. This runs on every transcript
 /// before any planning so stop never depends on inference.
 pub fn is_reserved_stop(input: &str) -> Option<ControlWord> {
@@ -292,6 +306,18 @@ mod tests {
         assert_eq!(is_reserved_stop("Xeno, stop."), Some(ControlWord::Stop));
         assert_eq!(is_reserved_stop("Zino stop"), Some(ControlWord::Stop));
         assert_eq!(p("Hey Xeno, open notepad and type hi").text.as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn wake_split() {
+        assert_eq!(split_wake("Hey Zeno, open Notepad.").as_deref(), Some("open Notepad"));
+        assert_eq!(split_wake("Zeno.").as_deref(), Some(""));
+        assert_eq!(split_wake("Hey Xeno").as_deref(), Some(""));
+        assert_eq!(split_wake("okay zino stop").as_deref(), Some("stop"));
+        assert_eq!(split_wake("I told Zeno to open Notepad"), None);
+        assert_eq!(split_wake("Xenophobia is a word"), None);
+        assert_eq!(split_wake("open notepad"), None);
+        assert_eq!(split_wake(""), None);
     }
 
     #[test]

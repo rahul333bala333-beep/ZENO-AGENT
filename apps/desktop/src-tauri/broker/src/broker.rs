@@ -58,6 +58,8 @@ pub enum BrokerEvent {
     Quiet,
     Target { task_id: String, app: String, document: String, kind: TargetKind },
     AutomationEnabled { enabled: bool, reason: Option<String> },
+    /// Dictation mode on/off. While on, speech is typed literally.
+    Dictation { active: bool, document: Option<String> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -87,6 +89,13 @@ pub struct BrokerConfig {
     pub db_path: Option<PathBuf>,
 }
 
+struct DictationSession {
+    identity: Identity,
+    editor_ref: String,
+    /// Exactly what ZENO last verified in the note.
+    text: String,
+}
+
 struct LiveTask {
     cancel: CancelToken,
     revision: u32,
@@ -110,6 +119,7 @@ pub struct Broker {
     session_id: u32,
     automation_enabled: AtomicBool,
     recovery: RecoveryReport,
+    dictation: Mutex<Option<DictationSession>>,
 }
 
 type StepErr = (StepStatus, ErrorCode, String);
@@ -155,6 +165,7 @@ impl Broker {
             session_id,
             automation_enabled: AtomicBool::new(true),
             recovery,
+            dictation: Mutex::new(None),
         }))
     }
 
@@ -227,6 +238,12 @@ impl Broker {
             "theme",
             "quiet_hours",
             "microphone",
+            "vocabulary",
+            "hands_free",
+            "end_of_speech_ms",
+            "voice_name",
+            "overlay",
+            "project_aliases",
         ];
         if !ALLOWED.contains(&key) || value.len() > 200 {
             return Err("unknown or invalid preference".into());
@@ -276,6 +293,7 @@ impl Broker {
             let c = self.committed.lock();
             live_ids.iter().flat_map(|id| c.get(id).cloned().unwrap_or_default()).collect()
         };
+        self.end_dictation_quiet();
         let report = StopReport { cancelled_tasks, approvals_invalidated, broker_cancel_us, committed: committed.clone() };
         (self.sink)(BrokerEvent::Stopped { cancelled_tasks, approvals_invalidated, broker_cancel_us, committed });
         report
@@ -293,6 +311,144 @@ impl Broker {
 
     pub fn forget_session(&self) {
         self.targets.lock().clear();
+        self.end_dictation_quiet();
+    }
+
+    pub fn dictation_active(&self) -> bool {
+        self.dictation.lock().is_some()
+    }
+
+    fn end_dictation_quiet(&self) -> bool {
+        let was = self.dictation.lock().take().is_some();
+        if was {
+            (self.sink)(BrokerEvent::Dictation { active: false, document: None });
+        }
+        was
+    }
+
+    /// End dictation from the trusted UI button or "Zeno, end dictation".
+    pub fn end_dictation(&self) -> Outcome {
+        let t0 = Instant::now();
+        let intent = parser::parse("end dictation", Source::Typed);
+        let reply = if self.end_dictation_quiet() {
+            "Dictation ended. The note is still unsaved."
+        } else {
+            "Dictation wasn't on."
+        };
+        self.simple(intent, ReplyKind::Info, reply.into(), t0)
+    }
+
+    /// Dictation input: `text` is literal data. Only the reserved phrases
+    /// "Zeno, end dictation" and "Zeno, stop" (with the wake word) leave the
+    /// text mode; everything else, including "delete the file.", is typed.
+    pub fn dictate(&self, text: &str, source: Source) -> Outcome {
+        let t0 = Instant::now();
+        if let Some(rest) = parser::split_wake(text) {
+            let n = rest.to_ascii_lowercase();
+            let n = n.trim_end_matches(['.', '!', ',']).trim();
+            if matches!(n, "end dictation" | "stop dictation" | "finish dictation") {
+                return self.end_dictation();
+            }
+            if parser::is_reserved_stop(text).is_some() {
+                let intent = parser::parse(text, source);
+                return self.control(intent, t0);
+            }
+        }
+        let mut intent = parser::parse("start dictation", source);
+        intent.kind = IntentKind::NotepadType;
+        intent.text = Some(text.to_string());
+        let (identity, editor_ref, before) = match &*self.dictation.lock() {
+            Some(d) => (d.identity.clone(), d.editor_ref.clone(), d.text.clone()),
+            None => return self.simple(intent, ReplyKind::Info, "Dictation isn't on. Say \"start dictation\" first.".into(), t0),
+        };
+        let piece = text.trim();
+        if piece.is_empty() {
+            return self.simple(intent, ReplyKind::Info, String::new(), t0);
+        }
+        let sep = if before.is_empty() || before.ends_with(char::is_whitespace) { "" } else { " " };
+        let add = format!("{sep}{piece}");
+        let expected = format!("{before}{add}");
+        let (task_id, cancel) = self.begin_task(&format!("Dictation: {} characters", piece.chars().count()), source);
+        let turn_id = ids::turn_id();
+        let ctx = Ctx {
+            task_id: &task_id,
+            turn_id: &turn_id,
+            revision: 1,
+            cancel: &cancel,
+            deadline: ids::now() + time::Duration::seconds(TASK_DEADLINE_SECS),
+            confidence: 1.0,
+        };
+        let mut args = Map::new();
+        args.insert("text".into(), json!(add));
+        let p = self.proposal(&ctx, "notepad.append_literal_text", Some(editor_ref), args, Expected { text_equals: Some(expected.clone()), ..Default::default() }, vec![]);
+        (self.sink)(BrokerEvent::Plan {
+            task_id: task_id.clone(),
+            revision: 1,
+            steps: vec![PlanStep { ordinal: 1, step_id: p.step_id.clone(), tool: p.tool.clone(), summary: format!("Type {} characters literally and read the note back", piece.chars().count()) }],
+        });
+        let ack = Some(t0.elapsed().as_millis());
+        let Some(_lease) = self.acquire_lease(&task_id, &cancel) else {
+            return self.finish(&task_id, TaskState::Failed, ReplyKind::Refusal, "Another task is using the keyboard. Nothing was typed.".into(), intent, ack, t0);
+        };
+        self.set_state(&task_id, TaskState::Executing, 1);
+        let notepad = self.notepad.clone();
+        let r = self.exec_step(&ctx, 1, &p, true, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let method = notepad.append_literal_text(&id, &before, &add, &cancel).map_err(|e| match e {
+                AdapterError::Stale => (StepStatus::Refused, ErrorCode::TargetStale, "the note changed since my last check, so I typed nothing".to_string()),
+                other => Self::adapter_err(other),
+            })?;
+            let actual = match notepad.read_text(&id) {
+                Ok(a) => a.replace("\r\n", "\n").replace('\r', "\n"),
+                Err(e) => return Ok((StepStatus::Unverified, format!("appended once via {method:?}; could not read back ({e})"), None)),
+            };
+            match compare_exact(&expected.replace("\r\n", "\n"), &actual) {
+                Ok(()) => Ok((StepStatus::Verified, format!("appended {} characters once; read-back matches", add.chars().count()), None)),
+                Err(d) => Ok((StepStatus::Unverified, "read-back differs".into(), Some(d))),
+            }
+        });
+        let _ = identity;
+        match r.status {
+            StepStatus::Verified => {
+                if let Some(d) = self.dictation.lock().as_mut() {
+                    d.text = expected;
+                }
+                self.finish(&task_id, TaskState::Succeeded, ReplyKind::Result, String::new(), intent, ack, t0)
+            }
+            StepStatus::Unverified => {
+                // Unknown state: leave dictation so nothing is appended blindly.
+                self.end_dictation_quiet();
+                self.finish(&task_id, TaskState::Unverified, ReplyKind::Result, "I'm not sure the last words were typed correctly, so I ended dictation. Please check the note.".into(), intent, ack, t0)
+            }
+            StepStatus::Cancelled => self.finish(&task_id, TaskState::Cancelled, ReplyKind::Result, "Cancelled. Nothing more was typed.".into(), intent, ack, t0),
+            _ => {
+                self.end_dictation_quiet();
+                self.finish(&task_id, TaskState::Failed, ReplyKind::Result, format!("Dictation stopped: {}.", r.observation), intent, ack, t0)
+            }
+        }
+    }
+
+    /// "Start dictation": a fresh, verified empty note becomes the target.
+    fn start_dictation(&self, intent: Intent, t0: Instant) -> Outcome {
+        if self.dictation_active() {
+            return self.simple(intent, ReplyKind::Info, "Dictation is already on. Say \"Zeno, end dictation\" to finish.".into(), t0);
+        }
+        let out = self.run_notepad(intent.clone(), None, t0);
+        if out.state != Some(TaskState::Succeeded) {
+            return out;
+        }
+        let Some(task_id) = out.task_id.clone() else { return out };
+        let binding = {
+            let tr = self.targets.lock();
+            tr.find_for_task(&task_id, TargetKind::Editor).map(|(r, b)| (r, b.identity.clone()))
+        };
+        let Some((editor_ref, identity)) = binding else { return out };
+        let doc = identity.document.clone();
+        *self.dictation.lock() = Some(DictationSession { identity, editor_ref, text: String::new() });
+        (self.sink)(BrokerEvent::Dictation { active: true, document: Some(doc) });
+        let reply = "Dictation is on. I'll type what you say, word for word, into the new note. Say \"Zeno, end dictation\" to finish.".to_string();
+        (self.sink)(BrokerEvent::Reply { task_id: None, kind: ReplyKind::Info, text: reply.clone() });
+        Outcome { reply, ..out }
     }
 
     /// Entry point for a typed or transcribed command. Blocking: run it on a
@@ -355,12 +511,8 @@ impl Broker {
                 };
                 self.simple(intent, ReplyKind::Info, reply, t0)
             }
-            IntentKind::DictationStart | IntentKind::DictationEnd => self.simple(
-                intent,
-                ReplyKind::Refusal,
-                "Dictation mode isn't available in this build yet. Use \"Open Notepad and type …\" or the keyboard.".into(),
-                t0,
-            ),
+            IntentKind::DictationStart => self.start_dictation(intent, t0),
+            IntentKind::DictationEnd => self.end_dictation(),
             IntentKind::Unknown => {
                 let q = intent.clarification.clone().unwrap_or_else(|| "Can you rephrase that?".into());
                 self.simple(intent, ReplyKind::Clarify, q, t0)
@@ -373,7 +525,9 @@ impl Broker {
     // ------------------------------------------------------------------
 
     fn simple(&self, intent: Intent, kind: ReplyKind, reply: String, t0: Instant) -> Outcome {
-        (self.sink)(BrokerEvent::Reply { task_id: None, kind, text: reply.clone() });
+        if !reply.is_empty() {
+            (self.sink)(BrokerEvent::Reply { task_id: None, kind, text: reply.clone() });
+        }
         Outcome {
             task_id: None,
             state: None,
@@ -631,7 +785,9 @@ impl Broker {
         let _ = self.store.lock().set_result_text(task_id, &reply);
         self.live.lock().remove(task_id);
         self.committed.lock().remove(task_id);
-        (self.sink)(BrokerEvent::Reply { task_id: Some(task_id.into()), kind, text: reply.clone() });
+        if !reply.is_empty() {
+            (self.sink)(BrokerEvent::Reply { task_id: Some(task_id.into()), kind, text: reply.clone() });
+        }
         Outcome {
             task_id: Some(task_id.into()),
             state: Some(state),

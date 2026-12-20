@@ -1,27 +1,58 @@
-import { ChevronDown, Mic, MicOff, Plus, ShieldCheck, Square, Volume2, VolumeX } from "lucide-react";
-import { useRef, useState } from "react";
+import { ChevronDown, Ear, EarOff, Mic, MicOff, Plus, ShieldCheck, Square, Type, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { StatusLabel } from "@zeno/contracts";
-import robot from "@/assets/brand/zeno-robot.png";
+import { Robot } from "@/components/Robot";
 import { Waveform } from "@/components/Waveform";
 import { TaskCard } from "@/components/TaskCard";
 import { Kbd } from "@/components/ui/primitives";
-import { isBusy, onDevice, type UiState } from "@/lib/store";
+import type { VoicePhase } from "@/hooks/useVoiceLoop";
+import { isBusy, onDevice, type RobotState, type UiState } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 const IN_PROGRESS: StatusLabel[] = ["Listening", "Planning", "Acting", "Waiting", "Verifying"];
 
 const SUGGESTIONS = [
   "Open Notepad and type project review at four",
-  "Open Notepad",
-  "Move it left",
+  "Open Calculator and switch back to Notepad",
+  "Snap this left",
+  "Pause the music. What's my volume?",
+  "Why is my PC slow?",
+  "What's on my screen?",
+  "Start dictation",
   "What is still running?",
   "Forget this session",
 ];
+
+function Countdown({ until }: { until: number }) {
+  const [left, setLeft] = useState(Math.max(0, until - performance.now()));
+  useEffect(() => {
+    const t = setInterval(() => setLeft(Math.max(0, until - performance.now())), 200);
+    return () => clearInterval(t);
+  }, [until]);
+  if (left <= 0) return null;
+  return (
+    <span role="timer" aria-label={`Listening for a follow-up, ${Math.ceil(left / 1000)} seconds left`} className="inline-flex items-center gap-2">
+      <span className="relative h-1.5 w-24 overflow-hidden rounded-full bg-line">
+        <span className="absolute inset-y-0 left-0 bg-gold" style={{ width: `${(left / 8000) * 100}%` }} />
+      </span>
+      <span className="tabular-nums">{Math.ceil(left / 1000)} s</span>
+    </span>
+  );
+}
 
 export function AssistantView(props: {
   ui: UiState;
   label: StatusLabel;
   analyser: AnalyserNode | null;
+  robot: RobotState;
+  speechWord: number;
+  handsFree: boolean;
+  voicePhase: VoicePhase;
+  followUpEndsAt: number | null;
+  speechDevice: string | null;
+  speechWarming: boolean;
+  onToggleHandsFree: () => void;
+  onEndDictation: () => void;
   speechAvailable: boolean;
   speechReason: string | null;
   spokenReplies: boolean;
@@ -42,6 +73,8 @@ export function AssistantView(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const busy = isBusy(ui);
   const listening = ui.mic === "listening";
+  const armed = ui.mic === "armed";
+  const dictating = ui.dictation.active;
   const recent = ui.log.slice(-4);
 
   const submit = () => {
@@ -53,20 +86,9 @@ export function AssistantView(props: {
 
   return (
     <div className="zeno-backdrop relative flex min-h-0 flex-1 overflow-hidden">
-      {/* Robot artwork (decorative; the UI stays usable without it). Blank visor, no expressions. */}
-      <div aria-hidden className="robot-art pointer-events-none absolute inset-y-0 right-0 w-[52%] min-w-[420px]">
-        <img
-          src={robot}
-          alt=""
-          draggable={false}
-          className={cn(
-            "h-full w-full object-cover object-left-top [mask-image:linear-gradient(to_right,transparent,black_22%)]",
-            listening && !props.reducedMotion && "robot-listening",
-          )}
-        />
-        {ui.speaking && !props.reducedMotion && (
-          <span className="robot-light absolute left-[33%] top-[35%] h-16 w-16 rounded-full bg-gold/40 blur-xl" />
-        )}
+      {/* Robot (decorative; the UI stays usable without it). Blank visor, no expressions. */}
+      <div aria-hidden className="robot-art pointer-events-none absolute inset-y-0 right-0 w-[56%] min-w-[420px]">
+        <Robot state={props.robot} analyser={props.analyser} speechWord={props.speechWord} reducedMotion={props.reducedMotion} />
       </div>
 
       <div className="scroll-thin relative z-10 w-full max-w-[760px] overflow-y-auto">
@@ -90,7 +112,26 @@ export function AssistantView(props: {
           )}
         </h1>
 
-        <Waveform analyser={props.analyser} active={listening} />
+        {dictating && (
+          <div role="status" className="flex items-center gap-3 rounded-xl border border-gold/60 bg-gold/10 px-4 py-2 text-sm">
+            <Type className="h-4 w-4 text-gold" aria-hidden />
+            <span>
+              <strong>Dictation</strong> — everything you say or type goes into “{ui.dictation.document ?? "the new note"}” word for word. Say
+              “Zeno, end dictation” to finish.
+            </span>
+            <button onClick={props.onEndDictation} className="ml-auto rounded-lg border border-line-strong px-3 py-1 font-semibold hover:bg-surface-2">
+              End dictation
+            </button>
+          </div>
+        )}
+
+        <Waveform analyser={props.analyser} active={listening || armed} />
+
+        <div className="-mt-3 flex h-5 items-center gap-4 pl-1 text-sm text-muted" aria-live="polite">
+          {armed && props.voicePhase === "armed" && !props.followUpEndsAt && <span>Say “Hey Zeno”</span>}
+          {props.followUpEndsAt && <Countdown until={props.followUpEndsAt} />}
+          {props.speechWarming && <span>Loading the speech model…</span>}
+        </div>
 
         <div className="relative">
           <div className="flex h-[74px] items-center rounded-[22px] border border-line-strong bg-bg/70 pl-3 pr-2.5 backdrop-blur">
@@ -110,8 +151,8 @@ export function AssistantView(props: {
               onKeyDown={(e) => {
                 if (e.key === "Enter") submit();
               }}
-              placeholder="Type a command..."
-              aria-label="Type a command"
+              placeholder={dictating ? "Type text to add literally…" : "Type a command..."}
+              aria-label={dictating ? "Dictation text" : "Type a command"}
               maxLength={10000}
               className="h-full min-w-0 flex-1 bg-transparent px-2 text-lg text-text placeholder:text-muted focus:outline-none"
             />
@@ -119,7 +160,7 @@ export function AssistantView(props: {
               onClick={props.onMic}
               aria-pressed={listening}
               aria-label={
-                !props.speechAvailable ? "Voice unavailable: local speech engine not installed" : listening ? "Finish speaking" : "Start listening"
+                !props.speechAvailable ? "Voice unavailable: local speech engine not ready" : listening ? "Finish speaking now" : "Start listening"
               }
               title={!props.speechAvailable ? props.speechReason ?? "Voice unavailable" : listening ? "Finish speaking" : "Push to talk"}
               className={cn(
@@ -160,11 +201,25 @@ export function AssistantView(props: {
           </button>
           <span className="text-xs text-muted">Global stop: {props.stopShortcut}</span>
           <button
+            onClick={props.onToggleHandsFree}
+            disabled={!props.speechAvailable}
+            aria-pressed={props.handsFree}
+            aria-label={props.handsFree ? "Hands-free on: say Hey Zeno. Click to turn off and close the microphone." : "Hands-free off"}
+            title={props.handsFree ? "Hands-free on (Hey Zeno)" : "Hands-free off"}
+            className={cn(
+              "ml-auto inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm hover:bg-surface-2 disabled:opacity-40",
+              props.handsFree && "text-gold",
+            )}
+          >
+            {props.handsFree ? <Ear className="h-5 w-5" /> : <EarOff className="h-5 w-5" />}
+            {props.handsFree ? "Hands-free" : "Push to talk"}
+          </button>
+          <button
             onClick={props.onToggleSpoken}
             aria-pressed={props.spokenReplies}
             aria-label={props.spokenReplies ? "Spoken replies on" : "Spoken replies off"}
             title={props.spokenReplies ? "Spoken replies on (local voice)" : "Spoken replies off"}
-            className="ml-auto grid h-10 w-10 place-items-center rounded-full text-text hover:bg-surface-2"
+            className="grid h-10 w-10 place-items-center rounded-full text-text hover:bg-surface-2"
           >
             {props.spokenReplies ? <Volume2 className="h-6 w-6" /> : <VolumeX className="h-6 w-6" />}
           </button>
@@ -188,6 +243,9 @@ export function AssistantView(props: {
         )}
         {!props.speechAvailable && props.speechReason && (
           <p className="text-xs text-muted">Voice: {props.speechReason}</p>
+        )}
+        {props.speechAvailable && props.speechDevice && (
+          <p className="text-xs text-muted">Speech on this PC · {props.speechDevice.startsWith("cuda") ? "GPU" : "CPU"} ({props.speechDevice})</p>
         )}
       </div>
       </div>

@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sidecar::{Sidecar, SpeechStatus};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -16,13 +17,14 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use zeno_broker::broker::{Outcome, StopReport};
-use zeno_broker::contracts::Source;
+use zeno_broker::contracts::{ControlWord, Source};
 use zeno_broker::policy::Grant;
 use zeno_broker::store::{RecoveryReport, StepRow, TaskRow};
 use zeno_broker::{adapters, parser, registry, Broker, BrokerConfig, BrokerEvent};
 
 pub const DEFAULT_STOP_SHORTCUT: &str = "Ctrl+Alt+Q";
-const MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
+/// ~20 s of 16 kHz mono 16-bit WAV as base64 (fits the 1 MiB pipe line).
+const MAX_AUDIO_B64: usize = 1_000_000;
 
 struct ShortcutInfo {
     accel: String,
@@ -31,12 +33,21 @@ struct ShortcutInfo {
     error: Option<String>,
 }
 
+/// A transcription started early (at the first pause in speech). If the user
+/// does not continue speaking, the final command reuses it.
+struct Prefetch {
+    mode: String,
+    result: Mutex<Option<Result<sidecar::Transcript, String>>>,
+    done: std::sync::Condvar,
+    lock: std::sync::Mutex<bool>,
+}
+
 struct AppState {
     broker: Arc<Broker>,
+    prefetch: Mutex<HashMap<String, Arc<Prefetch>>>,
     sidecar: Mutex<Arc<Sidecar>>,
     shortcut: Mutex<ShortcutInfo>,
     db_path: PathBuf,
-    tmp_dir: PathBuf,
 }
 
 #[derive(Serialize)]
@@ -48,6 +59,7 @@ struct AppStatus {
     paused: bool,
     speech: SpeechStatus,
     tts_available: bool,
+    dictation: bool,
     recovery: RecoveryReport,
     parser_version: &'static str,
     registry_version: &'static str,
@@ -59,7 +71,35 @@ struct VoiceResult {
     transcript: String,
     detected_language: String,
     language_probability: f64,
+    /// Hands-free only: the segment started with the wake word.
+    woke: Option<bool>,
+    /// Why nothing ran for this segment (no wake word, own voice, silence).
+    ignored: Option<String>,
     outcome: Option<Outcome>,
+    timings: sidecar::Transcript,
+}
+
+#[derive(Serialize, Clone)]
+struct Heard {
+    text: String,
+    mode: String,
+    decode_ms: u64,
+    round_trip_ms: u64,
+}
+
+/// Rough check that a transcribed segment is ZENO's own spoken reply picked
+/// up by the microphone (no acoustic echo cancellation for system TTS).
+fn is_own_voice(transcript: &str, speaking: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
+    };
+    let t = words(transcript);
+    if t.len() < 2 {
+        return false;
+    }
+    let sp: std::collections::HashSet<String> = words(speaking).into_iter().collect();
+    let hits = t.iter().filter(|w| sp.contains(*w)).count();
+    hits as f64 / t.len() as f64 >= 0.7
 }
 
 fn source_of(s: &str) -> Source {
@@ -80,38 +120,201 @@ async fn submit_command(state: State<'_, AppState>, text: String, source: String
     tauri::async_runtime::spawn_blocking(move || b.handle(&text, src)).await.map_err(|e| e.to_string())
 }
 
+/// One utterance from the microphone, in memory (never written to disk).
+///
+/// `mode`:
+/// * `command`  push-to-talk, a follow-up window or after "Hey Zeno": the
+///   whole segment is the command.
+/// * `wake`     hands-free, armed: the segment must start with the wake word,
+///   except a bare reserved stop/quiet while ZENO speaks or works
+///   (`allow_bare_controls`).
+/// * `dictation` literal text mode.
+///
+/// `speaking` is the reply ZENO is currently saying, used to ignore its own
+/// voice picked up by the microphone.
 #[tauri::command]
-async fn voice_command(state: State<'_, AppState>, wav_base64: String, language: String) -> Result<VoiceResult, String> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(wav_base64.as_bytes()).map_err(|_| "bad audio".to_string())?;
-    if bytes.len() > MAX_AUDIO_BYTES || bytes.len() < 44 || &bytes[0..4] != b"RIFF" {
-        return Err("audio must be a WAV clip under 10 MB".into());
+async fn voice_command(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    wav_base64: String,
+    language: String,
+    mode: Option<String>,
+    speaking: Option<String>,
+    allow_bare_controls: Option<bool>,
+    prefetch_id: Option<String>,
+) -> Result<VoiceResult, String> {
+    if wav_base64.len() > MAX_AUDIO_B64 {
+        return Err("utterance too long (over ~20 s)".into());
+    }
+    let head = base64::engine::general_purpose::STANDARD
+        .decode(wav_base64.get(..16).unwrap_or("").as_bytes())
+        .map_err(|_| "bad audio".to_string())?;
+    if head.len() < 4 || &head[0..4] != b"RIFF" {
+        return Err("audio must be a WAV clip".into());
     }
     let lang = match language.as_str() {
         "en" | "ta" => language.clone(),
         _ => "auto".to_string(),
     };
+    let mode = mode.unwrap_or_else(|| "command".into());
+    let decode_mode = match mode.as_str() {
+        "wake" => "wake",
+        "dictation" => "dictation",
+        _ => "command",
+    }
+    .to_string();
     let sc = state.sidecar.lock().clone();
     let b = state.broker.clone();
-    let tmp = state.tmp_dir.clone();
+    let hotwords = vocabulary(&b);
+    let pre = prefetch_id.and_then(|id| state.prefetch.lock().remove(&id)).filter(|p| p.mode == decode_mode);
+    state.prefetch.lock().clear();
     tauri::async_runtime::spawn_blocking(move || {
-        use rand::RngCore;
-        let mut r = [0u8; 8];
-        rand::rng().fill_bytes(&mut r);
-        let path = tmp.join(format!("utt-{}.wav", hex::encode(r)));
-        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
-        let res = sc.transcribe(&path, &lang);
-        // Raw audio is dropped immediately after use.
-        let _ = std::fs::remove_file(&path);
-        let (text, detected, prob) = res?;
-        let text = text.trim().to_string();
+        let tr = match pre {
+            Some(p) => {
+                // Reuse the early transcription of the same utterance.
+                let mut g = p.lock.lock().unwrap();
+                while !*g {
+                    g = p.done.wait(g).unwrap();
+                }
+                drop(g);
+                p.result.lock().take().unwrap_or_else(|| Err("prefetch lost".into()))?
+            }
+            None => sc.transcribe_b64(&wav_base64, &lang, &decode_mode, Some(&hotwords))?,
+        };
+        drop(wav_base64); // raw audio dropped right after use
+        let text = tr.text.trim().to_string();
+        let mut res = VoiceResult {
+            transcript: text.clone(),
+            detected_language: tr.detected_language.clone(),
+            language_probability: tr.language_probability,
+            woke: None,
+            ignored: None,
+            outcome: None,
+            timings: tr.clone(),
+        };
         if text.is_empty() {
-            return Ok(VoiceResult { transcript: text, detected_language: detected, language_probability: prob, outcome: None });
+            res.ignored = Some("silence".into());
+            return Ok(res);
         }
-        let outcome = b.handle(&text, Source::Voice);
-        Ok(VoiceResult { transcript: text, detected_language: detected, language_probability: prob, outcome: Some(outcome) })
+        if let Some(sp) = speaking.as_deref() {
+            if is_own_voice(&text, sp) && parser::split_wake(&text).is_none() {
+                res.ignored = Some("own voice".into());
+                return Ok(res);
+            }
+        }
+        let _ = app.emit("zeno://heard", Heard { text: text.clone(), mode: mode.clone(), decode_ms: tr.decode_ms, round_trip_ms: tr.round_trip_ms });
+        if b.dictation_active() && mode != "wake" {
+            res.outcome = Some(b.dictate(&text, Source::Voice));
+            return Ok(res);
+        }
+        let command = if mode == "wake" {
+            match parser::split_wake(&text) {
+                Some(rest) => {
+                    res.woke = Some(true);
+                    if rest.is_empty() {
+                        return Ok(res); // "Hey Zeno" alone: the UI starts listening
+                    }
+                    if b.dictation_active() {
+                        res.outcome = Some(b.dictate(&text, Source::Voice));
+                        return Ok(res);
+                    }
+                    rest
+                }
+                None => {
+                    res.woke = Some(false);
+                    let bare = parser::parse(&text, Source::Voice);
+                    let is_ctrl = matches!(
+                        bare.control,
+                        Some(ControlWord::Stop | ControlWord::StopEverything | ControlWord::Quiet | ControlWord::Pause)
+                    );
+                    if allow_bare_controls.unwrap_or(false) && is_ctrl {
+                        text.clone()
+                    } else {
+                        res.ignored = Some("no wake word".into());
+                        return Ok(res);
+                    }
+                }
+            }
+        } else {
+            text.clone()
+        };
+        res.outcome = Some(b.handle(&command, Source::Voice));
+        Ok(res)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Speech started: keep the GPU clocked up until the utterance arrives.
+#[tauri::command]
+fn voice_keep_warm(state: State<'_, AppState>) {
+    let sc = state.sidecar.lock().clone();
+    std::thread::spawn(move || sc.keep_warm(20_000));
+}
+
+/// First pause in speech: start transcribing the audio so far. Returns an id
+/// that `voice_command` can reuse if the user does not continue speaking.
+#[tauri::command]
+fn voice_prefetch(state: State<'_, AppState>, wav_base64: String, language: String, mode: String) -> Result<String, String> {
+    if wav_base64.len() > MAX_AUDIO_B64 {
+        return Err("utterance too long".into());
+    }
+    let decode_mode = match mode.as_str() {
+        "wake" => "wake",
+        "dictation" => "dictation",
+        _ => "command",
+    }
+    .to_string();
+    let lang = match language.as_str() {
+        "en" | "ta" => language.clone(),
+        _ => "auto".to_string(),
+    };
+    let id = {
+        use rand::RngCore;
+        let mut r = [0u8; 8];
+        rand::rng().fill_bytes(&mut r);
+        format!("pf_{}", hex::encode(r))
+    };
+    let p = Arc::new(Prefetch {
+        mode: decode_mode.clone(),
+        result: Mutex::new(None),
+        done: std::sync::Condvar::new(),
+        lock: std::sync::Mutex::new(false),
+    });
+    {
+        let mut m = state.prefetch.lock();
+        m.clear(); // only the latest utterance can be reused
+        m.insert(id.clone(), p.clone());
+    }
+    let sc = state.sidecar.lock().clone();
+    let hotwords = vocabulary(&state.broker);
+    std::thread::spawn(move || {
+        let r = sc.transcribe_b64(&wav_base64, &lang, &decode_mode, Some(&hotwords));
+        *p.result.lock() = Some(r);
+        *p.lock.lock().unwrap() = true;
+        p.done.notify_all();
+    });
+    Ok(id)
+}
+
+/// Proper names Whisper should prefer: the user's vocabulary preference.
+fn vocabulary(b: &Arc<Broker>) -> String {
+    b.preferences().into_iter().find(|(k, _)| k == "vocabulary").map(|(_, v)| v).unwrap_or_default()
+}
+
+#[tauri::command]
+fn end_dictation(state: State<'_, AppState>) -> Outcome {
+    state.broker.end_dictation()
+}
+
+/// Typed text while dictation is on is literal (keyboard literal mode).
+#[tauri::command]
+async fn dictate_typed(state: State<'_, AppState>, text: String) -> Result<Outcome, String> {
+    if text.chars().count() > parser::MAX_INPUT_CHARS {
+        return Err("text too long".into());
+    }
+    let b = state.broker.clone();
+    tauri::async_runtime::spawn_blocking(move || b.dictate(&text, Source::Typed)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -142,6 +345,7 @@ fn get_status(state: State<'_, AppState>) -> AppStatus {
         paused: state.broker.is_paused(),
         speech: state.sidecar.lock().status(),
         tts_available: false,
+        dictation: state.broker.dictation_active(),
         recovery: state.broker.recovery_report(),
         parser_version: parser::PARSER_VERSION,
         registry_version: registry::REGISTRY_VERSION,
@@ -351,10 +555,10 @@ pub fn run() {
 
             app.manage(AppState {
                 broker: broker.clone(),
+                prefetch: Mutex::new(HashMap::new()),
                 sidecar: Mutex::new(Sidecar::unavailable("starting the local speech engine…")),
                 shortcut: Mutex::new(shortcut),
                 db_path,
-                tmp_dir,
             });
 
             // Start the speech sidecar off the UI thread; typed commands work meanwhile.
@@ -369,8 +573,12 @@ pub fn run() {
                     ),
                 };
                 let st = h2.state::<AppState>();
-                *st.sidecar.lock() = sc;
-                let _ = h2.emit("zeno://speech", st.sidecar.lock().status());
+                *st.sidecar.lock() = sc.clone();
+                let _ = h2.emit("zeno://speech", sc.status());
+                // The model loads and decodes once in the background; the
+                // status then names the device (GPU or CPU).
+                sc.wait_warm();
+                let _ = h2.emit("zeno://speech", sc.status());
             });
 
             build_tray(&handle)?;
@@ -401,7 +609,11 @@ pub fn run() {
             get_preferences,
             set_preference,
             export_memory,
-            set_stop_shortcut
+            set_stop_shortcut,
+            end_dictation,
+            dictate_typed,
+            voice_keep_warm,
+            voice_prefetch
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

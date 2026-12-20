@@ -91,6 +91,12 @@ pub trait NotepadAdapter: Send + Sync {
     /// then write `text` exactly once.
     fn insert_literal_text(&self, id: &Identity, text: &str, cancel: &CancelToken) -> Result<InsertMethod, AdapterError>;
     fn document_state(&self, id: &Identity) -> Result<DocumentState, AdapterError>;
+    /// Dictation: append `text` once, only if the document still holds exactly
+    /// `expected_before` (what ZENO last verified). Any other content means
+    /// the user edited it, so nothing is written (`Stale`).
+    fn append_literal_text(&self, _id: &Identity, _expected_before: &str, _text: &str, _cancel: &CancelToken) -> Result<InsertMethod, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
 }
 
 pub trait WindowAdapter: Send + Sync {

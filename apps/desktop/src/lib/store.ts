@@ -2,7 +2,11 @@
 // memory only and is cleared on "Forget this session".
 import type { BrokerEvent, PlanStep, ReplyKind, StatusLabel, StepResult, TaskState } from "@zeno/contracts";
 
-export type MicState = "off" | "listening" | "transcribing" | "denied" | "unavailable";
+/** armed = hands-free, waiting for "Hey Zeno" (stream open, nothing kept). */
+export type MicState = "off" | "armed" | "listening" | "transcribing" | "denied" | "unavailable";
+
+/** Visual state of the robot assistant (Phase 4). */
+export type RobotState = "idle" | "listening" | "thinking" | "executing" | "speaking";
 
 export interface ActiveTask {
   id: string;
@@ -30,6 +34,7 @@ export interface UiState {
   automationReason: string | null;
   mic: MicState;
   speaking: boolean;
+  dictation: { active: boolean; document: string | null };
   log: LogEntry[];
   lastStop: { committed: string[]; cancelled: number; us: number } | null;
 }
@@ -41,6 +46,7 @@ export const initialState: UiState = {
   automationReason: null,
   mic: "off",
   speaking: false,
+  dictation: { active: false, document: null },
   log: [],
   lastStop: null,
 };
@@ -105,13 +111,15 @@ export function reduce(s: UiState, a: Action): UiState {
           return {
             ...s,
             paused: false,
-            mic: s.mic === "listening" || s.mic === "transcribing" ? "off" : s.mic,
+            mic: s.mic === "listening" || s.mic === "transcribing" || s.mic === "armed" ? "off" : s.mic,
             lastStop: { committed: e.committed, cancelled: e.cancelled_tasks, us: e.broker_cancel_us },
           };
         case "automation_enabled":
           return { ...s, automationEnabled: e.enabled, automationReason: e.reason };
         case "quiet":
           return { ...s, speaking: false };
+        case "dictation":
+          return { ...s, dictation: { active: e.active, document: e.document } };
       }
       return s;
     }
@@ -134,6 +142,17 @@ export function statusLabel(s: UiState, now: number): StatusLabel {
 /** "On device" is shown only while local processing is happening. */
 export function onDevice(label: StatusLabel): boolean {
   return ["Listening", "Planning", "Acting", "Waiting", "Verifying"].includes(label);
+}
+
+/** Idle, Listening, Thinking, Executing or Speaking, for the robot. */
+export function robotState(s: UiState): RobotState {
+  if (s.speaking) return "speaking";
+  if (s.mic === "listening") return "listening";
+  if (s.task && !TERMINAL.includes(s.task.state)) {
+    return s.task.state === "planning" || s.task.state === "queued" || s.task.state === "clarifying" ? "thinking" : "executing";
+  }
+  if (s.mic === "transcribing") return "thinking";
+  return "idle";
 }
 
 export function isBusy(s: UiState): boolean {

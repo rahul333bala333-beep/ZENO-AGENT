@@ -1,0 +1,112 @@
+{
+  "summary": {
+    "device": "cuda/float16",
+    "keep_warm": false,
+    "idle_s": 6.0,
+    "hangover_ms": 650,
+    "n": 12,
+    "transcript_median_ms": 1166.0,
+    "transcript_p95_ms": 1267,
+    "decode_median_ms": 515.0,
+    "decode_p95_ms": 614,
+    "wer_mean": 0.017
+  },
+  "rows": [
+    {
+      "clip": "utt-bench-00.wav",
+      "round_trip_ms": 788,
+      "decode_ms": 639,
+      "transcript_ms": 1438,
+      "text": "Open Notepad and type project review at four.",
+      "ref": "Open Notepad and type project review at four"
+    },
+    {
+      "clip": "utt-bench-01.wav",
+      "round_trip_ms": 480,
+      "decode_ms": 478,
+      "transcript_ms": 1130,
+      "text": "Zeno, stop.",
+      "ref": "Zeno, stop"
+    },
+    {
+      "clip": "utt-bench-02.wav",
+      "round_trip_ms": 617,
+      "decode_ms": 614,
+      "transcript_ms": 1267,
+      "text": "Hey Zeno, open Notepad and type check the booking screen at nine thirty.",
+      "ref": "Hey Zeno, open notepad and type check the booking screen at nine thirty"
+    },
+    {
+      "clip": "utt-bench-03.wav",
+      "round_trip_ms": 477,
+      "decode_ms": 473,
+      "transcript_ms": 1127,
+      "text": "Open calculator and switch back to VS Code.",
+      "ref": "Open Calculator and switch back to VS Code"
+    },
+    {
+      "clip": "utt-bench-04.wav",
+      "round_trip_ms": 574,
+      "decode_ms": 571,
+      "transcript_ms": 1224,
+      "text": "Snap this left and put the browser on the right.",
+      "ref": "Snap this left and put the browser on the right"
+    },
+    {
+      "clip": "utt-bench-05.wav",
+      "round_trip_ms": 473,
+      "decode_ms": 471,
+      "transcript_ms": 1123,
+      "text": "Pause the music. What's my volume?",
+      "ref": "Pause the music. What's my volume?"
+    },
+    {
+      "clip": "utt-bench-06.wav",
+      "round_trip_ms": 478,
+      "decode_ms": 476,
+      "transcript_ms": 1128,
+      "text": "Set the volume to forty percent.",
+      "ref": "Set the volume to forty percent"
+    },
+    {
+      "clip": "utt-bench-07.wav",
+      "round_trip_ms": 571,
+      "decode_ms": 568,
+      "transcript_ms": 1221,
+      "text": "Remind me at quarter past three.",
+      "ref": "Remind me at quarter past three"
+    },
+    {
+      "clip": "utt-bench-08.wav",
+      "round_trip_ms": 530,
+      "decode_ms": 529,
+      "transcript_ms": 1180,
+      "text": "Open Stazy in VS Code.",
+      "ref": "Open Stayzy in VS Code"
+    },
+    {
+      "clip": "utt-bench-09.wav",
+      "round_trip_ms": 491,
+      "decode_ms": 489,
+      "transcript_ms": 1141,
+      "text": "Why is my PC slow?",
+      "ref": "Why is my PC slow?"
+    },
+    {
+      "clip": "utt-bench-10.wav",
+      "round_trip_ms": 545,
+      "decode_ms": 544,
+      "transcript_ms": 1195,
+      "text": "Start dictation.",
+      "ref": "Start dictation"
+    },
+    {
+      "clip": "utt-bench-11.wav",
+      "round_trip_ms": 502,
+      "decode_ms": 501,
+      "transcript_ms": 1152,
+      "text": "Move it left.",
+      "ref": "Move it left"
+    }
+  ]
+}

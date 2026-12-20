@@ -15,13 +15,22 @@ MAX_LINE = 1024 * 1024
 REQUEST_ID = re.compile(r"^req_[0-9a-f]{32}$")
 TYPES = {
     "hello", "hello_ok", "transcribe", "transcript", "plan", "plan_result",
-    "cancel", "cancelled", "error", "shutdown",
+    "cancel", "cancelled", "error", "shutdown", "warm", "warm_ok",
 }
 ALLOWED_FIELDS = {
-    "v", "request_id", "type", "audio_path", "language", "text", "detected_language",
-    "language_probability", "intent", "capabilities", "error", "timeout_ms",
+    "v", "request_id", "type", "audio_path", "audio_b64", "language", "text", "detected_language",
+    "language_probability", "intent", "capabilities", "error", "timeout_ms", "numbers", "hotwords", "timings", "mode",
 }
 LANGUAGES = {"auto", "en", "ta"}
+NUMBER_STYLES = {"words", "digits"}
+# command: wake word spelled "Zeno", numbers as spoken.
+# wake: hands-free segment; no "Zeno" bias in the prompt so ambient speech is
+#       not pulled towards the wake word (false triggers).
+# dictation: literal text; no prompt, numbers as spoken, punctuation kept.
+MODES = {"command", "wake", "dictation"}
+# base64 of a 30 s 16 kHz mono 16-bit WAV is ~1.28 MB, over the 1 MiB line
+# limit; clients keep utterances under ~22 s (the VAD caps them at 20 s).
+MAX_AUDIO_B64 = 1_000_000
 
 
 class ProtocolError(ValueError):
@@ -59,6 +68,14 @@ def parse_line(raw: bytes | str) -> dict[str, Any]:
         raise ProtocolError("text must be a string under 10,000 characters")
     if "audio_path" in msg and (not isinstance(msg["audio_path"], str) or len(msg["audio_path"]) > 1024):
         raise ProtocolError("invalid audio_path")
+    if "audio_b64" in msg and (not isinstance(msg["audio_b64"], str) or len(msg["audio_b64"]) > MAX_AUDIO_B64):
+        raise ProtocolError("invalid audio_b64")
+    if "numbers" in msg and msg["numbers"] not in NUMBER_STYLES:
+        raise ProtocolError("numbers must be 'words' or 'digits'")
+    if "mode" in msg and msg["mode"] not in MODES:
+        raise ProtocolError("mode must be command, wake or dictation")
+    if "hotwords" in msg and (not isinstance(msg["hotwords"], str) or len(msg["hotwords"]) > 200):
+        raise ProtocolError("hotwords must be a string under 200 characters")
     return msg
 
 

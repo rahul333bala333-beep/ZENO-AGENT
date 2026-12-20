@@ -17,16 +17,38 @@ export interface StopReport {
   committed: string[];
 }
 
+export interface VoiceTimings {
+  decode_ms: number;
+  queued_ms: number;
+  round_trip_ms: number;
+  audio_ms: number;
+  device: string;
+}
+
 export interface VoiceResult {
   transcript: string;
   detected_language: string;
   language_probability: number;
+  woke: boolean | null;
+  ignored: string | null;
   outcome: Outcome | null;
+  timings: VoiceTimings;
 }
 
 export const zeno = {
   submit: (text: string, source: "typed" | "voice" = "typed") => call<Outcome>("submit_command", { text, source }),
-  voice: (wavBase64: string, language: string) => call<VoiceResult>("voice_command", { wavBase64, language }),
+  voice: (
+    wavBase64: string,
+    language: string,
+    mode: "command" | "wake" | "dictation",
+    speaking: string | null,
+    allowBareControls: boolean,
+    prefetchId: string | null = null,
+  ) => call<VoiceResult>("voice_command", { wavBase64, language, mode, speaking, allowBareControls, prefetchId }),
+  keepWarm: () => call<void>("voice_keep_warm"),
+  prefetch: (wavBase64: string, language: string, mode: string) => call<string>("voice_prefetch", { wavBase64, language, mode }),
+  endDictation: () => call<Outcome>("end_dictation"),
+  dictateTyped: (text: string) => call<Outcome>("dictate_typed", { text }),
   stopAll: () => call<StopReport>("stop_all"),
   pause: () => call<void>("pause"),
   resume: () => call<void>("resume"),
@@ -53,6 +75,12 @@ export async function onSpeechStatus(cb: (s: SpeechStatus) => void): Promise<() 
   if (!inTauri) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<SpeechStatus>("zeno://speech", (e) => cb(e.payload));
+}
+
+export async function onHeard(cb: (h: { text: string; mode: string; decode_ms: number; round_trip_ms: number }) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ text: string; mode: string; decode_ms: number; round_trip_ms: number }>("zeno://heard", (e) => cb(e.payload));
 }
 
 export async function onNavigate(cb: (view: string) => void): Promise<() => void> {

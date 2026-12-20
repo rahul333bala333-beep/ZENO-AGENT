@@ -65,6 +65,11 @@ impl TargetRegistry {
         Ok(b)
     }
 
+    /// The reference of `kind` minted for `task_id`, if still registered.
+    pub fn find_for_task(&self, task_id: &str, kind: TargetKind) -> Option<(String, &Binding)> {
+        self.map.iter().find(|(_, b)| b.task_id == task_id && b.kind == kind).map(|(r, b)| (r.clone(), b))
+    }
+
     /// Record the last *verified* window for follow-up references.
     pub fn note_verified_window(&mut self, r: &str) {
         if self.map.contains_key(r) {

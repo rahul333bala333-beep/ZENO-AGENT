@@ -103,7 +103,8 @@ export type BrokerEvent =
   | { type: "paused"; paused: boolean }
   | { type: "quiet" }
   | { type: "target"; task_id: string; app: string; document: string; kind: "editor" | "window" }
-  | { type: "automation_enabled"; enabled: boolean; reason: string | null };
+  | { type: "automation_enabled"; enabled: boolean; reason: string | null }
+  | { type: "dictation"; active: boolean; document: string | null };
 
 export interface Outcome {
   task_id: string | null;
@@ -160,6 +161,13 @@ export interface SpeechStatus {
   engine: string | null;
   reason: string | null;
   languages: string[];
+  /** "pending" until the model has loaded and decoded once, then "ready". */
+  warm_up?: string | null;
+  /** e.g. "cuda/float16" or "cpu/int8". */
+  device?: string | null;
+  warm_ms?: number | null;
+  /** Why a present GPU is not used. */
+  gpu_fallback?: string | null;
 }
 
 export interface AppStatus {
@@ -170,6 +178,7 @@ export interface AppStatus {
   paused: boolean;
   speech: SpeechStatus;
   tts_available: boolean;
+  dictation: boolean;
   recovery: { interrupted_tasks: number; unknown_intents: number; expired_grants: number; purged_tasks: number };
   parser_version: string;
   registry_version: string;

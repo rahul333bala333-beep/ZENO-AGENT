@@ -341,6 +341,30 @@ impl NotepadAdapter for WinNotepad {
         }
     }
 
+    fn append_literal_text(&self, id: &Identity, expected_before: &str, text: &str, cancel: &CancelToken) -> Result<InsertMethod, AdapterError> {
+        let u = Uia::new().map_err(AdapterError::Inaccessible)?;
+        let l = self.reacquire(&u, id)?;
+        let top = uia::hwnd_from(id.top_hwnd);
+        if cancel.is_cancelled() {
+            return Err(AdapterError::Cancelled);
+        }
+        ensure_foreground_and_focus(&u, top, &l)?;
+        let current = read_located(&l)?;
+        // Notepad may normalise line endings; compare on \n.
+        if current.replace("\r\n", "\n").replace('\r', "\n") != expected_before.replace("\r\n", "\n") {
+            return Err(AdapterError::Stale);
+        }
+        if cancel.is_cancelled() {
+            return Err(AdapterError::Cancelled);
+        }
+        // SetValue replaces the whole document with the verified previous
+        // content plus the new text: one write, no keystrokes.
+        let mut next = current.clone();
+        next.push_str(text);
+        uia::set_value(&l.editor, &next).map_err(|e| AdapterError::Other(format!("could not append: {e}")))?;
+        Ok(InsertMethod::UiaValuePattern)
+    }
+
     fn document_state(&self, id: &Identity) -> Result<DocumentState, AdapterError> {
         let u = Uia::new().map_err(AdapterError::Inaccessible)?;
         let l = self.reacquire(&u, id)?;

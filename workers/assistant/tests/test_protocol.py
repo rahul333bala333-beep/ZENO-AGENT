@@ -44,3 +44,80 @@ def test_reply_roundtrip():
     data = encode(reply(RID, "transcript", text="open notepad", detected_language="en", language_probability=0.9))
     assert data.endswith(b"\n")
     assert parse_line(data.rstrip(b"\n"))["text"] == "open notepad"
+
+
+def test_audio_and_mode_fields():
+    assert parse_line(line(type="transcribe", audio_b64="UklGRg==", mode="wake", numbers="words"))["mode"] == "wake"
+    assert parse_line(line(type="warm", timeout_ms=20000))["type"] == "warm"
+    for bad in [
+        line(type="transcribe", mode="shell"),
+        line(type="transcribe", numbers="roman"),
+        line(type="transcribe", audio_b64=5),
+        line(type="transcribe", audio_b64="A" * 1_000_001),
+        line(type="transcribe", hotwords="x" * 201),
+    ]:
+        with pytest.raises(ProtocolError):
+            parse_line(bad)
+
+
+def test_in_memory_wav_decoder():
+    import base64
+    import io
+    import wave
+
+    np = pytest.importorskip("numpy")
+    from zeno_assistant.speech import read_wav_b64
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x40" * 1600)
+    s = read_wav_b64(base64.b64encode(buf.getvalue()).decode())
+    assert s.dtype == np.float32 and len(s) == 1600
+    with pytest.raises(ValueError):
+        read_wav_b64(base64.b64encode(b"not a wav at all").decode())
+    with pytest.raises(ValueError):
+        read_wav_b64("%%%")
+
+
+def test_worker_keep_warm_wakes_idle_worker():
+    """Regression: the idle worker blocked on its queue and never ran keep-warm passes."""
+    import time
+
+    from zeno_assistant.__main__ import Worker
+
+    class FakeT:
+        device = "cuda"
+        n = 0
+
+        def encode_silence(self):
+            FakeT.n += 1
+            time.sleep(0.01)
+
+    w = Worker(FakeT())
+    time.sleep(0.05)
+    w.keep_warm(0.2)
+    time.sleep(0.35)
+    w.stop()
+    assert FakeT.n >= 5
+
+
+def test_worker_no_keep_warm_on_cpu():
+    import time
+
+    from zeno_assistant.__main__ import Worker
+
+    class FakeT:
+        device = "cpu"
+        n = 0
+
+        def encode_silence(self):
+            FakeT.n += 1
+
+    w = Worker(FakeT())
+    w.keep_warm(0.2)
+    time.sleep(0.3)
+    w.stop()
+    assert FakeT.n == 0

@@ -61,3 +61,19 @@ Legend: **Done** = implemented and verified as stated · **Partial** = implement
 * Windows 11 Notepad restores the previous session's tabs into the first new window. ZENO only writes into the freshly created, empty, selected tab; otherwise it requests a new tab and re-verifies emptiness.
 * The emblem/wordmark/robot are raster crops of the supplied concept image. **Missing: official vector emblem and wordmark** (slot: `assets/brand/`, replace `apps/desktop/src/assets/brand/*.png` and regenerate icons with `npx tauri icon`).
 * The compact (target-app-in-front) panel is pending: showing a second window must not steal focus from the target, which needs a non-activating window and its own tests.
+
+## 2026-12-21 session (v2.0 SOP, Phases 1–5) — work in progress, not committed
+
+| Item | State | Evidence |
+|---|---|---|
+| Whisper kept loaded + warmed; GPU (RTX 3050, cuda/float16) with verified CPU fallback | Done | `tests/interactive/bench_speech.py`; fallback probe fixes a bug where a GPU without cuBLAS was chosen and every decode failed |
+| Benchmark CPU vs GPU (12 synthesized EN clips) | Done | GPU decode median 260–310 ms (warm); CPU int8 2.4–4.9 s; WER 1.7% both (`docs/bench/`) |
+| GPU keep-warm while speaking (laptop GPU downclocks after ~2 s idle: 650–800 ms decode) | Done | pipe test after 6 s idle: decode median 308 / p95 387 ms; speech end → transcript median 1010 / p95 1088 ms incl. 650 ms end-of-speech wait |
+| VAD + automatic end of speech, pre-roll, speculative decode at first pause | Done (code + 8 unit tests) | Live microphone: **pending** |
+| Audio in memory only (no temp WAV), ack vs transcript latency recorded separately (System view) | Done (code) | Live figures: pending a real-mic session |
+| Literal dictation mode ("Zeno, end dictation"), verified append | Done | 3 broker workflow tests |
+| Hands-free "Hey Zeno" (opt-in), follow-up 8 s countdown, own-voice rejection, barge-in | Implemented, **unverified live** | false-trigger test (T02) pending |
+| Global stop now also closes the mic and silences speech | Done (code) | live press pending |
+| Robot: head layer with neck pivot, 5 states, ear light from real mic level / word boundaries | Implemented | app launches and renders (screenshot); motion review pending |
+| Phase 3 (Windows control beyond Notepad/snap), compact overlay window | **Pending** | not started in this session |
+| Proper names: "Stayzy" still heard as "Stazy" | Open | vocabulary setting added; fuzzy alias matching pending |

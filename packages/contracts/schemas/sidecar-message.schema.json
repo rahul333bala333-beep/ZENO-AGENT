@@ -5,19 +5,98 @@
   "description": "One JSON object per line over the sidecar's private stdin/stdout pipes. Max 1 MiB per line. Every request carries a request_id; replies echo it. Late replies to cancelled requests are ignored by the broker.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["v", "request_id", "type"],
+  "required": [
+    "v",
+    "request_id",
+    "type"
+  ],
   "properties": {
-    "v": { "const": 1 },
-    "request_id": { "type": "string", "pattern": "^req_[0-9a-f]{32}$" },
-    "type": { "enum": ["hello", "hello_ok", "transcribe", "transcript", "plan", "plan_result", "cancel", "cancelled", "error", "shutdown"] },
-    "audio_path": { "type": "string", "maxLength": 1024 },
-    "language": { "enum": ["auto", "en", "ta"] },
-    "text": { "type": "string", "maxLength": 10000 },
-    "detected_language": { "type": "string", "maxLength": 16 },
-    "language_probability": { "type": "number", "minimum": 0, "maximum": 1 },
-    "intent": { "type": "object" },
-    "capabilities": { "type": "object" },
-    "error": { "type": "string", "maxLength": 1000 },
-    "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 120000 }
+    "v": {
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^req_[0-9a-f]{32}$"
+    },
+    "type": {
+      "enum": [
+        "hello",
+        "hello_ok",
+        "transcribe",
+        "transcript",
+        "plan",
+        "plan_result",
+        "cancel",
+        "cancelled",
+        "error",
+        "shutdown",
+        "warm",
+        "warm_ok"
+      ]
+    },
+    "audio_path": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "language": {
+      "enum": [
+        "auto",
+        "en",
+        "ta"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 10000
+    },
+    "detected_language": {
+      "type": "string",
+      "maxLength": 16
+    },
+    "language_probability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "intent": {
+      "type": "object"
+    },
+    "capabilities": {
+      "type": "object"
+    },
+    "error": {
+      "type": "string",
+      "maxLength": 1000
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 120000
+    },
+    "audio_b64": {
+      "type": "string",
+      "maxLength": 1000000,
+      "description": "In-memory 16 kHz mono 16-bit WAV, base64. Never written to disk."
+    },
+    "numbers": {
+      "enum": [
+        "words",
+        "digits"
+      ]
+    },
+    "hotwords": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "mode": {
+      "enum": [
+        "command",
+        "wake",
+        "dictation"
+      ]
+    },
+    "timings": {
+      "type": "object"
+    }
   }
 }

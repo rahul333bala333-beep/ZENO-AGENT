@@ -1,24 +1,60 @@
-// Microphone capture for push-to-talk. The stream exists only while
-// listening; muting/stopping closes every track and the AudioContext. The
-// waveform is rendered from the real analyser data. Audio is kept in memory
-// and encoded to 16 kHz mono WAV only to hand it to the local speech engine.
+// Microphone capture with voice activity detection.
+//
+// * Push-to-talk: `start({ continuous: false })` opens the stream, the VAD
+//   ends the utterance automatically after a short silence (no second click),
+//   and the stream closes again.
+// * Hands-free: `start({ continuous: true })` keeps the stream open and hands
+//   every detected utterance to `onSegment`. Audio between utterances is kept
+//   only in a ~0.4 s in-memory pre-roll ring and discarded.
+// Muting/stopping closes every track and the AudioContext. The waveform is
+// rendered from the real analyser. Audio is encoded to 16 kHz mono WAV in
+// memory only, to hand it to the local speech engine.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EndpointDetector, type VadOptions } from "@/lib/vad";
 
 const TARGET_RATE = 16000;
-const MAX_SECONDS = 30;
+const PREROLL_MS = 400;
+const CHUNK = 1024; // ~21 ms at 48 kHz
+
+export interface Segment {
+  wav: string;
+  /** performance.now() of the first / last voiced chunk. */
+  speechStartAt: number;
+  speechEndAt: number;
+  /** When the end of speech was decided (speechEndAt + hangover). */
+  endedAt: number;
+  reason: "end" | "max" | "manual";
+}
+
+export interface StartOptions {
+  deviceId?: string;
+  continuous: boolean;
+  vad?: Partial<VadOptions>;
+  onSegment: (s: Segment) => void;
+  onSpeechStart?: () => void;
+  /** First short silence: `snapshot()` encodes the utterance so far. */
+  onPause?: (speechEndAt: number, snapshot: () => string) => void;
+  /** Speech continued after a pause. */
+  onResume?: () => void;
+  /** Push-to-talk only: nobody spoke. */
+  onTimeout?: () => void;
+}
 
 export interface MicApi {
   open: boolean;
   error: string | null;
   analyser: AnalyserNode | null;
-  start: (deviceId?: string) => Promise<boolean>;
-  /** Stop capture and return the utterance as WAV (base64), or null. */
-  finish: () => Promise<string | null>;
+  inSpeech: boolean;
+  start: (o: StartOptions) => Promise<boolean>;
+  /** End the current utterance now (mic button) and deliver it. */
+  finish: () => void;
   /** Stop capture and discard audio. */
   cancel: () => void;
+  /** Hands-free: ignore audio until `resume()` (e.g. while ZENO acts). */
+  setMuted: (m: boolean) => void;
 }
 
-function downsample(chunks: Float32Array[], inRate: number): Int16Array {
+export function downsample(chunks: Float32Array[], inRate: number): Int16Array {
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const all = new Float32Array(total);
   let o = 0;
@@ -41,7 +77,7 @@ function downsample(chunks: Float32Array[], inRate: number): Int16Array {
   return out;
 }
 
-function wavBase64(pcm: Int16Array): string {
+export function wavBase64(pcm: Int16Array): string {
   const buf = new ArrayBuffer(44 + pcm.length * 2);
   const v = new DataView(buf);
   const w = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
@@ -69,46 +105,120 @@ export function useMic(): MicApi {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const [inSpeech, setInSpeech] = useState(false);
   const ctxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const procRef = useRef<ScriptProcessorNode | null>(null);
-  const chunksRef = useRef<Float32Array[]>([]);
+  const finishRef = useRef<() => void>(() => {});
+  const mutedRef = useRef(false);
 
   const close = useCallback(() => {
     procRef.current?.disconnect();
+    if (procRef.current) procRef.current.onaudioprocess = null;
     procRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     void ctxRef.current?.close();
     ctxRef.current = null;
+    finishRef.current = () => {};
     setAnalyser(null);
+    setInSpeech(false);
     setOpen(false);
   }, []);
 
   const start = useCallback(
-    async (deviceId?: string) => {
+    async (o: StartOptions) => {
       setError(null);
+      close();
+      mutedRef.current = false;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+          audio: {
+            deviceId: o.deviceId ? { exact: o.deviceId } : undefined,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
         });
         const ctx = new AudioContext();
+        const rate = ctx.sampleRate;
         const src = ctx.createMediaStreamSource(stream);
         const an = ctx.createAnalyser();
         an.fftSize = 256;
         src.connect(an);
-        const proc = ctx.createScriptProcessor(4096, 1, 1);
-        chunksRef.current = [];
-        const maxSamples = ctx.sampleRate * MAX_SECONDS;
-        let count = 0;
+        const proc = ctx.createScriptProcessor(CHUNK, 1, 1);
+        const chunkMs = (CHUNK / rate) * 1000;
+        const prerollChunks = Math.ceil(PREROLL_MS / chunkMs);
+
+        let det = new EndpointDetector(performance.now(), { noSpeechMs: o.continuous ? 0 : undefined, ...o.vad });
+        let ring: Float32Array[] = [];
+        let utter: Float32Array[] = [];
+        let speechStartAt = 0;
+
+        const deliver = (reason: Segment["reason"], speechEndAt: number, endedAt: number) => {
+          const chunks = utter;
+          utter = [];
+          ring = [];
+          setInSpeech(false);
+          if (chunks.length * chunkMs >= 250) {
+            o.onSegment({ wav: wavBase64(downsample(chunks, rate)), speechStartAt, speechEndAt, endedAt, reason });
+          }
+          if (o.continuous) det.reset(performance.now());
+          else close();
+        };
+
+        finishRef.current = () => {
+          if (!utter.length && !ring.length) {
+            close();
+            o.onTimeout?.();
+            return;
+          }
+          if (!utter.length) utter = ring;
+          const now = performance.now();
+          deliver("manual", now, now);
+        };
+
         proc.onaudioprocess = (ev) => {
-          if (count > maxSamples) return;
+          const at = performance.now();
           const d = new Float32Array(ev.inputBuffer.getChannelData(0));
-          count += d.length;
-          chunksRef.current.push(d);
+          if (mutedRef.current) {
+            ring = [];
+            return;
+          }
+          const events = det.push(d, at, chunkMs);
+          if (det.inSpeech || utter.length) utter.push(d);
+          else {
+            ring.push(d);
+            if (ring.length > prerollChunks) ring.shift();
+          }
+          for (const e of events) {
+            if (e.type === "start") {
+              // Prepend the pre-roll so the first syllable is not clipped.
+              utter = [...ring, ...utter];
+              ring = [];
+              speechStartAt = e.at;
+              setInSpeech(true);
+              o.onSpeechStart?.();
+            } else if (e.type === "pause") {
+              const frozen = [...utter];
+              o.onPause?.(e.speechEndAt, () => wavBase64(downsample(frozen, rate)));
+            } else if (e.type === "resume") {
+              o.onResume?.();
+            } else if (e.type === "end" || e.type === "max") {
+              deliver(e.type, e.speechEndAt, e.at);
+            } else if (e.type === "timeout") {
+              close();
+              o.onTimeout?.();
+            }
+          }
         };
         src.connect(proc);
-        proc.connect(ctx.destination);
+        // Route through a muted gain node: ScriptProcessor needs an output to run.
+        const sink = ctx.createGain();
+        sink.gain.value = 0;
+        proc.connect(sink);
+        sink.connect(ctx.destination);
         ctxRef.current = ctx;
         streamRef.current = stream;
         procRef.current = proc;
@@ -125,23 +235,13 @@ export function useMic(): MicApi {
     [close],
   );
 
-  const finish = useCallback(async () => {
-    const ctx = ctxRef.current;
-    const rate = ctx?.sampleRate ?? 48000;
-    const chunks = chunksRef.current;
-    chunksRef.current = [];
-    close();
-    const total = chunks.reduce((n, c) => n + c.length, 0);
-    if (total < rate * 0.3) return null; // under 300 ms: nothing said
-    return wavBase64(downsample(chunks, rate));
-  }, [close]);
-
-  const cancel = useCallback(() => {
-    chunksRef.current = [];
-    close();
-  }, [close]);
+  const finish = useCallback(() => finishRef.current(), []);
+  const cancel = useCallback(() => close(), [close]);
+  const setMuted = useCallback((m: boolean) => {
+    mutedRef.current = m;
+  }, []);
 
   useEffect(() => () => close(), [close]);
 
-  return { open, error, analyser, start, finish, cancel };
+  return { open, error, analyser, inSpeech, start, finish, cancel, setMuted };
 }
