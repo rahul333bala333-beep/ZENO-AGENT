@@ -1,6 +1,6 @@
 # ZENO build status
 
-Last updated: 2026-12-20 · Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM · Rust 1.100.1 · Node 22.24 · Python **not installed**
+Last updated: 2026-12-20 · Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM · Rust 1.100.1 · Node 22.24 · Python 3.12.10 (user install) · faster-whisper 1.1.1 + `small` model
 
 Legend: **Done** = implemented and verified as stated · **Partial** = implemented, some checks pending · **Pending** = not implemented · **Blocked** = needs a dependency named in the row.
 
@@ -31,8 +31,10 @@ Legend: **Done** = implemented and verified as stated · **Partial** = implement
 | Capability | State | Dependency |
 |---|---|---|
 | Mic capture (push to talk), real-input waveform, stream closed when idle/muted | Done (code) | Not exercised live: no speech engine |
-| Sidecar protocol (pipes, request IDs, 1 MiB limit, timeouts, late replies ignored, private audio dir) | Done (code) | Rust side compiled; Python tests **pending**: Python 3.11+ not installed |
-| Local Faster-Whisper transcription (EN, TA, mixed) | Blocked | Python 3.11+, `pip install faster-whisper==1.1.1`, model download (`scripts\setup-assistant.ps1 -DownloadModel`) |
+| Sidecar protocol (pipes, request IDs, 1 MiB limit, timeouts, late replies ignored, private audio dir) | Done | 23 pytest tests pass; handshake from the desktop app reports speech available (gold mic) |
+| Local Faster-Whisper transcription | Partial | English verified on synthesized speech (`scripts\voice-smoke.ps1`). Real microphone, Tamil and mixed Tamil-English: **pending** (needs a person speaking; bilingual reviewer for T03) |
+| Spoken numbers stay as words | Partial | decoding prompt keeps "four" as spoken; times still become digits ("nine thirty" → "9.30"). Workaround: type the command |
+| Transcription latency | Not met | 2.4–2.5 s warm for a ~3 s clip with the `small` model on CPU (target: acknowledgement p95 < 1.5 s). The `base` model is faster but weaker for Tamil |
 | Spoken replies | Partial | Local Windows voices only (online voices filtered out). Piper voice: not installed |
 | Reserved "Zeno, stop" detected locally before planning | Done | unit + workflow tests (text). Audio path pending engine |
 | Follow-up reference ("move it left") 2-minute window, forget session | Done (broker) | 8-second visible countdown in UI: **pending** |
@@ -50,6 +52,10 @@ Legend: **Done** = implemented and verified as stated · **Partial** = implement
 | 6 Release evidence | Pending | Not releasable. Do not distribute |
 
 ## Known issues / decisions
+
+* faster-whisper 1.1.1 is incompatible with PyAV 19 (`metadata_errors` argument) and needs `requests`, which newer huggingface_hub no longer installs. The sidecar decodes its own 16 kHz mono WAV clips with the standard library (no FFmpeg at runtime), and `requests` is pinned.
+* Whisper heard "Zeno, stop" as "Xeno, stop". The local stop check now accepts common spellings of the wake word (xeno, zino, zeeno, zenno, zenu), and the decoding prompt biases toward "Zeno".
+* Install the speech engine and model from a normal terminal, not from inside a sandboxed or packaged app shell: some app shells redirect `%LOCALAPPDATA%` to a private copy, which ZENO then cannot see.
 
 * Windows 11 Notepad names untitled tabs after their first line, so document identity uses the tab's UIA runtime id, not its name. A first version keyed on the name **misreported a successful write as refused**; fixed and covered (post-write read failures can only be "unverified").
 * Windows 11 Notepad restores the previous session's tabs into the first new window. ZENO only writes into the freshly created, empty, selected tab; otherwise it requests a new tab and re-verifies emptiness.

@@ -18,8 +18,12 @@ use std::sync::LazyLock;
 pub const PARSER_VERSION: &str = "1.0.0";
 pub const MAX_INPUT_CHARS: usize = 10_000;
 
-static WAKE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^\s*(?:(?:hey|ok|okay)\s+)?zeno\b[\s,.:;!\-]*").unwrap());
+/// Wake word, including common speech-recognition spellings of "Zeno"
+/// (Whisper often writes "Xeno"). Accepting them matters most for the
+/// reserved "Zeno, stop": a missed stop is worse than an extra alias.
+static WAKE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:(?:hey|hi|ok|okay)\s*,?\s+)?(?:zeno|xeno|zeeno|zenno|zino|zenu|zenoh)\b[\s,.:;!\-]*").unwrap()
+});
 
 static NOTEPAD_TYPE_EN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -284,6 +288,10 @@ mod tests {
         assert_eq!(p("forget this session").control, Some(ControlWord::ForgetSession));
         assert_eq!(is_reserved_stop("Zeno, stop."), Some(ControlWord::Stop));
         assert_eq!(is_reserved_stop("stop the music please"), None);
+        // Observed Whisper transcripts of "Zeno, stop".
+        assert_eq!(is_reserved_stop("Xeno, stop."), Some(ControlWord::Stop));
+        assert_eq!(is_reserved_stop("Zino stop"), Some(ControlWord::Stop));
+        assert_eq!(p("Hey Xeno, open notepad and type hi").text.as_deref(), Some("hi"));
     }
 
     #[test]

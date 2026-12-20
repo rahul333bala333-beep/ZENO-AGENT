@@ -15,6 +15,8 @@
 #>
 param(
   [switch]$DownloadModel,
+  # small (~480 MB, best for Tamil), base (~145 MB) or tiny (~75 MB). All multilingual.
+  [ValidateSet("small", "base", "tiny")][string]$Model = "small",
   [string]$Python = "python"
 )
 $ErrorActionPreference = "Stop"
@@ -31,9 +33,10 @@ $py = Join-Path $worker ".venv\Scripts\python.exe"
 & $py -m pip install -e "$worker[speech,dev]"
 
 if ($DownloadModel) {
-  $dest = Join-Path $env:LOCALAPPDATA "ZENO\models\faster-whisper-small"
+  $dest = Join-Path $env:LOCALAPPDATA "ZENO\models\faster-whisper-$Model"
   New-Item -ItemType Directory -Force $dest | Out-Null
-  & $py -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small', local_dir=r'$dest')"
+  & $py -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-$Model', local_dir=r'$dest')"
+  if ($LASTEXITCODE) { throw "Model download failed (rerun to resume)." }
   Write-Host "Model provisioned at $dest"
 }
 & $py -m pytest -q $worker\tests

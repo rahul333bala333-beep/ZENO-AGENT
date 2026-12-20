@@ -5,7 +5,30 @@ from pathlib import Path
 import pytest
 
 from zeno_assistant.planner import PlannerRejected, plan, validate_model_intent
-from zeno_assistant.speech import check_audio_path
+from zeno_assistant.speech import check_audio_path, read_wav_16k_mono
+
+
+def _wav(path: Path, rate=16000, channels=1, frames=1600):
+    import wave
+
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x40" * frames * channels)
+
+
+def test_wav_decoder(tmp_path: Path):
+    np = pytest.importorskip("numpy")
+    ok = tmp_path / "utt-a.wav"
+    _wav(ok)
+    s = read_wav_16k_mono(str(ok))
+    assert s.dtype == np.float32 and len(s) == 1600 and abs(s[0] - 0.5) < 1e-6
+    for bad in [dict(rate=44100), dict(channels=2)]:
+        p = tmp_path / "utt-b.wav"
+        _wav(p, **bad)
+        with pytest.raises(ValueError):
+            read_wav_16k_mono(str(p))
 
 
 def test_model_intent_valid():

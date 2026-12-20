@@ -20,3 +20,4 @@ tests/reports/*.local.json
 .env.*
 zeno.config.local.json
 *.tsbuildinfo
+*.egg-info/

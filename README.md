@@ -35,7 +35,13 @@ Stop at any time: **Esc** (window in focus), **Ctrl+Alt+Q** (global, configurabl
 .\scripts\setup-assistant.ps1 -DownloadModel
 ```
 
-This creates `workers\assistant\.venv`, installs `faster-whisper==1.1.1` and downloads the multilingual `small` model to `%LOCALAPPDATA%\ZENO\models` (the only network step). Restart ZENO; the mic button turns gold. Hold the mic button or press **Ctrl+Space** in the window to talk.
+This creates `workers\assistant\.venv`, installs `faster-whisper==1.1.1` and downloads the multilingual `small` model (~480 MB) to `%LOCALAPPDATA%\ZENO\models`. That is the only network step. Add `-Model base` (~145 MB, faster, weaker for Tamil) on a slow connection. Run it from a normal PowerShell window. Restart ZENO and the mic button turns gold. Click the mic (or press **Ctrl+Space** in the window), speak, then click again to send.
+
+Check the speech pipeline without a microphone (a local Windows voice speaks the command into a WAV file):
+
+```powershell
+.\scripts\voice-smoke.ps1
+```
 
 ## Tests
 

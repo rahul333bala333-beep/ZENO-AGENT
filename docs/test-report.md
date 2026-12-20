@@ -4,7 +4,7 @@
 * OS: Windows 11 Home Single Language, build 22631, x64
 * Hardware: 12th Gen Intel Core i5-12500H, 7.7 GB RAM
 * Notepad: Microsoft.WindowsNotepad (Store, tabbed, Windows 11)
-* Microphone / speech model: none exercised (speech engine not installed)
+* Speech: faster-whisper 1.1.1, `small` multilingual model (int8, CPU). Synthesized speech only; no microphone input tested yet
 * Account: the developer's own interactive account (no separate test account was available). Only new Notepad windows were written to.
 
 ## Automated suites (`scripts\test-all.ps1`)
@@ -17,7 +17,8 @@
 | Rust utterance sets (EN 30, TA-EN 6, text only) | 2 / 2 pass (36 / 36 utterances) |
 | Contracts JSON Schema fixtures (ajv) | 15 / 15 pass |
 | Desktop UI reducer (vitest) + `tsc` | 6 / 6 pass, typecheck clean |
-| Python sidecar (pytest) | **Not run**: Python 3.11+ missing |
+| Python sidecar (pytest, Python 3.12.10) | 23 / 23 pass |
+| GitHub Actions `ci` (windows-latest), commit 42335b4 | all steps pass |
 
 Test doubles never qualify an adapter. They exercise broker logic only.
 
@@ -36,6 +37,19 @@ Test doubles never qualify an adapter. They exercise broker logic only.
 Side effects left on this machine: three Notepad windows, each with an unsaved
 "project review at four" note (as the procedure requires), plus the restored
 previous-session tabs in the first one. Close them as you prefer; ZENO never closes windows.
+
+## Voice engine (synthesized speech, no microphone)
+
+`scripts\voice-smoke.ps1`: a local Windows SAPI voice speaks the command into a 16 kHz mono WAV. The real sidecar transcribes it over its pipe protocol (faster-whisper `small`, int8, CPU), and the transcript goes to `zeno-cli parse`.
+
+| Spoken text | Transcript | Parsed intent | Warm / cold time |
+|---|---|---|---|
+| Open Notepad and type project review at four | "Open Notepad and type project review at four." (en, 0.993) | notepad_type, text `project review at four` ✔ | 2.5 s / 3.6–5.0 s |
+| Zeno, stop | "Zeno, stop." (before the prompt fix: "Xeno, stop.", which was **not** recognised; fixed) | control: stop ✔ | 2.4 s / 3.3 s |
+| Hey Zeno, open notepad and type check the booking screen at nine thirty | "… at 9.30." | notepad_type, text `check the booking screen at 9.30` ✘ (digits) | 3.6 s / 5.4 s |
+
+Defects found and fixed while setting this up: missing `requests` dependency, PyAV 19 decoder incompatibility, wake-word mishearing on stop, and digit normalisation of "four".
+A real microphone, Tamil and mixed Tamil-English have **not** been tested.
 
 ## Performance record
 
