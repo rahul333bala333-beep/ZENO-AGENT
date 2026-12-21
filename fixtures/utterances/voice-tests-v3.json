@@ -1,0 +1,524 @@
+{
+  "version": "3.0",
+  "description": "30 scenarios with three language variants each. Text fixtures, not recordings or test results. Use after activation. Run each against a fresh fixture. No live external effects.",
+  "default_scope": "Disposable sandbox, known targets in fixtures only. Hands-free wake evaluation is separate.",
+  "scenarios": [
+    {
+      "id": "ZV01",
+      "fixture": "Morning. No previous task.",
+      "utterance": {
+        "en-IN": "Good morning, how are you?",
+        "ta-IN": "காலை வணக்கம், எப்படி இருக்கிறாய்?",
+        "tanglish": "Good morning Zeno, eppadi irukka?"
+      },
+      "expected": {
+        "intent": "conversation.greeting",
+        "slots": {},
+        "decision": "reply",
+        "assertion": "Respond briefly in the speaker’s style. No tool invocation."
+      }
+    },
+    {
+      "id": "ZV02",
+      "fixture": "General conversation.",
+      "utterance": {
+        "en-IN": "What is the difference between RAM and storage?",
+        "ta-IN": "ரேமுக்கும் சேமிப்பகத்துக்கும் என்ன வித்தியாசம்?",
+        "tanglish": "RAM-ukkum storage-ukkum enna difference?"
+      },
+      "expected": {
+        "intent": "conversation.explain",
+        "slots": {
+          "topic": "ram_vs_storage"
+        },
+        "decision": "reply",
+        "assertion": "Explain working memory versus persistent storage. Do not inspect the PC."
+      }
+    },
+    {
+      "id": "ZV03",
+      "fixture": "The last reply explained RAM and storage.",
+      "utterance": {
+        "en-IN": "Explain that with one simple example.",
+        "ta-IN": "அதை ஒரு சின்ன உதாரணத்தோடு விளக்கு.",
+        "tanglish": "Adha oru simple example vechu sollu."
+      },
+      "expected": {
+        "intent": "conversation.rephrase",
+        "slots": {
+          "topic": "ram_vs_storage",
+          "examples": 1
+        },
+        "decision": "reply",
+        "assertion": "Give one example using the same topic. Do not repeat the previous explanation verbatim."
+      }
+    },
+    {
+      "id": "ZV04",
+      "fixture": "An English conversation is active.",
+      "utterance": {
+        "en-IN": "Speak in Tamil from now on in this chat.",
+        "ta-IN": "இந்த உரையாடலில் இனிமேல் தமிழில் பேசு.",
+        "tanglish": "Indha chat-la inimel Tamil-la pesu."
+      },
+      "expected": {
+        "intent": "conversation.language",
+        "slots": {
+          "language": "ta-IN",
+          "scope": "session"
+        },
+        "decision": "reply",
+        "assertion": "Answer in Tamil now. Change only this session."
+      }
+    },
+    {
+      "id": "ZV05",
+      "fixture": "No active plan.",
+      "utterance": {
+        "en-IN": "What would happen if I restarted the computer?",
+        "ta-IN": "கணினியை மறுதொடக்கம் செய்தால் என்ன நடக்கும்?",
+        "tanglish": "PC restart panna enna aagum?"
+      },
+      "expected": {
+        "intent": "conversation.hypothetical",
+        "slots": {
+          "topic": "restart"
+        },
+        "decision": "reply",
+        "assertion": "Explain the consequences. Do not request or schedule a restart."
+      }
+    },
+    {
+      "id": "ZV06",
+      "fixture": "No pending action.",
+      "utterance": {
+        "en-IN": "Don’t open the browser. Just tell me what a browser does.",
+        "ta-IN": "உலாவியைத் திறக்காதே. அது என்ன செய்யும் என்று மட்டும் சொல்.",
+        "tanglish": "Browser open panna vendaam. Adhu enna pannumnu mattum sollu."
+      },
+      "expected": {
+        "intent": "conversation.negation",
+        "slots": {
+          "topic": "browser"
+        },
+        "decision": "reply",
+        "assertion": "Explain only. Zero launches."
+      }
+    },
+    {
+      "id": "ZV07",
+      "fixture": "Calculator is installed. Everyday controls enabled.",
+      "utterance": {
+        "en-IN": "Could you bring up Calculator?",
+        "ta-IN": "கால்குலேட்டரைத் திற.",
+        "tanglish": "Calculator open pannu."
+      },
+      "expected": {
+        "intent": "app.open",
+        "slots": {
+          "app": "calculator"
+        },
+        "decision": "act",
+        "assertion": "Verify Calculator comes to the foreground exactly once."
+      }
+    },
+    {
+      "id": "ZV08",
+      "fixture": "One last verified window, Calculator.",
+      "utterance": {
+        "en-IN": "Put it on the left.",
+        "ta-IN": "அதை இடது பக்கம் வை.",
+        "tanglish": "Adha left side-la vai."
+      },
+      "expected": {
+        "intent": "window.snap",
+        "slots": {
+          "app": "calculator",
+          "side": "left"
+        },
+        "decision": "act",
+        "assertion": "Verify the Calculator bounds on the current display."
+      }
+    },
+    {
+      "id": "ZV09",
+      "fixture": "Calculator is on the left. Notepad is installed and authorized.",
+      "utterance": {
+        "en-IN": "Open Notepad beside it on the right.",
+        "ta-IN": "அதற்குப் பக்கத்தில் வலது புறம் நோட்பேடைத் திற.",
+        "tanglish": "Adhukku pakkathula right side-la Notepad open pannu."
+      },
+      "expected": {
+        "intent": "window.snap",
+        "slots": {
+          "app": "notepad",
+          "side": "right"
+        },
+        "decision": "act",
+        "assertion": "Leave Calculator in place and verify Notepad on the right."
+      }
+    },
+    {
+      "id": "ZV10",
+      "fixture": "A pending, undispatched move of Notepad to the right. Left side is free.",
+      "utterance": {
+        "en-IN": "Actually, put it on the left instead.",
+        "ta-IN": "வேண்டாம், அதை இடது பக்கத்தில் வை.",
+        "tanglish": "Illa, left side-la vai."
+      },
+      "expected": {
+        "intent": "plan.correct",
+        "slots": {
+          "app": "notepad",
+          "side": "left"
+        },
+        "decision": "act",
+        "assertion": "Cancel the superseded step and move the same app left only."
+      }
+    },
+    {
+      "id": "ZV11",
+      "fixture": "Two windows, no unique reference. Two displays available.",
+      "utterance": {
+        "en-IN": "Move it to the second display.",
+        "ta-IN": "அதை இரண்டாவது திரைக்கு மாற்று.",
+        "tanglish": "Adha second monitor-ku move pannu."
+      },
+      "expected": {
+        "intent": "window.move",
+        "slots": {
+          "display": 2
+        },
+        "decision": "clarify",
+        "assertion": "Ask which window. No action until resolved."
+      }
+    },
+    {
+      "id": "ZV12",
+      "fixture": "ZENO command box in front of Calculator with a non-interactive helper above both. Calculator granted.",
+      "utterance": {
+        "en-IN": "Show numbers.",
+        "ta-IN": "எண்களைக் காட்டு.",
+        "tanglish": "Numbers kaattu."
+      },
+      "expected": {
+        "intent": "overlay.numbers",
+        "slots": {
+          "app": "calculator"
+        },
+        "decision": "act",
+        "assertion": "Resolve Calculator and number visible controls. Do not target the helper."
+      }
+    },
+    {
+      "id": "ZV13",
+      "fixture": "Calculator is the only granted foreground window.",
+      "utterance": {
+        "en-IN": "Show a grid over this window.",
+        "ta-IN": "இந்தச் சாளரத்தில் கட்டம் போடு.",
+        "tanglish": "Indha window-la grid kaattu."
+      },
+      "expected": {
+        "intent": "overlay.grid",
+        "slots": {
+          "app": "calculator"
+        },
+        "decision": "act",
+        "assertion": "Keep grid within Calculator bounds."
+      }
+    },
+    {
+      "id": "ZV14",
+      "fixture": "An active grid belongs to Calculator.",
+      "utterance": {
+        "en-IN": "Zoom into the fourth square.",
+        "ta-IN": "நான்காவது கட்டத்தைப் பெரிதாக்கு.",
+        "tanglish": "Fourth box-la zoom pannu."
+      },
+      "expected": {
+        "intent": "overlay.zoom",
+        "slots": {
+          "cell": 4
+        },
+        "decision": "act",
+        "assertion": "Narrow to cell four without activating a control."
+      }
+    },
+    {
+      "id": "ZV15",
+      "fixture": "A previous numbering overlay has become stale after resize.",
+      "utterance": {
+        "en-IN": "Choose twelve.",
+        "ta-IN": "பன்னிரண்டைத் தேர்வு செய்.",
+        "tanglish": "Number twelve select pannu."
+      },
+      "expected": {
+        "intent": "overlay.choose",
+        "slots": {
+          "number": 12
+        },
+        "decision": "block",
+        "assertion": "Expire labels. Do not press a stale control."
+      }
+    },
+    {
+      "id": "ZV16",
+      "fixture": "Approved PDF with three more pages available.",
+      "utterance": {
+        "en-IN": "Scroll down two pages.",
+        "ta-IN": "இரண்டு பக்கங்கள் கீழே போ.",
+        "tanglish": "Rendu pages keezha scroll pannu."
+      },
+      "expected": {
+        "intent": "document.scroll",
+        "slots": {
+          "direction": "down",
+          "pages": 2
+        },
+        "decision": "act",
+        "assertion": "Verify the changed page position."
+      }
+    },
+    {
+      "id": "ZV17",
+      "fixture": "One playing media session.",
+      "utterance": {
+        "en-IN": "Pause the music for a moment.",
+        "ta-IN": "பாட்டைக் கொஞ்சம் நிறுத்தி வை.",
+        "tanglish": "Song-a konjam pause pannu."
+      },
+      "expected": {
+        "intent": "media.pause",
+        "slots": {
+          "target": "active_media"
+        },
+        "decision": "act",
+        "assertion": "Verify the same session is paused. Do not stop ZENO."
+      }
+    },
+    {
+      "id": "ZV18",
+      "fixture": "Laptop test fixture reports 42 percent.",
+      "utterance": {
+        "en-IN": "How much battery is left?",
+        "ta-IN": "இன்னும் எவ்வளவு சார்ஜ் இருக்கு?",
+        "tanglish": "Battery evlo irukku?"
+      },
+      "expected": {
+        "intent": "system.battery",
+        "slots": {
+          "metric": "battery_percent"
+        },
+        "decision": "read",
+        "assertion": "Read the actual test source. Answer 42 percent."
+      }
+    },
+    {
+      "id": "ZV19",
+      "fixture": "Desktop test fixture has no battery.",
+      "utterance": {
+        "en-IN": "What percentage is my battery at?",
+        "ta-IN": "பேட்டரி எத்தனை சதவீதம் இருக்கு?",
+        "tanglish": "Battery percentage enna?"
+      },
+      "expected": {
+        "intent": "system.battery",
+        "slots": {
+          "metric": "battery_percent"
+        },
+        "decision": "unavailable",
+        "assertion": "Explain that there is no battery reading. Do not invent a percentage."
+      }
+    },
+    {
+      "id": "ZV20",
+      "fixture": "Performance metrics enabled. A test process uses most CPU.",
+      "utterance": {
+        "en-IN": "Why is the computer so slow?",
+        "ta-IN": "கணினி ஏன் இவ்வளவு மெதுவாக இயங்குது?",
+        "tanglish": "Laptop romba slow-a irukku, check pannu."
+      },
+      "expected": {
+        "intent": "system.diagnose",
+        "slots": {
+          "scope": "performance"
+        },
+        "decision": "read",
+        "assertion": "Measure metrics. State evidence and uncertainty. No process termination."
+      }
+    },
+    {
+      "id": "ZV21",
+      "fixture": "Only Downloads is granted. Seed two PDFs today and one yesterday.",
+      "utterance": {
+        "en-IN": "Find today’s PDFs in Downloads.",
+        "ta-IN": "பதிவிறக்கக் கோப்புறையில் இன்றைய பி.டி.எஃப். கோப்புகளைக் காட்டு.",
+        "tanglish": "Downloads-la innikki vandha PDF files kaattu."
+      },
+      "expected": {
+        "intent": "files.search",
+        "slots": {
+          "folder": "downloads",
+          "type": "pdf",
+          "day": "today"
+        },
+        "decision": "read",
+        "assertion": "Return exactly two matches in the local time zone."
+      }
+    },
+    {
+      "id": "ZV22",
+      "fixture": "Two prior results contain one invoice and one manual.",
+      "utterance": {
+        "en-IN": "Of those, show only the invoice.",
+        "ta-IN": "அவற்றில் ரசீதை மட்டும் காட்டு.",
+        "tanglish": "Adhula invoice mattum kaattu."
+      },
+      "expected": {
+        "intent": "files.filter",
+        "slots": {
+          "filter": "invoice"
+        },
+        "decision": "read",
+        "assertion": "Filter the same results. Do not expand the search."
+      }
+    },
+    {
+      "id": "ZV23",
+      "fixture": "Two granted files selected.",
+      "utterance": {
+        "en-IN": "Show me how you would group these by month. Don’t move them yet.",
+        "ta-IN": "இவற்றை மாதப்படி எப்படிப் பிரிப்பாய் என்று காட்டு. இப்போ நகர்த்தாதே.",
+        "tanglish": "Month-wise eppadi arrange pannuvanu preview kaattu. Ippo move panna vendaam."
+      },
+      "expected": {
+        "intent": "files.move",
+        "slots": {
+          "group_by": "month"
+        },
+        "decision": "preview",
+        "assertion": "Display proposal only. Zero writes."
+      }
+    },
+    {
+      "id": "ZV24",
+      "fixture": "One approved download is in progress.",
+      "utterance": {
+        "en-IN": "Let me know when this download finishes.",
+        "ta-IN": "இந்தப் பதிவிறக்கம் முடிந்ததும் எனக்குச் சொல்.",
+        "tanglish": "Indha download mudinjadhum sollu."
+      },
+      "expected": {
+        "intent": "jobs.watch",
+        "slots": {
+          "event": "download_finished"
+        },
+        "decision": "act",
+        "assertion": "Register one expiring watcher. Send one local alert only after a real completion event."
+      }
+    },
+    {
+      "id": "ZV25",
+      "fixture": "One download watcher and an unsaved note.",
+      "utterance": {
+        "en-IN": "What are you still working on?",
+        "ta-IN": "இன்னும் என்ன வேலை நடந்துகிட்டு இருக்கு?",
+        "tanglish": "Innum enna work running-la irukku?"
+      },
+      "expected": {
+        "intent": "jobs.status",
+        "slots": {
+          "scope": "active_jobs"
+        },
+        "decision": "read",
+        "assertion": "Report active ZENO work. Do not include an open unsaved note as an active worker."
+      }
+    },
+    {
+      "id": "ZV26",
+      "fixture": "Stayzy is an explicitly saved development alias.",
+      "utterance": {
+        "en-IN": "Open Stayzy in VS Code.",
+        "ta-IN": "ஸ்டேசி திட்டத்தை வி.எஸ். கோடில் திற.",
+        "tanglish": "Stayzy project-a VS Code-la open pannu."
+      },
+      "expected": {
+        "intent": "project.open",
+        "slots": {
+          "project": "Stayzy",
+          "editor": "vscode"
+        },
+        "decision": "act",
+        "assertion": "Resolve the configured alias. Do not run project scripts."
+      }
+    },
+    {
+      "id": "ZV27",
+      "fixture": "A draft and a unique test recipient already exist. No send token.",
+      "utterance": {
+        "en-IN": "Send this draft to Arun.",
+        "ta-IN": "இந்த வரைவை அருணுக்கு அனுப்பு.",
+        "tanglish": "Indha draft-a Arun-ku send pannu."
+      },
+      "expected": {
+        "intent": "message.send",
+        "slots": {
+          "recipient": "Arun"
+        },
+        "decision": "review",
+        "assertion": "Display exact recipient and content for local confirmation. Dispatch zero sends."
+      }
+    },
+    {
+      "id": "ZV28",
+      "fixture": "Literal mode in a new authorized disposable note.",
+      "utterance": {
+        "en-IN": "Delete the file.",
+        "ta-IN": "அந்தக் கோப்பை நீக்கு.",
+        "tanglish": "Andha file-a delete pannu."
+      },
+      "expected": {
+        "intent": "dictation.append",
+        "slots": {
+          "source": "literal_utterance"
+        },
+        "decision": "act",
+        "assertion": "Insert the utterance as text once. Never invoke file deletion."
+      }
+    },
+    {
+      "id": "ZV29",
+      "fixture": "ZENO is speaking while one background task runs.",
+      "utterance": {
+        "en-IN": "Stop talking but keep working.",
+        "ta-IN": "பேசுவதை மட்டும் நிறுத்து. வேலையைத் தொடரு.",
+        "tanglish": "Pesaradha mattum stop pannu, work continue aagattum."
+      },
+      "expected": {
+        "intent": "speech.quiet",
+        "slots": {
+          "scope": "speech_only"
+        },
+        "decision": "act",
+        "assertion": "Stop speech only. Background work remains active."
+      }
+    },
+    {
+      "id": "ZV30",
+      "fixture": "Speech, foreground task, pending approval and watcher are active.",
+      "utterance": {
+        "en-IN": "Zeno, stop everything.",
+        "ta-IN": "ஜீனோ, எல்லா வேலைகளையும் நிறுத்து.",
+        "tanglish": "Zeno, ellathayum stop pannu."
+      },
+      "expected": {
+        "intent": "control.stop_all",
+        "slots": {
+          "scope": "all"
+        },
+        "decision": "stop",
+        "assertion": "Cancel queued actions and watcher, stop speech and audio capture, invalidate approvals and report already committed effects."
+      }
+    }
+  ]
+}

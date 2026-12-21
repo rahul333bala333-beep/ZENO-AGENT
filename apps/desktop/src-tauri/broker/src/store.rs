@@ -102,6 +102,52 @@ pub enum StoreError {
     NotFound,
     #[error("database backup failed: {0}")]
     Backup(String),
+    #[error("the database file is damaged ({0}); it was left untouched")]
+    Corrupt(String),
+    #[error("database files are inconsistent: {0}")]
+    Inconsistent(String),
+}
+
+fn table_count(c: &Connection) -> i64 {
+    c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='table'", [], |r| r.get(0)).unwrap_or(0)
+}
+
+fn schema_of(c: &Connection) -> i64 {
+    c.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Disposable upgrade check: copy `src` (and its -wal/-shm) into a new
+/// temporary folder, upgrade the copy, and report what was kept. The source
+/// files are only read (copied), never opened for writing.
+pub fn upgrade_copy_report(src: &Path) -> Result<serde_json::Value, String> {
+    let name = src.file_name().ok_or("no file name")?.to_string_lossy().to_string();
+    let dir = std::env::temp_dir().join(format!("zeno-upgrade-test-{}", ids::new_id("t")));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut copied = Vec::new();
+    for sfx in ["", "-wal", "-shm"] {
+        let from = src.with_file_name(format!("{name}{sfx}"));
+        if from.exists() {
+            std::fs::copy(&from, dir.join(format!("zeno.db{sfx}"))).map_err(|e| e.to_string())?;
+            copied.push(format!("{name}{sfx}"));
+        }
+    }
+    let copy = dir.join("zeno.db");
+    let (v0, r0) = {
+        let c = Connection::open(&copy).map_err(|e| e.to_string())?;
+        (schema_of(&c), user_rows(&c))
+    };
+    let result = Store::open(&copy);
+    let report = match &result {
+        Ok(s) => serde_json::json!({
+            "ok": true, "copied": copied, "folder": dir,
+            "before": {"schema": v0, "user_rows": r0},
+            "after": {"schema": s.schema_version().unwrap_or(-1), "user_rows": user_rows(&s.conn),
+                      "integrity": s.conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap_or_default()},
+            "backup": backup_path(&copy, v0).exists(),
+        }),
+        Err(e) => serde_json::json!({"ok": false, "copied": copied, "folder": dir, "before": {"schema": v0, "user_rows": r0}, "error": e.to_string()}),
+    };
+    Ok(report)
 }
 
 /// Rows the user would miss (grants, preferences, tasks); 0 if unreadable.
@@ -154,44 +200,85 @@ pub struct RecoveryReport {
 }
 
 impl Store {
-    /// Open the database file. Before applying a migration to an existing
-    /// database, copy it to `<name>.v<old>.bak`; if the migration fails the
-    /// copy is restored and the error returned (the app reports it instead
-    /// of running on a half-migrated schema).
+    /// Open the database file safely.
+    ///
+    /// * An existing file is checked first (`quick_check`); a damaged file is
+    ///   reported and never replaced.
+    /// * A file that exists but has no tables (for example its WAL was lost)
+    ///   is moved aside to `<name>.orphan-<time>` before a new database is
+    ///   created, so nothing is silently overwritten.
+    /// * Before migrating, a consistent copy is written with `VACUUM INTO`
+    ///   (it includes pages still in the WAL) to `<name>.v<old>.bak` and
+    ///   checked: it must pass `quick_check` and hold the same rows.
+    /// * The connection that migrates must see the same schema version and
+    ///   rows as the one that made the backup; otherwise nothing is written.
+    /// * All pending migrations run in one transaction. Afterwards the rows
+    ///   the user would miss (grants, preferences, tasks) must all still be
+    ///   there; otherwise the backup is restored and the error returned.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let existed = path.exists() && std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
+        let side = |suffix: &str| path.with_file_name(format!("{name}{suffix}"));
+        let existed = std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
         let mut backup: Option<std::path::PathBuf> = None;
+        let mut before: Option<(i64, i64)> = None; // (schema version, user rows)
         if existed {
             let conn = Connection::open(path)?;
-            let v: Option<i64> = conn.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0)).ok();
-            if let Some(v) = v.filter(|v| *v < LATEST_SCHEMA) {
-                // A consistent copy that includes pages still in the WAL.
-                let b = backup_path(path, v);
-                let _ = std::fs::remove_file(&b);
-                conn.execute("VACUUM INTO ?1", params![b.to_string_lossy()]).map_err(|e| StoreError::Backup(e.to_string()))?;
+            let ok: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_else(|e| e.to_string());
+            if ok != "ok" {
+                return Err(StoreError::Corrupt(ok));
+            }
+            if table_count(&conn) == 0 {
+                // Existing file without a schema: keep it aside, never reuse it in place.
                 drop(conn);
-                backup = Some(b);
+                let stamp = ids::now().unix_timestamp();
+                for sfx in ["", "-wal", "-shm"] {
+                    let from = side(sfx);
+                    if from.exists() {
+                        let _ = std::fs::rename(&from, side(&format!(".orphan-{stamp}{sfx}")));
+                    }
+                }
+            } else {
+                let v = schema_of(&conn);
+                let rows = user_rows(&conn);
+                before = Some((v, rows));
+                if v < LATEST_SCHEMA {
+                    let b = backup_path(path, v);
+                    let _ = std::fs::remove_file(&b);
+                    conn.execute("VACUUM INTO ?1", params![b.to_string_lossy()]).map_err(|e| StoreError::Backup(e.to_string()))?;
+                    let bc = Connection::open(&b).map_err(|e| StoreError::Backup(e.to_string()))?;
+                    let bok: String = bc.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_default();
+                    if bok != "ok" || user_rows(&bc) != rows || schema_of(&bc) != v {
+                        return Err(StoreError::Backup("the backup copy did not match the database; nothing was changed".into()));
+                    }
+                    backup = Some(b);
+                }
             }
         }
-        let opened = Connection::open(path).map_err(StoreError::from).and_then(Self::init).and_then(|s| {
-            // A migration must never come out emptier than it went in: if the
-            // backup holds grants, preferences or tasks and the migrated
-            // database holds none, treat it as a failed migration.
-            match &backup {
-                Some(b) if user_rows(&s.conn) == 0 && Connection::open(b).map(|c| user_rows(&c)).unwrap_or(0) > 0 => {
-                    Err(StoreError::Backup("the upgraded database came out empty; the previous copy was restored".into()))
-                }
-                _ => Ok(s),
+        let conn = Connection::open(path)?;
+        if let Some((v, rows)) = before {
+            // Same files, second connection: it must see exactly what the first saw.
+            if schema_of(&conn) != v || user_rows(&conn) != rows {
+                return Err(StoreError::Inconsistent(format!(
+                    "the database files changed between checks (schema {v} -> {}, rows {rows} -> {}); nothing was changed",
+                    schema_of(&conn),
+                    user_rows(&conn)
+                )));
             }
+        }
+        let opened = Self::init(conn).and_then(|s| match before {
+            Some((_, rows)) if user_rows(&s.conn) != rows => Err(StoreError::Backup(format!(
+                "the upgrade changed the number of saved records ({rows} -> {}); the previous copy was restored",
+                user_rows(&s.conn)
+            ))),
+            _ => Ok(s),
         });
         match opened {
             Ok(s) => Ok(s),
             Err(e) => {
                 if let Some(b) = &backup {
                     // Drop the half-migrated WAL so it can't be replayed onto the restored copy.
-                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wal")));
-                    let _ = std::fs::remove_file(path.with_file_name(format!("{name}-shm")));
+                    let _ = std::fs::remove_file(side("-wal"));
+                    let _ = std::fs::remove_file(side("-shm"));
                     let _ = std::fs::copy(b, path);
                 }
                 Err(e)
@@ -220,17 +307,20 @@ impl Store {
             .query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0))?)
     }
 
+    /// Apply every pending migration in ONE transaction: an upgrade either
+    /// completes or leaves the database exactly as it was.
     pub fn migrate_up(&mut self) -> Result<(), StoreError> {
         let current = self.schema_version()?;
-        for m in MIGRATIONS.iter().filter(|m| m.version > current) {
-            let tx = self.conn.transaction()?;
-            tx.execute_batch(m.up)?;
-            tx.execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
-                params![m.version, ids::now_rfc3339()],
-            )?;
-            tx.commit()?;
+        let pending: Vec<&Migration> = MIGRATIONS.iter().filter(|m| m.version > current).collect();
+        if pending.is_empty() {
+            return Ok(());
         }
+        let tx = self.conn.transaction()?;
+        for m in pending {
+            tx.execute_batch(m.up)?;
+            tx.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)", params![m.version, ids::now_rfc3339()])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -701,6 +791,70 @@ mod tests {
         drop(old);
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Simulate a crash: data only in the WAL (connection never closed),
+    /// files copied elsewhere as a disposable copy, then upgraded.
+    #[test]
+    fn upgrade_of_a_crash_left_wal_copy_keeps_every_row() {
+        let base = std::env::temp_dir().join(format!("zeno-wal-{}", ids::new_id("t")));
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let src = a.join("zeno.db");
+        let mut s = Store::open(&src).unwrap();
+        s.migrate_down(2).unwrap();
+        s.set_pref("preferred_name", "Test").unwrap();
+        s.insert_task("task_x", "t", "typed").unwrap();
+        s.upsert_grant(&Grant { id: "g1".into(), scope_kind: "app".into(), scope_value: "notepad".into(), expires_at: None }).unwrap();
+        let wal = a.join("zeno.db-wal");
+        assert!(std::fs::metadata(&wal).map(|m| m.len() > 0).unwrap_or(false), "data is still in the WAL");
+        for f in ["zeno.db", "zeno.db-wal", "zeno.db-shm"] {
+            if a.join(f).exists() {
+                std::fs::copy(a.join(f), b.join(f)).unwrap();
+            }
+        }
+        std::mem::forget(s); // like a killed process: never checkpointed
+        let up = Store::open(&b.join("zeno.db")).unwrap();
+        assert_eq!(up.schema_version().unwrap(), LATEST_SCHEMA);
+        assert_eq!(user_rows(&up.conn), 3);
+        assert_eq!(up.get_pref("preferred_name").unwrap().as_deref(), Some("Test"));
+        let bak = Connection::open(backup_path(&b.join("zeno.db"), 2)).unwrap();
+        assert_eq!(user_rows(&bak), 3);
+        assert_eq!(schema_of(&bak), 2);
+        drop(up);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_existing_file_without_tables_is_moved_aside_not_reused() {
+        let dir = std::env::temp_dir().join(format!("zeno-orphan-{}", ids::new_id("t")));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("zeno.db");
+        {
+            let c = Connection::open(&db).unwrap();
+            c.pragma_update(None, "journal_mode", "WAL").unwrap();
+            c.execute_batch("CREATE TABLE t(x); DROP TABLE t;").unwrap();
+        }
+        assert!(std::fs::metadata(&db).unwrap().len() > 0);
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.schema_version().unwrap(), LATEST_SCHEMA);
+        let orphans = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains(".orphan-")).count();
+        assert!(orphans >= 1, "the old file was kept aside");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrations_are_one_transaction() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.migrate_down(1).unwrap();
+        s.set_pref("theme", "dark").unwrap();
+        // Break migration 3 by pre-creating its table: the whole upgrade must roll back.
+        s.conn.execute_batch("CREATE TABLE notifications(x);").unwrap();
+        assert!(s.migrate_up().is_err());
+        assert_eq!(s.schema_version().unwrap(), 1, "migration 2 was rolled back with 3");
+        assert_eq!(s.get_pref("theme").unwrap().as_deref(), Some("dark"));
     }
 
     #[test]

@@ -193,6 +193,16 @@ fn main() {
             let p = |q: f64| samples[((samples.len() as f64 * q).ceil() as usize).clamp(1, samples.len()) - 1];
             println!("{{\"runs\":{},\"median_us\":{},\"p95_us\":{},\"max_us\":{}}}", samples.len(), p(0.5), p(0.95), samples[samples.len() - 1]);
         }
+        "db-upgrade-test" => {
+            let p = a.text.clone().unwrap_or_else(|| usage());
+            match zeno_broker::store::upgrade_copy_report(std::path::Path::new(&p)) {
+                Ok(r) => println!("{}", serde_json::to_string_pretty(&r).unwrap()),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1)
+                }
+            }
+        }
         "inspect" => inspect(),
         "windows" => windows(a.runs),
         "probe" => probe(a.text.as_deref().unwrap_or("all")),
