@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
-import { useState } from "react";
-import { Button, Switch } from "@/components/ui/primitives";
+import { useEffect, useState } from "react";
+import { Badge, Button, Switch } from "@/components/ui/primitives";
 import { zeno } from "@/lib/zeno";
 import { localVoices } from "@/lib/speech";
 
@@ -20,6 +20,13 @@ export interface Prefs {
   project_aliases: string;
   browser: string;
   search_site: string;
+  response_speed: string;
+  voice_volume: string;
+  memory_enabled: "on" | "off";
+  ai_provider: string;
+  ai_model: string;
+  ai_endpoint: string;
+  ai_cloud_consent: "ask" | "always";
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -38,7 +45,241 @@ export const DEFAULT_PREFS: Prefs = {
   project_aliases: "{}",
   browser: "edge",
   search_site: "duckduckgo.com",
+  response_speed: "1.05",
+  voice_volume: "1",
+  memory_enabled: "on",
+  ai_provider: "none",
+  ai_model: "",
+  ai_endpoint: "http://127.0.0.1:11434",
+  ai_cloud_consent: "ask",
 };
+
+type SetPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => Promise<void>;
+
+interface AiStatus {
+  providers: { id: string; name: string; cloud: boolean; default_model: string }[];
+  keys: Record<string, boolean>;
+  sidecar: boolean;
+}
+
+function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
+  const [st, setSt] = useState<AiStatus | null>(null);
+  const [key, setKey] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => zeno.aiStatus().then(setSt).catch((e) => setMsg(String(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  const p = st?.providers.find((x) => x.id === prefs.ai_provider);
+  return (
+    <fieldset className="mb-5 rounded-xl border border-line p-3">
+      <legend className="px-1 text-sm font-semibold">AI provider (optional)</legend>
+      <p className="mb-2 text-xs text-muted">
+        Only used when ZENO doesn't understand a request. Basic Windows commands always work offline without it. A model can only
+        suggest one ZENO command, which is then checked like a spoken one; text you want typed must be in your own words.
+      </p>
+      <select
+        aria-label="AI provider"
+        value={prefs.ai_provider}
+        onChange={(e) => void set("ai_provider", e.target.value)}
+        className="mb-2 h-10 w-full rounded-lg border border-line-strong bg-bg px-2"
+      >
+        <option value="none">None (local commands only)</option>
+        {st?.providers.map((x) => (
+          <option key={x.id} value={x.id}>
+            {x.name}
+          </option>
+        ))}
+      </select>
+      {p && (
+        <>
+          <label className="mb-1 block text-sm" htmlFor="aimodel">
+            Model
+          </label>
+          <input
+            id="aimodel"
+            value={prefs.ai_model}
+            placeholder={p.default_model}
+            onChange={(e) => void set("ai_model", e.target.value.slice(0, 100))}
+            className="mb-2 h-9 w-full rounded-lg border border-line-strong bg-bg px-2 font-mono text-xs"
+          />
+          {!p.cloud ? (
+            <>
+              <label className="mb-1 block text-sm" htmlFor="aiep">
+                Ollama address (this PC only)
+              </label>
+              <input id="aiep" value={prefs.ai_endpoint} onChange={(e) => void set("ai_endpoint", e.target.value.slice(0, 200))} className="mb-2 h-9 w-full rounded-lg border border-line-strong bg-bg px-2 font-mono text-xs" />
+              <p className="text-xs text-muted">Requests stay on this PC. Install Ollama and pull the model yourself; ZENO doesn't download models.</p>
+            </>
+          ) : (
+            <>
+              <div className="mb-1 flex items-center gap-2 text-sm">
+                API key: {st?.keys[p.id] ? <Badge tone="ok">Saved in Windows Credential Manager</Badge> : <Badge tone="warn">Not saved</Badge>}
+              </div>
+              <div className="mb-2 flex gap-2">
+                <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste a key" aria-label={`${p.name} API key`} className="h-9 min-w-0 flex-1 rounded-lg border border-line-strong bg-bg px-2 text-xs" />
+                <Button
+                  size="sm"
+                  disabled={!key.trim()}
+                  onClick={async () => {
+                    try {
+                      await zeno.setAiKey(p.id, key.trim());
+                      setKey("");
+                      setMsg("Key saved. ZENO never shows or exports it.");
+                      await load();
+                    } catch (e) {
+                      setMsg(String(e));
+                    }
+                  }}
+                >
+                  Save
+                </Button>
+                {st?.keys[p.id] && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={async () => {
+                      await zeno.deleteAiKey(p.id).catch((e) => setMsg(String(e)));
+                      await load();
+                    }}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+              <fieldset>
+                <legend className="mb-1 text-sm">Before sending a request to {p.name}</legend>
+                <label className="mr-4 inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name="consent" checked={prefs.ai_cloud_consent !== "always"} onChange={() => void set("ai_cloud_consent", "ask")} /> Show me the text and ask
+                </label>
+                <label className="inline-flex items-center gap-2 text-sm">
+                  <input type="radio" name="consent" checked={prefs.ai_cloud_consent === "always"} onChange={() => void set("ai_cloud_consent", "always")} /> Always allow
+                </label>
+              </fieldset>
+              <p className="mt-1 text-xs text-muted">Only the words of that one request are sent: never screen content, files, clipboard or history. Offline, ZENO never switches to the cloud by itself.</p>
+            </>
+          )}
+          {st && !st.sidecar && <p className="mt-2 text-xs text-warn">The assistant engine isn't running, so the provider can't be reached yet.</p>}
+        </>
+      )}
+      {msg && <p className="mt-2 text-xs">{msg}</p>}
+    </fieldset>
+  );
+}
+
+const MEMORY_LABELS: Record<string, string> = {
+  preferred_name: "Preferred name",
+  project_aliases: "Project names and folders",
+  vocabulary: "Names to recognise",
+  voice_name: "Reply voice",
+};
+
+function MemoryPanel({ prefs, onChange }: { prefs: Prefs; onChange: (p: Prefs) => void }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const entries = Object.entries(MEMORY_LABELS).filter(([k]) => (prefs[k as keyof Prefs] ?? "") !== "" && prefs[k as keyof Prefs] !== "{}");
+  const on = prefs.memory_enabled !== "off";
+  return (
+    <fieldset className="mb-5 rounded-xl border border-line p-3">
+      <legend className="px-1 text-sm font-semibold">Memory</legend>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <span className="text-sm">
+          Remember personal preferences
+          <span className="block text-xs text-muted">Turning this off removes them. Follow-up references (“it”, “that”) always last 2 minutes, in memory only.</span>
+        </span>
+        <Switch
+          label="Remember personal preferences"
+          checked={on}
+          onCheckedChange={async (v) => {
+            try {
+              await zeno.setPref("memory_enabled", v ? "on" : "off");
+              const p = { ...prefs, memory_enabled: v ? "on" : "off" } as Prefs;
+              if (!v) Object.keys(MEMORY_LABELS).forEach((k) => ((p as unknown as Record<string, string>)[k] = k === "project_aliases" ? "{}" : ""));
+              onChange(p);
+            } catch (e) {
+              setMsg(String(e));
+            }
+          }}
+        />
+      </div>
+      <p className="mb-1 text-xs font-semibold text-muted">What ZENO remembers</p>
+      <ul className="mb-2 space-y-1 text-sm">
+        {entries.length === 0 && <li className="text-muted">Nothing personal.</li>}
+        {entries.map(([k, label]) => (
+          <li key={k} className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">
+              {label}: <span className="text-muted">{String(prefs[k as keyof Prefs]).slice(0, 60)}</span>
+            </span>
+            <Button
+              size="iconSm"
+              variant="ghost"
+              aria-label={`Forget ${label}`}
+              onClick={async () => {
+                try {
+                  await zeno.forgetPreference(k);
+                  onChange({ ...prefs, [k]: k === "project_aliases" ? "{}" : "" });
+                } catch (e) {
+                  setMsg(String(e));
+                }
+              }}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          onClick={async () => {
+            try {
+              const data = await zeno.exportMemory();
+              const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(blob);
+              a.download = `zeno-memory-${new Date().toISOString().slice(0, 10)}.json`;
+              a.click();
+              URL.revokeObjectURL(a.href);
+              setMsg("Exported (preferences, grants, routines, reminders, alert rules; never keys).");
+            } catch (e) {
+              setMsg(String(e));
+            }
+          }}
+        >
+          Export
+        </Button>
+        {!confirm ? (
+          <Button size="sm" variant="danger" onClick={() => setConfirm(true)}>
+            Clear memory…
+          </Button>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={async () => {
+                try {
+                  const n = await zeno.clearMemory();
+                  onChange({ ...prefs, preferred_name: "", project_aliases: "{}", vocabulary: "", voice_name: "" });
+                  setMsg(`Cleared personal preferences, notifications and ${n} task record(s). Undo data for those tasks is gone. Grants, routines and reminders stay.`);
+                } catch (e) {
+                  setMsg(String(e));
+                }
+                setConfirm(false);
+              }}
+            >
+              Yes, clear it
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Keep
+            </Button>
+          </>
+        )}
+      </div>
+      {msg && <p className="mt-2 text-xs">{msg}</p>}
+    </fieldset>
+  );
+}
 
 function Projects({ value, onSave }: { value: string; onSave: (json: string) => void }) {
   let map: Record<string, string> = {};
@@ -210,7 +451,20 @@ export function SettingsPanel({ prefs, onChange, onClose }: { prefs: Prefs; onCh
           </select>
         </fieldset>
 
+        <label className="mb-1 block text-sm" htmlFor="rate">
+          Speaking speed {Number(prefs.response_speed).toFixed(2)}×
+        </label>
+        <input id="rate" type="range" min={0.7} max={1.6} step={0.05} value={prefs.response_speed} onChange={(e) => set("response_speed", e.target.value)} className="mb-3 w-full accent-[var(--gold)]" />
+        <label className="mb-1 block text-sm" htmlFor="vvol">
+          Reply volume {Math.round(Number(prefs.voice_volume) * 100)}%
+        </label>
+        <input id="vvol" type="range" min={0.1} max={1} step={0.05} value={prefs.voice_volume} onChange={(e) => set("voice_volume", e.target.value)} className="mb-5 w-full accent-[var(--gold)]" />
+
         <Projects value={prefs.project_aliases} onSave={(json) => set("project_aliases", json)} />
+
+        <AiProvider prefs={prefs} set={set} />
+
+        <MemoryPanel prefs={prefs} onChange={onChange} />
 
         <fieldset className="mb-5">
           <legend className="mb-2 text-sm font-semibold">Web</legend>

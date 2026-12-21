@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import type { JobRow, RoutineRow } from "@zeno/contracts";
 import { Trash2 } from "lucide-react";
 import { Badge, Button, Card, SectionTitle, Switch } from "@/components/ui/primitives";
+import { SubTabs } from "@/components/ui/SubTabs";
+import { NotificationsView } from "@/components/NotificationsView";
+import { RoutineEditor } from "@/components/RoutineEditor";
 import type { JobView } from "@/lib/store";
 import { zeno } from "@/lib/zeno";
 
@@ -43,7 +46,30 @@ const STATE_TONE: Record<string, "ok" | "warn" | "bad" | "neutral" | "gold"> = {
   expired: "neutral",
 };
 
-export function AutomationsView({ liveJobs, refreshKey }: { liveJobs: Record<string, JobView>; refreshKey: number }) {
+export type AutomationsTab = "routines" | "editor" | "notifications";
+
+export function AutomationsView({ liveJobs, refreshKey, tab, onTab, unread }: { liveJobs: Record<string, JobView>; refreshKey: number; tab: AutomationsTab; onTab: (t: AutomationsTab) => void; unread: number }) {
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-10 py-8">
+      <SectionTitle hint="Routines, reminders, alerts and background jobs can never expand their own permissions.">Automations</SectionTitle>
+      <SubTabs
+        label="Automation sections"
+        value={tab}
+        onChange={onTab}
+        tabs={[
+          { id: "routines", label: "Routines and jobs" },
+          { id: "editor", label: "Routine editor" },
+          { id: "notifications", label: "Notifications and alerts", badge: unread },
+        ]}
+      />
+      {tab === "routines" && <RoutinesAndJobs liveJobs={liveJobs} refreshKey={refreshKey} />}
+      {tab === "editor" && <RoutineEditor onSaved={() => onTab("routines")} />}
+      {tab === "notifications" && <NotificationsView refreshKey={refreshKey} />}
+    </div>
+  );
+}
+
+function RoutinesAndJobs({ liveJobs, refreshKey }: { liveJobs: Record<string, JobView>; refreshKey: number }) {
   const [routines, setRoutines] = useState<RoutineRow[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -55,8 +81,7 @@ export function AutomationsView({ liveJobs, refreshKey }: { liveJobs: Record<str
   useEffect(load, [refreshKey, Object.keys(liveJobs).length]);
 
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-10 py-8">
-      <SectionTitle hint="Routines and background jobs can never expand their own permissions.">Automations</SectionTitle>
+    <div>
       {error && <p className="mb-3 text-sm text-bad">{error}</p>}
 
       <h3 className="mb-2 font-semibold">Routines</h3>
@@ -152,8 +177,8 @@ export function AutomationsView({ liveJobs, refreshKey }: { liveJobs: Record<str
 
       <h3 className="mb-2 font-semibold">Not in this build</h3>
       <Card className="p-4 text-sm text-muted">
-        Schedules (“every weekday at nine”), file and download watchers, and rule-based alerts (battery, disk space, app not
-        responding) are not implemented yet. Nothing runs on a timer.
+        Recurring schedules for routines (“every weekday at nine”) and file or download watchers are not implemented yet. Reminders and
+        opt-in alert rules are: see Notifications and alerts. Alerts only notify; they never act.
       </Card>
     </div>
   );

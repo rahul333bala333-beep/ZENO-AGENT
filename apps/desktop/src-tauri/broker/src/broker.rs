@@ -151,6 +151,8 @@ pub struct Broker {
     pub(crate) self_ref: Mutex<std::sync::Weak<Broker>>,
     /// Opt-in alert rules' state (consecutive readings, cooldowns).
     pub(crate) alerts: Mutex<crate::proactive::AlertEngine>,
+    /// Optional model fallback (set by the desktop shell); None = local only.
+    pub(crate) planner: Mutex<Option<crate::reasoning::PlannerFn>>,
 }
 
 pub(crate) type StepErr = (StepStatus, ErrorCode, String);
@@ -218,6 +220,7 @@ impl Broker {
             grid: Mutex::new(None),
             self_ref: Mutex::new(std::sync::Weak::new()),
             alerts: Mutex::new(crate::proactive::AlertEngine::new()),
+            planner: Mutex::new(None),
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
@@ -411,11 +414,61 @@ impl Broker {
             "browser",
             "search_site",
             "notifications",
+            "memory_enabled",
+            "ai_provider",
+            "ai_model",
+            "ai_endpoint",
+            "ai_cloud_consent",
+            "response_speed",
+            "voice_volume",
+            "launch_on_startup",
+            "setup_done",
         ];
-        if !ALLOWED.contains(&key) || value.len() > 200 {
+        // Structured values (aliases, vocabulary) may be longer than a word.
+        let max = if matches!(key, "project_aliases" | "vocabulary") { 8000 } else { 200 };
+        if !ALLOWED.contains(&key) || value.len() > max {
             return Err("unknown or invalid preference".into());
         }
+        if Self::PERSONAL.contains(&key) && !value.is_empty() && self.memory_disabled() {
+            return Err("memory is turned off; turn it on in Settings > Memory to save this".into());
+        }
+        if key == "memory_enabled" && value == "off" {
+            self.forget_personal();
+        }
         self.store.lock().set_pref(key, value).map_err(|e| e.to_string())
+    }
+
+    /// Long-term personal memory (inspectable, exportable, removable).
+    pub const PERSONAL: &'static [&'static str] = &["preferred_name", "project_aliases", "vocabulary", "voice_name"];
+
+    pub fn memory_disabled(&self) -> bool {
+        self.store.lock().get_pref("memory_enabled").ok().flatten().as_deref() == Some("off")
+    }
+
+    /// Remove one remembered preference (Settings > Memory).
+    pub fn forget_preference(&self, key: &str) -> Result<bool, String> {
+        let known = Self::PERSONAL.contains(&key) || key == "alerts";
+        if !known {
+            return Err("only personal memory entries can be removed here".into());
+        }
+        self.store.lock().delete_pref(key).map_err(|e| e.to_string())
+    }
+
+    fn forget_personal(&self) {
+        let st = self.store.lock();
+        for k in Self::PERSONAL {
+            let _ = st.delete_pref(k);
+        }
+    }
+
+    /// "Clear memory": personal preferences, task history and notifications.
+    /// Grants, routines and reminders stay (they are explicit settings).
+    pub fn clear_memory(&self) -> Result<usize, String> {
+        self.forget_personal();
+        let n = self.store.lock().clear_history().map_err(|e| e.to_string())?;
+        let _ = self.store.lock().clear_notifications();
+        self.targets.lock().clear();
+        Ok(n)
     }
 
     pub fn is_paused(&self) -> bool {
@@ -637,7 +690,17 @@ impl Broker {
             return self.control(intent, t0);
         }
         let intent = parser::parse(input, source);
+        if intent.kind == IntentKind::Unknown {
+            if let Some(o) = self.try_model(input, &intent, t0) {
+                return o;
+            }
+        }
         self.handle_intent(intent, t0)
+    }
+
+    /// Install (or remove) the optional model planner.
+    pub fn set_planner(&self, f: Option<crate::reasoning::PlannerFn>) {
+        *self.planner.lock() = f;
     }
 
     pub fn handle_intent(&self, intent: Intent, t0: Instant) -> Outcome {

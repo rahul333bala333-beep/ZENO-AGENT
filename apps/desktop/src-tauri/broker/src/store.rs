@@ -32,9 +32,22 @@ const MIGRATIONS: &[Migration] = &[
         up: include_str!("../migrations/0003_notifications_reminders.up.sql"),
         down: include_str!("../migrations/0003_notifications_reminders.down.sql"),
     },
+    Migration {
+        version: 4,
+        up: include_str!("../migrations/0004_routine_versions.up.sql"),
+        down: include_str!("../migrations/0004_routine_versions.down.sql"),
+    },
 ];
 
-pub const LATEST_SCHEMA: i64 = 3;
+pub const LATEST_SCHEMA: i64 = 4;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoutineVersionRow {
+    pub name: String,
+    pub version: i64,
+    pub steps_json: String,
+    pub saved_at: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct NotificationRow {
@@ -224,12 +237,26 @@ impl Store {
             Some((v, _)) => v + 1,
             None => 1,
         };
-        self.conn.execute(
+        // Continue numbering past any earlier (deleted) versions.
+        let max_hist: i64 = self.conn.query_row("SELECT COALESCE(MAX(version),0) FROM routine_versions WHERE name=?1", params![name], |r| r.get(0))?;
+        let version = version.max(max_hist + 1);
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO routines(name, version, steps_json, active, created_at, updated_at) VALUES (?1, ?2, ?3, 1, ?4, ?4)
              ON CONFLICT(name) DO UPDATE SET version = excluded.version, steps_json = excluded.steps_json, updated_at = excluded.updated_at",
             params![name, version, steps_json, now],
         )?;
+        tx.execute("INSERT OR REPLACE INTO routine_versions(name, version, steps_json, saved_at) VALUES (?1,?2,?3,?4)", params![name, version, steps_json, now])?;
+        tx.commit()?;
         Ok(version)
+    }
+
+    pub fn routine_versions(&self, name: &str) -> Result<Vec<RoutineVersionRow>, StoreError> {
+        let mut st = self.conn.prepare("SELECT name, version, steps_json, saved_at FROM routine_versions WHERE name=?1 ORDER BY version DESC")?;
+        let rows = st
+            .query_map(params![name], |r| Ok(RoutineVersionRow { name: r.get(0)?, version: r.get(1)?, steps_json: r.get(2)?, saved_at: r.get(3)? }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn list_routines(&self) -> Result<Vec<RoutineRow>, StoreError> {
@@ -464,6 +491,10 @@ impl Store {
             .optional()?)
     }
 
+    pub fn delete_pref(&self, key: &str) -> Result<bool, StoreError> {
+        Ok(self.conn.execute("DELETE FROM preferences WHERE key=?1", params![key])? > 0)
+    }
+
     pub fn list_prefs(&self) -> Result<Vec<(String, String)>, StoreError> {
         let mut st = self.conn.prepare("SELECT key,value FROM preferences ORDER BY key")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>, _>>()?;
@@ -612,6 +643,8 @@ mod tests {
     fn migrations_apply_and_reverse() {
         let mut s = Store::open_in_memory().unwrap();
         assert_eq!(s.schema_version().unwrap(), LATEST_SCHEMA);
+        s.migrate_down(3).unwrap();
+        assert_eq!(s.schema_version().unwrap(), 3);
         s.migrate_down(2).unwrap();
         assert_eq!(s.schema_version().unwrap(), 2);
         s.migrate_down(1).unwrap();
@@ -733,6 +766,19 @@ mod tests {
         let rep = s.recover_on_start().unwrap();
         assert_eq!(rep.expired_grants, 1);
         assert_eq!(s.load_grants().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn routine_versions_are_kept_for_rollback() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.save_routine("work", "[1]").unwrap(), 1);
+        assert_eq!(s.save_routine("work", "[1,2]").unwrap(), 2);
+        assert_eq!(s.save_routine("work", "[1,2]").unwrap(), 2, "unchanged steps keep the version");
+        let v = s.routine_versions("work").unwrap();
+        assert_eq!(v.iter().map(|r| r.version).collect::<Vec<_>>(), vec![2, 1]);
+        // Deleting and recreating continues the numbering (no reused ids).
+        s.delete_routine("work").unwrap();
+        assert_eq!(s.save_routine("work", "[9]").unwrap(), 3);
     }
 
     #[test]

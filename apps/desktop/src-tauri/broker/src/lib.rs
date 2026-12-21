@@ -27,6 +27,7 @@ pub mod ids;
 pub mod parser;
 pub mod policy;
 pub mod proactive;
+pub mod reasoning;
 pub mod registry;
 pub mod reminders;
 pub mod store;

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AppStatus, ToolSpecView } from "@zeno/contracts";
 import { Badge, Card, SectionTitle } from "@/components/ui/primitives";
+import { SubTabs } from "@/components/ui/SubTabs";
+import { DevicesView, PerformanceView } from "@/components/PerformanceView";
 import { zeno } from "@/lib/zeno";
 import { localVoices } from "@/lib/speech";
 import { all as allLatency, clear as clearLatency, ignoredCounts, onLatency, reportText, summarize } from "@/lib/latency";
@@ -76,6 +78,28 @@ const RISK: Record<string, string> = {
 };
 
 export function SystemView({ status, refreshKey }: { status: AppStatus | null; refreshKey: number }) {
+  const [tab, setTab] = useState<"overview" | "performance" | "devices">("overview");
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-10 py-8">
+      <SectionTitle hint="What this build can do, live performance from Windows telemetry, and device status. Nothing is estimated.">System</SectionTitle>
+      <SubTabs
+        label="System sections"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "performance", label: "Performance" },
+          { id: "devices", label: "Devices" },
+        ]}
+      />
+      {tab === "overview" && <SystemOverview status={status} refreshKey={refreshKey} />}
+      {tab === "performance" && <PerformanceView />}
+      {tab === "devices" && <DevicesView />}
+    </div>
+  );
+}
+
+function SystemOverview({ status, refreshKey }: { status: AppStatus | null; refreshKey: number }) {
   const [tools, setTools] = useState<ToolSpecView[]>([]);
   useEffect(() => {
     zeno.tools().then(setTools).catch(() => setTools([]));
@@ -83,8 +107,7 @@ export function SystemView({ status, refreshKey }: { status: AppStatus | null; r
   const voices = localVoices();
 
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-10 py-8">
-      <SectionTitle hint="What this build can do, how each action is verified, and what is missing.">System</SectionTitle>
+    <div>
       <div className="mb-6 grid grid-cols-3 gap-3">
         <Card className="p-4">
           <div className="text-sm text-muted">Emergency stop</div>

@@ -3,7 +3,7 @@ import type { AppStatus, BrokerEvent } from "@zeno/contracts";
 import { TopBar, type View } from "@/components/TopBar";
 import { AssistantView } from "@/components/AssistantView";
 import { HistoryView } from "@/components/HistoryView";
-import { AutomationsView } from "@/components/AutomationsView";
+import { AutomationsView, type AutomationsTab } from "@/components/AutomationsView";
 import { SystemView } from "@/components/SystemView";
 import { PermissionsView } from "@/components/PermissionsView";
 import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsPanel";
@@ -22,6 +22,8 @@ export default function App() {
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const [settings, setSettings] = useState(false);
+  const [autoTab, setAutoTab] = useState<AutomationsTab>("routines");
+  const [unread, setUnread] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
   const [now, setNow] = useState(Date.now());
   const mic = useMic();
@@ -86,6 +88,8 @@ export default function App() {
               },
               p.language === "ta" ? "ta" : "en",
               p.voice_name || undefined,
+              Number(p.response_speed) || 1.05,
+              Number(p.voice_volume) || 1,
             );
           }
         }
@@ -97,6 +101,7 @@ export default function App() {
           setRefreshKey((k) => k + 1);
         }
         if (event.type === "automation_enabled" || event.type === "stopped" || event.type === "paused") refreshStatus();
+        if (event.type === "notify") setUnread((n) => n + 1);
       }),
       onSpeechStatus(() => refreshStatus()),
       onHeard((h) => voiceRef.current.onHeard(h.text)),
@@ -193,7 +198,17 @@ export default function App() {
 
   return (
     <div className="relative flex h-full flex-col">
-      <TopBar view={view} onView={setView} onSettings={() => setSettings(true)} />
+      <TopBar
+        view={view}
+        onView={setView}
+        onSettings={() => setSettings(true)}
+        unread={unread}
+        onNotifications={() => {
+          setView("automations");
+          setAutoTab("notifications");
+          setUnread(0);
+        }}
+      />
       {!inTauri && (
         <div role="alert" className="bg-bad/15 px-6 py-2 text-sm text-bad">
           ZENO broker not connected. This preview cannot act on the desktop; start the app with <code>npm run dev</code>.
@@ -250,7 +265,18 @@ export default function App() {
         />
       )}
       {view === "history" && <HistoryView refreshKey={refreshKey} />}
-      {view === "automations" && <AutomationsView liveJobs={ui.jobs} refreshKey={refreshKey} />}
+      {view === "automations" && (
+        <AutomationsView
+          liveJobs={ui.jobs}
+          refreshKey={refreshKey + unread}
+          tab={autoTab}
+          onTab={(t) => {
+            setAutoTab(t);
+            if (t === "notifications") setUnread(0);
+          }}
+          unread={autoTab === "notifications" ? 0 : unread}
+        />
+      )}
       {view === "system" && <SystemView status={status} refreshKey={refreshKey} />}
       {view === "permissions" && <PermissionsView onChanged={refreshStatus} />}
       {settings && <SettingsPanel prefs={prefs} onChange={setPrefs} onClose={() => setSettings(false)} />}

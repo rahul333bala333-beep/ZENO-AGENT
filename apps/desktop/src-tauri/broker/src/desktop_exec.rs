@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod assist;
+mod model;
 
 pub const DESKTOP_DEADLINE_SECS: i64 = 120;
 pub const REVIEW_TTL: Duration = Duration::from_secs(60);
@@ -175,6 +176,82 @@ impl Broker {
 
     pub fn list_routines(&self) -> Vec<crate::store::RoutineRow> {
         self.store.lock().list_routines().unwrap_or_default()
+    }
+
+    /// Routine editor preview: parse each line exactly as a spoken step and
+    /// report what it would do and whether its permission is granted now.
+    /// Nothing runs. Each step is checked again when the routine runs.
+    pub fn preview_routine(&self, lines: &[String]) -> Value {
+        let mut steps = Vec::new();
+        let mut ok = !lines.is_empty() && lines.len() <= 10;
+        for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+            match crate::actions::parse_steps(l) {
+                Some(acts) if !acts.iter().any(|a| matches!(a, Action::SaveRoutine { .. } | Action::RunRoutine { .. })) => {
+                    for a in acts {
+                        let tool = tool_of(&a);
+                        let granted = self.step_granted(&a);
+                        let review = self.registry.get(tool).map(|t| t.risk == crate::registry::Risk::ReviewLocally).unwrap_or(false);
+                        steps.push(json!({"line": l, "summary": a.summary(), "tool": tool, "granted": granted, "review": review, "action": a}));
+                    }
+                }
+                Some(_) => {
+                    ok = false;
+                    steps.push(json!({"line": l, "error": "a routine can't save or start another routine"}));
+                }
+                None => {
+                    ok = false;
+                    steps.push(json!({"line": l, "error": "ZENO doesn't understand this step"}));
+                }
+            }
+        }
+        if steps.len() > 10 {
+            ok = false;
+        }
+        json!({"ok": ok, "steps": steps})
+    }
+
+    /// Whether the grant a step needs is present now (preview only).
+    fn step_granted(&self, a: &Action) -> Option<bool> {
+        use Action::*;
+        let scope = match a {
+            OpenApp { app } | SwitchApp { app } => Scope::App(app.clone()),
+            OpenSite { site } => Scope::Site(site.clone()),
+            Volume { .. } | VolumeStatus => Scope::Connector("audio".into()),
+            Media { .. } | MediaStatus => Scope::Connector("media".into()),
+            Brightness { .. } | BrightnessStatus => Scope::Connector("display".into()),
+            SystemStatus { .. } => Scope::Connector("system".into()),
+            DeviceStatus { .. } | PowerPlans | SetPowerPlan { .. } => Scope::Connector("devices".into()),
+            Session { .. } => Scope::Connector("power".into()),
+            _ => return None,
+        };
+        Some(self.granted(scope))
+    }
+
+    /// Save from the routine editor (a click in ZENO's own window is the
+    /// trusted confirmation). Returns the new version.
+    pub fn save_routine_from_editor(&self, name: &str, lines: &[String]) -> Result<i64, String> {
+        let name = name.trim();
+        if name.len() < 2 || name.len() > 40 || !name.chars().all(|c| c.is_alphanumeric() || " .'-".contains(c)) {
+            return Err("use a short name (letters, numbers, spaces)".into());
+        }
+        let p = self.preview_routine(lines);
+        if p["ok"] != json!(true) {
+            return Err("fix the steps marked in red first".into());
+        }
+        let acts: Vec<Action> = p["steps"].as_array().unwrap().iter().filter_map(|s| serde_json::from_value(s["action"].clone()).ok()).collect();
+        let j = serde_json::to_string(&acts).map_err(|e| e.to_string())?;
+        self.store.lock().save_routine(&name.to_lowercase(), &j).map_err(|e| e.to_string())
+    }
+
+    pub fn routine_versions(&self, name: &str) -> Vec<crate::store::RoutineVersionRow> {
+        self.store.lock().routine_versions(name).unwrap_or_default()
+    }
+
+    /// Roll back to an earlier version (saved as a new version, so the
+    /// rollback itself can be rolled back).
+    pub fn rollback_routine(&self, name: &str, version: i64) -> Result<i64, String> {
+        let v = self.routine_versions(name).into_iter().find(|r| r.version == version).ok_or("that version doesn't exist")?;
+        self.store.lock().save_routine(name, &v.steps_json).map_err(|e| e.to_string())
     }
 
     /// Trusted UI only (Automations view).

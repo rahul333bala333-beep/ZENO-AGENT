@@ -2,6 +2,7 @@
 //! live in the broker crate; this layer wires it to the UI, the tray, the
 //! global stop shortcut and the speech sidecar.
 
+mod credentials;
 mod marks_overlay;
 mod overlay;
 mod sidecar;
@@ -479,10 +480,174 @@ fn set_preference(state: State<'_, AppState>, key: String, value: String) -> Res
 #[tauri::command]
 fn export_memory(state: State<'_, AppState>) -> Value {
     json!({
+        "exported_at": zeno_broker::ids::now_rfc3339(),
         "preferences": get_preferences(state.clone()),
         "grants": state.broker.grants(),
-        "note": "Task history keeps redacted summaries for 7 days. Raw audio, typed text, screenshots and credentials are never stored."
+        "routines": state.broker.list_routines(),
+        "reminders": state.broker.reminders(false),
+        "alerts": state.broker.alerts(),
+        "note": "Task history keeps redacted summaries for 7 days. Raw audio, typed text, screenshots and credentials are never stored. API keys live in Windows Credential Manager and are never exported."
     })
+}
+
+// ---------------- notification center, alerts, reminders ----------------
+
+#[tauri::command]
+fn list_notifications(state: State<'_, AppState>, limit: Option<usize>) -> Value {
+    json!(state.broker.notifications(limit.unwrap_or(100).min(500)))
+}
+
+#[tauri::command]
+fn mark_notifications_read(state: State<'_, AppState>) -> usize {
+    state.broker.mark_notifications_read()
+}
+
+#[tauri::command]
+fn clear_notifications(state: State<'_, AppState>) -> usize {
+    state.broker.clear_notifications()
+}
+
+#[tauri::command]
+fn get_alerts(state: State<'_, AppState>) -> Value {
+    json!(state.broker.alerts())
+}
+
+/// Alert rules only notify; they never act. Changed only from ZENO's own UI.
+#[tauri::command]
+fn set_alerts(state: State<'_, AppState>, config: zeno_broker::proactive::AlertConfig) -> Result<Value, String> {
+    state.broker.set_alert_config(&config).map(|c| json!(c))
+}
+
+#[tauri::command]
+fn list_reminders(state: State<'_, AppState>, pending_only: Option<bool>) -> Value {
+    json!(state.broker.reminders(pending_only.unwrap_or(false)))
+}
+
+#[tauri::command]
+fn create_reminder(state: State<'_, AppState>, text: String, due: String) -> Result<Value, String> {
+    state.broker.create_reminder_at(&text, &due).map(|r| json!(r))
+}
+
+#[tauri::command]
+fn cancel_reminder(state: State<'_, AppState>, id: String) -> bool {
+    state.broker.cancel_reminder(&id)
+}
+
+// ---------------- system / devices (read-only, real telemetry) ----------------
+
+#[tauri::command]
+async fn device_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let b = state.broker.clone();
+    tauri::async_runtime::spawn_blocking(move || b.device_status().map(|d| json!(d))).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn system_snapshot(state: State<'_, AppState>, sample_ms: Option<u64>) -> Result<Value, String> {
+    let b = state.broker.clone();
+    let ms = sample_ms.unwrap_or(1000);
+    tauri::async_runtime::spawn_blocking(move || b.system_snapshot(ms).map(|s| json!(s))).await.map_err(|e| e.to_string())?
+}
+
+// ---------------- AI provider (optional) ----------------
+
+/// Which cloud providers have a key saved (never the key itself).
+#[tauri::command]
+fn ai_status(state: State<'_, AppState>) -> Value {
+    let keys: serde_json::Map<String, Value> = ["claude", "openai", "gemini"].iter().map(|p| (p.to_string(), Value::Bool(credentials::has(p)))).collect();
+    json!({
+        "providers": zeno_broker::reasoning::PROVIDERS.iter().map(|(id, name, cloud)| json!({"id": id, "name": name, "cloud": cloud, "default_model": zeno_broker::reasoning::default_model(id)})).collect::<Vec<_>>(),
+        "keys": keys,
+        "sidecar": state.sidecar.lock().status().available,
+    })
+}
+
+#[tauri::command]
+fn set_ai_key(window: tauri::Window, provider: String, key: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("keys can only be entered in ZENO's main window".into());
+    }
+    credentials::save(&provider, &key)
+}
+
+#[tauri::command]
+fn delete_ai_key(window: tauri::Window, provider: String) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("keys can only be removed in ZENO's main window".into());
+    }
+    Ok(credentials::remove(&provider))
+}
+
+/// Model planner: one request through the private sidecar pipe. The key is
+/// read for this call only and travels on the pipe, never to disk or logs.
+fn sidecar_planner(handle: AppHandle) -> zeno_broker::reasoning::PlannerFn {
+    Arc::new(move |req: &zeno_broker::reasoning::PlanRequest| {
+        let st = handle.state::<AppState>();
+        let sc = st.sidecar.lock().clone();
+        let cloud = zeno_broker::reasoning::is_cloud(&req.provider);
+        let credential = if cloud { credentials::load(&req.provider) } else { None };
+        if cloud && credential.is_none() {
+            return Err(format!("no API key is saved for {} (Settings > AI provider)", zeno_broker::reasoning::provider_name(&req.provider)));
+        }
+        let msg = json!({
+            "type": "plan",
+            "text": req.text,
+            "planner": {"provider": req.provider, "model": req.model, "endpoint": req.endpoint, "credential": credential, "examples": req.examples}
+        });
+        let v = sc.request(msg, std::time::Duration::from_secs(25))?;
+        match v["type"].as_str() {
+            Some("plan_result") => {
+                let i = &v["intent"];
+                Ok(zeno_broker::reasoning::PlanReply {
+                    command: i["command"].as_str().map(String::from),
+                    clarification: i["clarification"].as_str().map(String::from),
+                    confidence: i["confidence"].as_f64().unwrap_or(0.0) as f32,
+                })
+            }
+            Some("error") => Err(v["error"].as_str().unwrap_or("the model planner failed").to_string()),
+            _ => Err("unexpected answer from the planner".into()),
+        }
+    })
+}
+
+// ---------------- routine editor ----------------
+
+#[tauri::command]
+fn preview_routine(state: State<'_, AppState>, lines: Vec<String>) -> Value {
+    state.broker.preview_routine(&lines)
+}
+
+#[tauri::command]
+fn save_routine_editor(window: tauri::Window, state: State<'_, AppState>, name: String, lines: Vec<String>) -> Result<i64, String> {
+    // Only ZENO's own main window may save (overlays and other webviews can't).
+    if window.label() != "main" {
+        return Err("routines can only be saved from ZENO's main window".into());
+    }
+    state.broker.save_routine_from_editor(&name, &lines)
+}
+
+#[tauri::command]
+fn routine_versions(state: State<'_, AppState>, name: String) -> Value {
+    json!(state.broker.routine_versions(&name))
+}
+
+#[tauri::command]
+fn rollback_routine(window: tauri::Window, state: State<'_, AppState>, name: String, version: i64) -> Result<i64, String> {
+    if window.label() != "main" {
+        return Err("routines can only be changed from ZENO's main window".into());
+    }
+    state.broker.rollback_routine(&name, version)
+}
+
+// ---------------- memory management ----------------
+
+#[tauri::command]
+fn forget_preference(state: State<'_, AppState>, key: String) -> Result<bool, String> {
+    state.broker.forget_preference(&key)
+}
+
+#[tauri::command]
+fn clear_memory(state: State<'_, AppState>) -> Result<usize, String> {
+    state.broker.clear_memory()
 }
 
 #[tauri::command]
@@ -650,6 +815,8 @@ pub fn run() {
                 .map(|(_, v)| v)
                 .unwrap_or_else(|| DEFAULT_STOP_SHORTCUT.to_string());
             let shortcut = register_stop(&handle, &broker, &accel);
+            // Optional model fallback; unused until a provider is chosen.
+            broker.set_planner(Some(sidecar_planner(handle.clone())));
 
             app.manage(AppState {
                 broker: broker.clone(),
@@ -723,7 +890,26 @@ pub fn run() {
             file_results,
             catalog,
             overlay_visible,
-            show_main_window
+            show_main_window,
+            list_notifications,
+            mark_notifications_read,
+            clear_notifications,
+            get_alerts,
+            set_alerts,
+            list_reminders,
+            create_reminder,
+            cancel_reminder,
+            device_status,
+            system_snapshot,
+            forget_preference,
+            clear_memory,
+            preview_routine,
+            save_routine_editor,
+            routine_versions,
+            rollback_routine,
+            ai_status,
+            set_ai_key,
+            delete_ai_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

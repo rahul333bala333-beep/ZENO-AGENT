@@ -22,6 +22,8 @@ const CONNECTORS: Record<string, { name: string; note: string }> = {
   system: { name: "System diagnostics", note: "CPU, memory, disk, battery and GPU (only if NVIDIA telemetry exists)." },
   screen_reading: { name: "Screen reading (OCR)", note: "Read the text of an approved app's window, on request, in memory only." },
   clipboard: { name: "Clipboard reading", note: "Read copied text once when you ask. Passwords, codes and app-marked private content are never read out. Nothing is kept." },
+  devices: { name: "Devices and network", note: "Read Wi-Fi, Bluetooth, connectivity, battery and the power plan. Changing the power plan always asks in ZENO first and can be undone." },
+  power: { name: "Power and session", note: "Lock, sleep, restart or shut down on request. Every request needs your click in ZENO's review panel; apps are never force-closed." },
 };
 
 export function PermissionsView({ onChanged }: { onChanged: () => void }) {

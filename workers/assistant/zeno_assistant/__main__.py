@@ -21,7 +21,7 @@ import threading
 import time
 
 from . import __version__
-from .planner import PlannerRejected, configured_adapter, plan
+from .planner import PlannerRejected, ProviderError, configured_adapter, plan, suggest
 from .protocol import ProtocolError, encode, parse_line, reply
 from .speech import Transcriber, availability, check_audio_path, read_wav_16k_mono, read_wav_b64
 
@@ -183,6 +183,14 @@ def main() -> int:
             )
         elif typ == "transcribe":
             pool.submit(handle_transcribe, transcriber, msg, time.perf_counter())
+        elif typ == "plan" and "planner" in msg:
+            # Network I/O off the speech worker so transcription never waits.
+            def _suggest(r=rid, m=msg):
+                try:
+                    send(reply(r, "plan_result", intent=suggest(m["planner"], m.get("text", ""))))
+                except (PlannerRejected, ProviderError) as e:
+                    send(reply(r, "error", error=str(e)[:300]))
+            threading.Thread(target=_suggest, name="zeno-plan", daemon=True).start()
         elif typ == "plan":
             try:
                 intent = plan(configured_adapter(), msg.get("text", ""), cloud_consent=False)

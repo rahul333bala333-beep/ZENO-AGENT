@@ -39,6 +39,101 @@ export interface VoiceResult {
   timings: VoiceTimings;
 }
 
+export interface NotificationRow {
+  id: string;
+  rule: string;
+  title: string;
+  body: string;
+  source: string;
+  measured_at: string;
+  queued: boolean;
+  read: boolean;
+  created_at: string;
+}
+
+export interface ReminderRow {
+  id: string;
+  text: string;
+  due_at: string;
+  created_at: string;
+  state: "pending" | "fired" | "cancelled" | "missed";
+  fired_at: string | null;
+}
+
+export interface AlertConfig {
+  battery_low: boolean;
+  battery_threshold: number;
+  battery_rearm: number;
+  cpu_high: boolean;
+  cpu_threshold: number;
+  memory_high: boolean;
+  memory_threshold: number;
+  disk_low: boolean;
+  disk_free_gb: number;
+  network_down: boolean;
+  app_not_responding: boolean;
+  cooldown_min: number;
+  quiet_start: number | null;
+  quiet_end: number | null;
+  interval_s: number;
+}
+
+export interface WifiState {
+  adapter: string;
+  connected: boolean;
+  ssid: string | null;
+  signal: number | null;
+  radio_on: boolean | null;
+}
+
+export interface DeviceStatus {
+  wifi: WifiState | null;
+  bluetooth_on: boolean | null;
+  bluetooth_connected: string[];
+  network_connected: boolean | null;
+  internet: boolean | null;
+  power_plan: string | null;
+  battery_percent: number | null;
+  on_battery: boolean | null;
+  charging: boolean | null;
+}
+
+export interface ProcUse {
+  name: string;
+  pid: number;
+  cpu: number;
+  memory_mb: number;
+}
+
+export interface SystemSnapshot {
+  sample_ms: number;
+  cpu: number;
+  logical_cpus: number;
+  memory_used_mb: number;
+  memory_total_mb: number;
+  top_cpu: ProcUse[];
+  top_memory: ProcUse[];
+  disks: { drive: string; free_gb: number; total_gb: number }[];
+  gpu: { name: string; utilization: number; memory_used_mb: number; memory_total_mb: number; temperature_c: number | null } | null;
+  battery_percent: number | null;
+  on_battery: boolean | null;
+  uptime_h: number;
+}
+
+export interface RoutinePreviewStep {
+  line: string;
+  summary?: string;
+  tool?: string;
+  granted?: boolean | null;
+  review?: boolean;
+  error?: string;
+}
+
+export interface RoutinePreview {
+  ok: boolean;
+  steps: RoutinePreviewStep[];
+}
+
 export const zeno = {
   submit: (text: string, source: "typed" | "voice" = "typed") => call<Outcome>("submit_command", { text, source }),
   voice: (
@@ -76,6 +171,25 @@ export const zeno = {
   catalog: () => call<Catalog>("catalog"),
   overlay: (show: boolean) => call<void>("overlay_visible", { show }),
   showMain: () => call<void>("show_main_window"),
+  notifications: (limit = 100) => call<NotificationRow[]>("list_notifications", { limit }),
+  markNotificationsRead: () => call<number>("mark_notifications_read"),
+  clearNotifications: () => call<number>("clear_notifications"),
+  alerts: () => call<AlertConfig>("get_alerts"),
+  setAlerts: (config: AlertConfig) => call<AlertConfig>("set_alerts", { config }),
+  reminders: (pendingOnly = false) => call<ReminderRow[]>("list_reminders", { pendingOnly }),
+  createReminder: (text: string, due: string) => call<ReminderRow>("create_reminder", { text, due }),
+  cancelReminder: (id: string) => call<boolean>("cancel_reminder", { id }),
+  devices: () => call<DeviceStatus>("device_status"),
+  snapshot: (sampleMs = 1000) => call<SystemSnapshot>("system_snapshot", { sampleMs }),
+  forgetPreference: (key: string) => call<boolean>("forget_preference", { key }),
+  previewRoutine: (lines: string[]) => call<RoutinePreview>("preview_routine", { lines }),
+  saveRoutine: (name: string, lines: string[]) => call<number>("save_routine_editor", { name, lines }),
+  routineVersions: (name: string) => call<{ name: string; version: number; steps_json: string; saved_at: string }[]>("routine_versions", { name }),
+  rollbackRoutine: (name: string, version: number) => call<number>("rollback_routine", { name, version }),
+  clearMemory: () => call<number>("clear_memory"),
+  aiStatus: () => call<{ providers: { id: string; name: string; cloud: boolean; default_model: string }[]; keys: Record<string, boolean>; sidecar: boolean }>("ai_status"),
+  setAiKey: (provider: string, key: string) => call<void>("set_ai_key", { provider, key }),
+  deleteAiKey: (provider: string) => call<boolean>("delete_ai_key", { provider }),
 };
 
 export async function onBrokerEvent(cb: (e: BrokerEvent) => void): Promise<() => void> {

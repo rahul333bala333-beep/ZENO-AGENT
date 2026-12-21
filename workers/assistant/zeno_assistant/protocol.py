@@ -20,7 +20,10 @@ TYPES = {
 ALLOWED_FIELDS = {
     "v", "request_id", "type", "audio_path", "audio_b64", "language", "text", "detected_language",
     "language_probability", "intent", "capabilities", "error", "timeout_ms", "numbers", "hotwords", "timings", "mode",
+    "planner",
 }
+PLANNER_FIELDS = {"provider", "model", "endpoint", "credential", "examples"}
+PROVIDERS = {"ollama", "claude", "openai", "gemini"}
 LANGUAGES = {"auto", "en", "ta"}
 NUMBER_STYLES = {"words", "digits"}
 # command: wake word spelled "Zeno", numbers as spoken.
@@ -76,6 +79,20 @@ def parse_line(raw: bytes | str) -> dict[str, Any]:
         raise ProtocolError("mode must be command, wake or dictation")
     if "hotwords" in msg and (not isinstance(msg["hotwords"], str) or len(msg["hotwords"]) > 200):
         raise ProtocolError("hotwords must be a string under 200 characters")
+    if "planner" in msg:
+        p = msg["planner"]
+        if not isinstance(p, dict) or set(p) - PLANNER_FIELDS:
+            raise ProtocolError("invalid planner")
+        if p.get("provider") not in PROVIDERS:
+            raise ProtocolError("unknown planner provider")
+        if not isinstance(p.get("model"), str) or not 0 < len(p["model"]) <= 100:
+            raise ProtocolError("invalid planner model")
+        for k, n in (("endpoint", 200), ("credential", 400)):
+            if p.get(k) is not None and (not isinstance(p[k], str) or len(p[k]) > n):
+                raise ProtocolError(f"invalid planner {k}")
+        ex = p.get("examples", [])
+        if not isinstance(ex, list) or len(ex) > 60 or not all(isinstance(e, str) and len(e) <= 120 for e in ex):
+            raise ProtocolError("invalid planner examples")
     return msg
 
 

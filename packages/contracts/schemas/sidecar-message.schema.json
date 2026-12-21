@@ -97,6 +97,19 @@
     },
     "timings": {
       "type": "object"
+    },
+    "planner": {
+      "type": "object",
+      "description": "Model planner for one plan request. The credential is read from Windows Credential Manager by the broker for this call only; the sidecar never stores or logs it.",
+      "additionalProperties": false,
+      "required": ["provider", "model"],
+      "properties": {
+        "provider": { "enum": ["ollama", "claude", "openai", "gemini"] },
+        "model": { "type": "string", "maxLength": 100 },
+        "endpoint": { "type": ["string", "null"], "maxLength": 200 },
+        "credential": { "type": ["string", "null"], "maxLength": 400 },
+        "examples": { "type": "array", "maxItems": 60, "items": { "type": "string", "maxLength": 120 } }
+      }
     }
   }
 }

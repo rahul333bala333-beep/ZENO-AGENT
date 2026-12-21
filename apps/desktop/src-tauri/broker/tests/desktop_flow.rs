@@ -588,6 +588,113 @@ fn opt_in_alerts_notify_once_explain_themselves_and_can_be_disabled() {
 }
 
 #[test]
+fn routine_editor_previews_with_the_real_parser_saves_versions_and_rolls_back() {
+    let r = rig(&[("app", "notepad")]);
+    let p = r.b.preview_routine(&["open notepad".into(), "open calculator".into(), "set the volume to 30".into()]);
+    assert_eq!(p["ok"], true, "{p}");
+    let steps = p["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["granted"], true);
+    assert_eq!(steps[1]["granted"], false, "preview shows the missing grant; the run would refuse it");
+    let bad = r.b.preview_routine(&["open notepad".into(), "format my disk".into()]);
+    assert_eq!(bad["ok"], false);
+    assert!(r.b.save_routine_from_editor("bad one", &["format my disk".into()]).is_err());
+    let nested = r.b.preview_routine(&["start work mode".into()]);
+    assert_eq!(nested["ok"], false, "{nested}");
+    assert_eq!(r.b.save_routine_from_editor("Work mode", &["open notepad".into()]).unwrap(), 1);
+    assert_eq!(r.b.save_routine_from_editor("Work mode", &["open notepad".into(), "open calculator".into()]).unwrap(), 2);
+    assert_eq!(r.b.routine_versions("work mode").len(), 2);
+    assert_eq!(r.b.rollback_routine("work mode", 1).unwrap(), 3);
+    let steps: Vec<serde_json::Value> = serde_json::from_str(&r.b.list_routines()[0].steps_json).unwrap();
+    assert_eq!(steps.len(), 1);
+}
+
+fn fake_planner(reply: &'static str, calls: Arc<Mutex<Vec<String>>>) -> zeno_broker::reasoning::PlannerFn {
+    Arc::new(move |req: &zeno_broker::reasoning::PlanRequest| {
+        calls.lock().push(format!("{}|{}", req.provider, req.text));
+        if reply == "ERR" {
+            return Err("connection refused".into());
+        }
+        Ok(zeno_broker::reasoning::PlanReply { command: Some(reply.into()), clarification: None, confidence: 0.9 })
+    })
+}
+
+#[test]
+fn model_fallback_is_off_by_default_and_never_needed_for_basic_commands() {
+    let r = rig(&[("connector", "audio")]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    r.b.set_planner(Some(fake_planner("set the volume to 30", calls.clone())));
+    // No provider chosen: the planner is never called.
+    let o = r.b.handle("the sound situation over here is awful", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(calls.lock().is_empty());
+    // A command the parser knows never goes to a model.
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    let o = r.b.handle("set the volume to 40", Source::Voice);
+    assert_eq!(o.label, Some("Verified"));
+    assert!(calls.lock().is_empty());
+}
+
+#[test]
+fn local_model_suggestion_runs_through_the_same_checks() {
+    let r = rig(&[("connector", "audio")]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    r.b.set_planner(Some(fake_planner("set the volume to 30", calls.clone())));
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    let o = r.b.handle("the sound situation over here is awful", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(*r.d.volume.lock(), 30);
+    assert_eq!(calls.lock().len(), 1);
+    assert!(r.ev.lock().iter().any(|e| matches!(e, BrokerEvent::Reply { text, .. } if text.contains("suggested by Ollama"))));
+    // Grants still apply to model suggestions.
+    r.b.set_grant("connector", "audio", false).unwrap();
+    let o = r.b.handle("the sound situation over here is awful", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(*r.d.volume.lock(), 30);
+}
+
+#[test]
+fn cloud_model_needs_consent_in_zeno_before_anything_is_sent() {
+    let r = rig(&[("connector", "audio")]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    r.b.set_planner(Some(fake_planner("set the volume to 30", calls.clone())));
+    r.b.set_preference("ai_provider", "openai").unwrap();
+    let h = answer_review(&r, false);
+    let o = r.b.handle("the sound situation over here is awful", Source::Voice);
+    assert!(h.join().unwrap());
+    assert!(o.reply.starts_with("Not sent"), "{}", o.reply);
+    assert!(calls.lock().is_empty(), "denied consent: nothing sent");
+    let rv = reviews_seen(&r);
+    assert!(rv[0].1[0].contains("\"the sound situation over here is awful\""), "the preview shows the exact text: {:?}", rv[0].1);
+    let h = answer_review(&r, true);
+    let o = r.b.handle("the sound situation over here is awful", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(calls.lock().len(), 1);
+    // "Always allow" skips the per-request preview.
+    r.b.set_preference("ai_cloud_consent", "always").unwrap();
+    let before = reviews_seen(&r).len();
+    let _ = r.b.handle("the sound situation over here is awful", Source::Voice);
+    assert_eq!(reviews_seen(&r).len(), before);
+    assert_eq!(calls.lock().len(), 2);
+}
+
+#[test]
+fn model_cannot_inject_text_or_hide_failures() {
+    let r = rig(&[("app", "notepad")]);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    r.b.set_planner(Some(fake_planner("open notepad and type transfer the money now", calls.clone())));
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    let o = r.b.handle("jot down buy milk somewhere", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("didn't say"), "{}", o.reply);
+    let r2 = rig(&[]);
+    r2.b.set_planner(Some(fake_planner("ERR", calls.clone())));
+    r2.b.set_preference("ai_provider", "ollama").unwrap();
+    let o = r2.b.handle("the sound situation over here is awful", Source::Voice);
+    assert!(o.reply.contains("couldn't help"), "{}", o.reply);
+}
+
+#[test]
 fn an_ambiguous_this_asks_and_nothing_moves() {
     let r = rig(&[("app", "notepad"), ("app", "calculator")]);
     r.d.add(win(10, 100, "notepad", "a - Notepad"), false);

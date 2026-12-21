@@ -35,13 +35,14 @@ export interface SpeakHandlers {
   onBoundary?: (charIndex: number, charLength: number) => void;
 }
 
-export function speak(text: string, h: SpeakHandlers, lang = "en", voiceName?: string): boolean {
+export function speak(text: string, h: SpeakHandlers, lang = "en", voiceName?: string, rate = 1.05, volume = 1): boolean {
   const voice = pickVoice(lang, voiceName);
   if (!voice || !text.trim()) return false;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.voice = voice;
-  u.rate = 1.05;
+  u.rate = Math.min(2, Math.max(0.6, rate || 1.05));
+  u.volume = Math.min(1, Math.max(0, Number.isFinite(volume) ? volume : 1));
   u.pitch = 1.0;
   const rec = { text, endedAt: null as number | null };
   current = rec;

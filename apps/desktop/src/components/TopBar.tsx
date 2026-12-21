@@ -1,4 +1,4 @@
-import { Minus, Settings, Square, X } from "lucide-react";
+import { Bell, Minus, Settings, Square, X } from "lucide-react";
 import emblem from "@/assets/brand/zeno-emblem.png";
 import wordmark from "@/assets/brand/zeno-wordmark.png";
 import { cn } from "@/lib/utils";
@@ -14,7 +14,7 @@ const TABS: { id: View; label: string }[] = [
   { id: "permissions", label: "Permissions" },
 ];
 
-export function TopBar({ view, onView, onSettings }: { view: View; onView: (v: View) => void; onSettings: () => void }) {
+export function TopBar({ view, onView, onSettings, unread = 0, onNotifications }: { view: View; onView: (v: View) => void; onSettings: () => void; unread?: number; onNotifications?: () => void }) {
   return (
     <header
       data-tauri-drag-region
@@ -46,6 +46,18 @@ export function TopBar({ view, onView, onSettings }: { view: View; onView: (v: V
         ))}
       </nav>
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      <button
+        aria-label={unread ? `Notifications, ${unread} new` : "Notifications"}
+        onClick={onNotifications}
+        className="relative grid h-10 w-10 place-items-center rounded-full text-text hover:bg-surface-2"
+      >
+        <Bell className="h-5 w-5" />
+        {unread > 0 && (
+          <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-gold px-1 text-[10px] font-bold text-on-gold" aria-hidden>
+            {unread > 9 ? "9+" : unread}
+          </span>
+        )}
+      </button>
       <button aria-label="Settings" onClick={onSettings} className="grid h-10 w-10 place-items-center rounded-full text-text hover:bg-surface-2">
         <Settings className="h-5 w-5" />
       </button>
