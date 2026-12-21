@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Runs every automated (portable) test suite. Interactive desktop checks are
-  separate: see scripts\run-t01.ps1 and docs\test-report.md.
+  separate: see scripts\run-t01.ps1 and docs\TEST_REPORT.md.
 #>
 # "Continue": in Windows PowerShell 5.1, "Stop" turns a native tool's stderr
 # progress lines (cargo's "Compiling ...") into terminating errors. Failures

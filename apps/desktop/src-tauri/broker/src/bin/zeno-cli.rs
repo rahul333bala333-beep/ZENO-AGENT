@@ -136,6 +136,63 @@ fn main() {
             let p95 = samples[94].0;
             println!("{{\"stop_calls\":100,\"p50_us\":{},\"p95_us\":{}}}", samples[49].0, p95);
         }
+        "stop-inflight" => {
+            // SOP p. 14: stop recognition -> broker cancellation, measured on
+            // real work: a running 30 s diagnostics job (real adapter) is
+            // stopped and the time until the job reports "cancelled" is taken.
+            use std::sync::mpsc;
+            let (tx, rx) = mpsc::channel::<(String, Instant)>();
+            let tx = parking_lot::Mutex::new(tx);
+            let sink: zeno_broker::EventSink = Arc::new(move |e: BrokerEvent| {
+                if let BrokerEvent::Job { state, .. } = &e {
+                    let _ = tx.lock().send((state.clone(), Instant::now()));
+                }
+            });
+            let (np, win) = adapters::platform_adapters();
+            let b = Broker::new_with_desktop(BrokerConfig::default(), np, win, adapters::platform_desktop(), adapters::current_session_id(), sink).expect("broker");
+            b.set_grant("connector", "system", true).expect("grant");
+            let mut samples: Vec<u128> = Vec::new();
+            let mut worker: Vec<u128> = Vec::new();
+            for _ in 0..a.runs.max(1) {
+                let o = b.handle("why is my pc slow", Source::Typed);
+                assert!(o.reply.contains("30 seconds"), "{}", o.reply);
+                // Wait for "running", then let it work for a moment.
+                while let Ok((s, _)) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                    if s == "running" {
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                let t0 = Instant::now();
+                let r = b.stop_all();
+                let mut done = None;
+                while let Ok((s, at)) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                    if s == "cancelled" {
+                        done = Some(at.duration_since(t0).as_micros());
+                        break;
+                    }
+                }
+                let us = done.expect("job did not report cancelled within 5 s");
+                // The measuring thread's own acknowledgement (it polls the token).
+                let mut ack = None;
+                while let Ok((s, at)) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+                    if s == "cancelled" {
+                        ack = Some(at.duration_since(t0).as_micros());
+                        break;
+                    }
+                }
+                let ack = ack.unwrap_or(u128::MAX);
+                eprintln!("stop_all {} us, broker cancelled after {} us, worker stopped after {} us", r.broker_cancel_us, us, ack);
+                samples.push(us);
+                worker.push(ack);
+            }
+            worker.sort();
+            let w = |q: f64| worker[((worker.len() as f64 * q).ceil() as usize).clamp(1, worker.len()) - 1];
+            println!("{{\"worker_median_us\":{},\"worker_p95_us\":{},\"worker_max_us\":{}}}", w(0.5), w(0.95), worker[worker.len() - 1]);
+            samples.sort();
+            let p = |q: f64| samples[((samples.len() as f64 * q).ceil() as usize).clamp(1, samples.len()) - 1];
+            println!("{{\"runs\":{},\"median_us\":{},\"p95_us\":{},\"max_us\":{}}}", samples.len(), p(0.5), p(0.95), samples[samples.len() - 1]);
+        }
         "inspect" => inspect(),
         "windows" => windows(a.runs),
         "probe" => probe(a.text.as_deref().unwrap_or("all")),

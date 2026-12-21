@@ -7,6 +7,7 @@ import { AutomationsView, type AutomationsTab } from "@/components/AutomationsVi
 import { SystemView } from "@/components/SystemView";
 import { PermissionsView } from "@/components/PermissionsView";
 import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsPanel";
+import { FirstRun } from "@/components/FirstRun";
 import { initialState, isBusy, reduce, robotState, statusLabel } from "@/lib/store";
 import { inTauri, onBrokerEvent, onHeard, onNavigate, onSpeechStatus, zeno } from "@/lib/zeno";
 import { quiet, speak, spokenForm } from "@/lib/speech";
@@ -24,6 +25,7 @@ export default function App() {
   const [settings, setSettings] = useState(false);
   const [autoTab, setAutoTab] = useState<AutomationsTab>("routines");
   const [unread, setUnread] = useState(0);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [now, setNow] = useState(Date.now());
   const mic = useMic();
@@ -41,6 +43,7 @@ export default function App() {
     handsFree: prefs.hands_free === "on",
     followups: prefs.followups_enabled === "on",
     endOfSpeechMs: Number(prefs.end_of_speech_ms) || 650,
+    deviceId: prefs.microphone || undefined,
     speculative: (status?.speech.device ?? "").startsWith("cuda"),
     speaking: () => uiRef.current.speaking,
     busy: () => isBusy(uiRef.current),
@@ -67,7 +70,11 @@ export default function App() {
     refreshStatus();
     zeno
       .prefs()
-      .then((p) => setPrefs({ ...DEFAULT_PREFS, ...(p as Partial<Prefs>) }))
+      .then((p) => {
+        const merged = { ...DEFAULT_PREFS, ...(p as Partial<Prefs>) };
+        setPrefs(merged);
+        if (merged.setup_done !== "on") setSetupOpen(true);
+      })
       .catch(() => {});
     const unsubs: Array<Promise<() => void>> = [
       onBrokerEvent((event: BrokerEvent) => {
@@ -117,6 +124,12 @@ export default function App() {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  // Microphone lost or replaced while open: say so once (no silent failure).
+  useEffect(() => {
+    if (mic.error === "disconnected") dispatch({ type: "local_reply", text: "The microphone was disconnected. I'll reconnect when one is back; you can type meanwhile.", kind: "info", now: Date.now() });
+    if (mic.error === "selected-missing") dispatch({ type: "local_reply", text: "Your selected microphone isn't available, so I'm using the default one.", kind: "info", now: Date.now() });
+  }, [mic.error]);
 
   const label = statusLabel(ui, now);
 
@@ -279,7 +292,27 @@ export default function App() {
       )}
       {view === "system" && <SystemView status={status} refreshKey={refreshKey} />}
       {view === "permissions" && <PermissionsView onChanged={refreshStatus} />}
-      {settings && <SettingsPanel prefs={prefs} onChange={setPrefs} onClose={() => setSettings(false)} />}
+      {settings && (
+        <SettingsPanel
+          prefs={prefs}
+          onChange={setPrefs}
+          onClose={() => setSettings(false)}
+          onSetup={() => {
+            setSettings(false);
+            setSetupOpen(true);
+          }}
+        />
+      )}
+      {setupOpen && (
+        <FirstRun
+          prefs={prefs}
+          onPrefs={setPrefs}
+          onDone={() => {
+            setSetupOpen(false);
+            refreshStatus();
+          }}
+        />
+      )}
       <Notices notices={ui.notices} onDismiss={(id) => dispatch({ type: "dismiss_notice", id })} />
       {ui.review && (
         <ReviewPanel

@@ -1,0 +1,103 @@
+{
+  "median_ms": 492,
+  "note": "Each run must create one fresh note, type the phrase once, verify it and leave it unsaved.",
+  "os": "windows",
+  "p95_ms": 1127,
+  "passed": 10,
+  "phrase": "Open Notepad and type project review at four",
+  "results": [
+    {
+      "ack_ms": 1,
+      "duration_ms": 1127,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 1,
+      "state": "succeeded",
+      "task_id": "task_7a0b3dc2d7cd13519573abeb6b721d9e"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 406,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 2,
+      "state": "succeeded",
+      "task_id": "task_2179ff6d287da322cee7531a833da2cd"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 492,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 3,
+      "state": "succeeded",
+      "task_id": "task_c82f6b2636819b5be580ce49ff7d7ffa"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 428,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 4,
+      "state": "succeeded",
+      "task_id": "task_80ca1fb35b57263c7526550b2cabd4fd"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 534,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 5,
+      "state": "succeeded",
+      "task_id": "task_473a295b6a65566058863b1d237e0262"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 528,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 6,
+      "state": "succeeded",
+      "task_id": "task_49b1499f9660bf3275ea5e7411f53f64"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 531,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 7,
+      "state": "succeeded",
+      "task_id": "task_5dfa32635913b742d2b4aada8dbc636b"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 427,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 8,
+      "state": "succeeded",
+      "task_id": "task_4414a87863db95ebab3b9aadfc0b0e99"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 423,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 9,
+      "state": "succeeded",
+      "task_id": "task_66107dd2ecaf70e1a5dd8f14fb9b9a93"
+    },
+    {
+      "ack_ms": 0,
+      "duration_ms": 446,
+      "label": "Verified",
+      "reply": "The note contains your text. It is still unsaved.",
+      "run": 10,
+      "state": "succeeded",
+      "task_id": "task_c1ecbc627e3600c59f19da1449e3ee91"
+    }
+  ],
+  "runs": 10,
+  "source": "typed",
+  "test": "T01"
+}

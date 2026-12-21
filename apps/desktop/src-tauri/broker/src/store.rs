@@ -104,6 +104,14 @@ pub enum StoreError {
     Backup(String),
 }
 
+/// Rows the user would miss (grants, preferences, tasks); 0 if unreadable.
+fn user_rows(c: &Connection) -> i64 {
+    ["grants", "preferences", "tasks"]
+        .iter()
+        .map(|t| c.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap_or(0))
+        .sum()
+}
+
 /// `zeno.db` -> `zeno.db.v2.bak`.
 pub fn backup_path(path: &Path, version: i64) -> std::path::PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
@@ -157,18 +165,33 @@ impl Store {
             let conn = Connection::open(path)?;
             let v: Option<i64> = conn.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0)).ok();
             if let Some(v) = v.filter(|v| *v < LATEST_SCHEMA) {
-                // Flush the WAL into the main file so the copy is complete.
-                let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
-                drop(conn);
+                // A consistent copy that includes pages still in the WAL.
                 let b = backup_path(path, v);
-                std::fs::copy(path, &b).map_err(|e| StoreError::Backup(e.to_string()))?;
+                let _ = std::fs::remove_file(&b);
+                conn.execute("VACUUM INTO ?1", params![b.to_string_lossy()]).map_err(|e| StoreError::Backup(e.to_string()))?;
+                drop(conn);
                 backup = Some(b);
             }
         }
-        match Connection::open(path).map_err(StoreError::from).and_then(Self::init) {
+        let opened = Connection::open(path).map_err(StoreError::from).and_then(Self::init).and_then(|s| {
+            // A migration must never come out emptier than it went in: if the
+            // backup holds grants, preferences or tasks and the migrated
+            // database holds none, treat it as a failed migration.
+            match &backup {
+                Some(b) if user_rows(&s.conn) == 0 && Connection::open(b).map(|c| user_rows(&c)).unwrap_or(0) > 0 => {
+                    Err(StoreError::Backup("the upgraded database came out empty; the previous copy was restored".into()))
+                }
+                _ => Ok(s),
+            }
+        });
+        match opened {
             Ok(s) => Ok(s),
             Err(e) => {
                 if let Some(b) = &backup {
+                    // Drop the half-migrated WAL so it can't be replayed onto the restored copy.
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let _ = std::fs::remove_file(path.with_file_name(format!("{name}-wal")));
+                    let _ = std::fs::remove_file(path.with_file_name(format!("{name}-shm")));
                     let _ = std::fs::copy(b, path);
                 }
                 Err(e)
@@ -673,9 +696,20 @@ mod tests {
         let old = Connection::open(&bak).unwrap();
         let v: i64 = old.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0)).unwrap();
         assert_eq!(v, 2);
+        let name: String = old.query_row("SELECT value FROM preferences WHERE key='preferred_name'", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Rahul", "the backup holds the data, including pages that were still in the WAL");
         drop(old);
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn user_rows_counts_what_a_migration_must_keep() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(user_rows(&s.conn), 0);
+        s.set_pref("theme", "dark").unwrap();
+        s.insert_task("task_a", "t", "typed").unwrap();
+        assert_eq!(user_rows(&s.conn), 2);
     }
 
     #[test]

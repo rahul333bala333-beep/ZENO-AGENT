@@ -1,6 +1,6 @@
 # ZENO capabilities and permission matrix
 
-Every row is enforced by the broker's tool registry (`apps/desktop/src-tauri/broker/src/registry.rs`, **v1.1.0**). Anything not listed is refused (unknown tools fail closed). "Live ✔" means it was run against the real Windows adapter on the development PC (Windows 11 22631, i5-12500H, RTX 3050 Laptop) and the evidence column was read back; see `docs/test-report.md`. Workflow tests with test doubles check broker logic only and never qualify an adapter.
+Every row is enforced by the broker's tool registry (`apps/desktop/src-tauri/broker/src/registry.rs`, **v1.2.0**). Anything not listed is refused (unknown tools fail closed). "Live ✔" means it was run against the real Windows adapter on the development PC (Windows 11 22631, i5-12500H, RTX 3050 Laptop) and the evidence column was read back; see `docs/TEST_REPORT.md`. Workflow tests with test doubles check broker logic only and never qualify an adapter.
 
 Grants live in **Permissions**: apps, capabilities (connectors), folders and sites. Review-locally steps show a panel in ZENO's main window; only a click there approves (never voice, model output, screen content or the overlay), once, within 60 s, bound to the exact action, session and plan revision. Stop, a grant change or the 60 s timeout deny it.
 
@@ -36,7 +36,27 @@ Grants live in **Permissions**: apps, capabilities (connectors), folders and sit
 | Brightness | "What's the brightness?", "Set brightness to 60" | display.status, display.set | connector: display | Act | WMI read-back (±2); external monitors report "unsupported" | "undo that" if unchanged | Live ✔ read (100%); set pending |
 | Diagnostics | "System status", "Why is my PC slow?" (30 s background job + notification) | system.status | connector: system | Act (read) | GetSystemTimes, process times, memory, disks, battery; **GPU only from nvidia-smi** | — | Live ✔ quick status incl. RTX 3050; 30 s job: workflow test |
 
-Wi-Fi, Bluetooth device switching, power profiles, printing and installing apps are **not implemented**; ZENO says so and never claims that opening Settings completed a change.
+Bluetooth device switching, Wi-Fi switching, printing and installing apps are **not implemented**; ZENO opens the Settings page and never claims that opening Settings completed a change.
+
+## Devices, power and session (0.2.0)
+
+| Command family | Examples | Tool | Grant | Policy | Evidence | Undo | Tested |
+|---|---|---|---|---|---|---|---|
+| Device status | "What Wi-Fi am I on?", "show Bluetooth", "am I online?", "is the laptop charging?", "what power plan am I on?" | device.status | connector: devices | Act (read) | WlanQueryInterface, Windows.Devices.Radios/Enumeration, NLM GetConnectivity, PowerGetActiveScheme, GetSystemPowerStatus | — | Live ✔ (AX201 Wi-Fi 90 %, BT off, online, High performance, 100 % plugged in) |
+| Power plan | "Switch to the power saver plan" | power.plan | connector: devices | **Review locally** | PowerGetActiveScheme reads back the plan; only plans Windows lists | "undo that" if unchanged | Live list ✔; switch: workflow tests (not run live) |
+| Session | "Lock my PC", "put the computer to sleep", "restart my computer in 10 minutes", "shut down the PC in 30 minutes" | session.power | connector: power | **Review locally** (lists windows that may hold unsaved work) | lock: WTS session state; sleep: SetSuspendState returned; restart/shutdown: shutdown.exe accepted a delayed request (never /f) | "cancel the shutdown" | workflow tests (not run live) |
+| Cancel shutdown | "Cancel the shutdown" | session.cancel | — | Act | shutdown /a exit 0 / 1116 | — | workflow test |
+| Settings route | "Open Bluetooth settings" (12 allow-listed pages) | settings.open | — | Act | allow-listed ms-settings: URI opened | — | workflow test |
+
+## Reminders, alerts, model fallback (0.2.0)
+
+| Command family | Examples | Tool | Grant | Policy | Evidence | Tested |
+|---|---|---|---|---|---|---|
+| Reminder / timer | "Remind me in ten minutes to stretch", "remind me at 5 pm to call the client", "set a timer for 3 minutes" | reminder.create | — | Act | pending row read back with the confirmed local time; duplicates within 60 s refused | unit + workflow |
+| Cancel reminders | "Cancel my reminders", "cancel the reminder about the standup" | reminder.cancel | — | Act | rows no longer pending | workflow |
+| Alert rules | "Turn on low battery alerts", "disable that alert" | alerts.config | — | Act | preference read back; alerts only notify | workflow |
+| Explain / briefing | "Why did you tell me?", "daily briefing" | notify.explain | — | Act (read) | last notification's rule, source, measurement time | workflow |
+| Model fallback | anything the parser doesn't understand, with a provider chosen | (re-parsed command's own tool) | the command's own grant; cloud: consent review | as the resulting command | the resulting command's evidence | workflow (fake planner), sidecar mocked HTTP |
 
 ## Files (granted folders only)
 

@@ -27,6 +27,9 @@ export interface Prefs {
   ai_model: string;
   ai_endpoint: string;
   ai_cloud_consent: "ask" | "always";
+  microphone: string;
+  setup_done: string;
+  launch_on_startup: string;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -52,6 +55,9 @@ export const DEFAULT_PREFS: Prefs = {
   ai_model: "",
   ai_endpoint: "http://127.0.0.1:11434",
   ai_cloud_consent: "ask",
+  microphone: "",
+  setup_done: "",
+  launch_on_startup: "off",
 };
 
 type SetPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => Promise<void>;
@@ -335,7 +341,36 @@ function Projects({ value, onSave }: { value: string; onSave: (json: string) => 
   );
 }
 
-export function SettingsPanel({ prefs, onChange, onClose }: { prefs: Prefs; onChange: (p: Prefs) => void; onClose: () => void }) {
+function MicrophonePicker({ value, onPick }: { value: string; onPick: (id: string) => void }) {
+  const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
+  useEffect(() => {
+    const load = () =>
+      navigator.mediaDevices
+        ?.enumerateDevices()
+        .then((d) => setMics(d.filter((x) => x.kind === "audioinput")))
+        .catch(() => setMics([]));
+    void load();
+    navigator.mediaDevices?.addEventListener("devicechange", load);
+    return () => navigator.mediaDevices?.removeEventListener("devicechange", load);
+  }, []);
+  return (
+    <>
+      <label className="mb-1 block text-sm" htmlFor="micsel">
+        Microphone
+      </label>
+      <select id="micsel" value={value} onChange={(e) => onPick(e.target.value)} className="mb-3 h-10 w-full rounded-lg border border-line-strong bg-bg px-2">
+        <option value="">Windows default</option>
+        {mics.map((m) => (
+          <option key={m.deviceId} value={m.deviceId}>
+            {m.label || "Microphone (name shown after first use)"}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
+export function SettingsPanel({ prefs, onChange, onClose, onSetup }: { prefs: Prefs; onChange: (p: Prefs) => void; onClose: () => void; onSetup?: () => void }) {
   const [shortcut, setShortcut] = useState(prefs.stop_shortcut);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -409,6 +444,7 @@ export function SettingsPanel({ prefs, onChange, onClose }: { prefs: Prefs; onCh
             </span>
             <Switch label="Follow-up window" checked={prefs.followups_enabled === "on"} onCheckedChange={(v) => set("followups_enabled", v ? "on" : "off")} />
           </div>
+          <MicrophonePicker value={prefs.microphone} onPick={(id) => void set("microphone", id)} />
           <label className="mb-1 block text-sm" htmlFor="eos">
             End of speech after {(Number(prefs.end_of_speech_ms) / 1000).toFixed(2)} s of silence
           </label>
@@ -501,6 +537,16 @@ export function SettingsPanel({ prefs, onChange, onClose }: { prefs: Prefs; onCh
         <div className="mb-5 flex items-center justify-between">
           <span className="text-sm font-semibold">Reduce motion</span>
           <Switch label="Reduce motion" checked={prefs.reduced_motion === "on"} onCheckedChange={(v) => set("reduced_motion", v ? "on" : "off")} />
+        </div>
+
+        <div className="mb-5 flex items-center justify-between">
+          <span className="text-sm font-semibold">
+            Setup
+            <span className="block text-xs font-normal text-muted">Microphone test, voice engine install or repair, first permissions.</span>
+          </span>
+          <Button size="sm" onClick={onSetup}>
+            Run setup
+          </Button>
         </div>
 
         <label className="mb-1 block text-sm font-semibold">Global stop shortcut</label>

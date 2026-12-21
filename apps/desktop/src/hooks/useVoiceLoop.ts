@@ -217,8 +217,15 @@ export function useVoiceLoop(o: VoiceLoopOptions) {
         },
       });
       if (!ok) {
-        c.dispatch({ type: "mic", mic: "denied" });
-        c.onError("I can't use the microphone. Check Windows microphone privacy settings, or type instead.");
+        const why = c.mic.lastError();
+        c.dispatch({ type: "mic", mic: why === "denied" ? "denied" : "unavailable" });
+        c.onError(
+          why === "denied"
+            ? "Microphone access is blocked. Allow it in Windows Settings > Privacy & security > Microphone, or type instead."
+            : why === "no-device"
+              ? "No microphone was found. Plug one in or choose another in Settings > Voice, or type instead."
+              : "The microphone couldn't start (another app may be using it). Try again, or type instead.",
+        );
       }
       return ok;
     },

@@ -1,0 +1,54 @@
+# Bug fix report (build 0.2.0)
+
+Each entry: symptom, root cause as verified, fix, evidence. Earlier fixes (false triggers from prompt echo, Tamil status questions, cancel wording, test script on PowerShell 5.1) are in `TEST_REPORT.md`.
+
+## 1. "This" picked a Razer helper instead of the window behind ZENO
+
+* **Symptom.** With ZENO in front, "snap this left" targeted the wrong window or was refused as an unapproved app, although Notepad or Calculator was the window the user had been using.
+* **Root cause (live, this PC).** `previous_window()` took the first top-level window in Z order that was visible, uncloaked, unowned, not a tool window and titled. `zeno-cli windows` showed the first such window is `razerappengine.exe` → `RzMonitorForegroundWindow`: **topmost, 0 × 0 pixels, titled**, always above every app. The NVIDIA GeForce Overlay (`nvidia share.exe`, CEF-OSC-WIDGET, 1920 × 1080) is a second candidate of the same kind. Minimized windows also passed (IsWindowVisible is true for them), and ZENO's WebView2 helper processes have their own pids.
+* **Fix.** `broker/src/winselect.rs`, a portable selector with explicit exclusion reasons: ZENO and its child processes, invisible, cloaked, minimized, shell surfaces (taskbar, desktop, Start, search, input host…), vendor helpers by image name (Razer, NVIDIA overlay, AMD, Logitech, SteelSeries, iCUE, Armoury Crate, Afterburner/RTSS, Discord overlay, Overwolf, OneDrive, WebView2), owned, tool and no-activate windows, fully transparent layered windows, disabled, untitled, smaller than 120 × 60, off every monitor. A foreground tracker (4 Hz, re-evaluated only when the foreground changes) remembers the last eligible non-ZENO foreground window by hwnd + pid + process start time; it wins over Z order. If the remembered window was minimized or closed, or a topmost window sits in front of a normal one with no history, ZENO asks "Which window do you mean: Calculator or Notepad?". An unapproved intended window is returned as is and refused by policy; it is never replaced with the next approved one. Identity is still rechecked at dispatch.
+* **Evidence.** 10 unit tests, 2 workflow tests; live `zeno-cli windows` dump; live session on the real adapter: open Calculator → snap this left → undo → open Notepad and type → snap this right → undo → snap calculator right → undo: **8/8 verified**.
+
+## 2. Microphone failures all reported as "denied"
+
+* **Symptom.** Any failure to open the microphone produced "I can't use the microphone. Check Windows microphone privacy settings".
+* **Root cause.** `useVoiceLoop` ignored the reason `useMic` had recorded (denied / no device / other) because it was only stored in React state, not available synchronously.
+* **Fix.** `useMic.lastError()`; three accurate messages (privacy block, no device, device busy).
+
+## 3. Microphone selection setting had no effect
+
+* **Symptom.** Requirement "microphone device selection"; a `microphone` preference was allowed by the broker and `useMic` accepted a `deviceId`, but nothing passed it, so the Windows default device was always used.
+* **Fix.** Microphone picker in Settings › Voice and in the setup wizard; `App` passes it to the voice loop. If the chosen device is missing, ZENO uses the default and says so.
+
+## 4. Microphone unplugged while listening
+
+* **Symptom/risk.** The stream's track ended but the `AudioContext` and processor stayed allocated and hands-free silently stopped.
+* **Fix.** On `ended`: close everything, tell the user, and (hands-free) reopen when a device appears (`devicechange`, bounded).
+
+## 5. Project aliases stopped saving after about two projects
+
+* **Root cause.** `set_preference` rejected every value over 200 characters; the aliases JSON with Windows paths exceeds that quickly. The UI showed the change but it was not stored.
+* **Fix.** 8000-character limit for `project_aliases` and `vocabulary`; 200 for the rest.
+
+## 6. Installed build could not find its speech engine
+
+* **Root cause.** `sidecar::locate()` used `env!("CARGO_MANIFEST_DIR")` (the build machine's repository path) or a `zeno-assistant.exe` that is never built. On any other PC voice was unavailable with no way to fix it from the app.
+* **Fix.** The installer bundles the engine sources and `provision-assistant.ps1`; the setup wizard installs them into `%LOCALAPPDATA%\ZENO\assistant\.venv` after the user clicks Set up; `locate()` prefers that environment. The engine can be restarted from the app.
+
+## 7. Database migration had no backup
+
+* **Risk.** A failed migration could leave a half-migrated `zeno.db`.
+* **Fix.** Before migrating an existing database it is copied to `zeno.db.v<old>.bak` (after a WAL checkpoint); if opening or migrating fails, the copy is restored and the error is reported. A corrupt file is reported, never replaced (test).
+
+## 8. Stale capability text
+
+* Automations said rule-based alerts were not implemented; they now are. The text names what is still missing (recurring schedules, file/download watchers).
+
+## Found while testing (test code only)
+
+* A new test double locked the same mutex twice in one expression (`parking_lot` is not reentrant) and hung the desktop workflow suite. Fixed in the double; no product code was affected.
+* The English T03 fixture expected "Restart my PC" to be unknown. Since parser 1.2 it is a session request that still needs the `power` grant and a click in ZENO's review panel; the fixture now asserts that.
+
+## Remaining known issues
+
+See `PENDING_TASKS.md` ("Known issues").

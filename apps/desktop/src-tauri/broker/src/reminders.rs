@@ -34,6 +34,10 @@ static IN_FIRST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^remind\s+me\s
 static IN_LAST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^remind\s+me\s+(?:to|that|about|of)\s+(?P<text>.+?)\s+(?:in|after)\s+{AMOUNT}\s+{UNIT}$")));
 static AT_FIRST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^remind\s+me\s+(?P<tm>tomorrow\s+)?(?:at|by)\s+{CLOCK}\s*(?P<tm2>tomorrow)?\s+(?:to|that|about|of)\s+(?P<text>.+)$")));
 static AT_LAST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^remind\s+me\s+(?:to|that|about|of)\s+(?P<text>.+?)\s+(?P<tm>tomorrow\s+)?(?:at|by)\s+{CLOCK}\s*(?P<tm2>tomorrow)?$")));
+static IN_ONLY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^remind\s+me\s+(?:in|after)\s+{AMOUNT}\s+{UNIT}$")));
+static AT_ONLY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^remind\s+me\s+(?P<tm>tomorrow\s+)?(?:at|by)\s+{CLOCK}\s*(?P<tm2>tomorrow)?$")));
+static PAST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?P<q>quarter|half)\s+past\s+(?P<h>\d{1,2}|[a-z]+)\b"));
+static QUARTER_TO: LazyLock<Regex> = LazyLock::new(|| re(r"\bquarter\s+to\s+(?P<h>\d{1,2}|[a-z]+)\b"));
 static TIMER: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:set|start)\s+(?:a\s+)?timer\s+(?:for\s+)?{AMOUNT}\s+{UNIT}(?:\s+(?:for|to)\s+(?P<text>.+))?$")));
 
 fn amount(s: &str) -> Option<f64> {
@@ -89,6 +93,26 @@ fn raw_text(raw: &str, lower: &str) -> String {
 
 /// Parse a reminder or timer request. `n` is the normalised utterance.
 pub fn parse(n: &str, raw: &str) -> Option<(Due, String)> {
+    // "quarter past three" -> "3:15", "half past six" -> "6:30", "quarter to nine" -> "8:45".
+    let n = &PAST
+        .replace_all(n, |c: &regex::Captures| match crate::actions::number(&c["h"]).filter(|h| (1..=23).contains(h)) {
+            Some(h) => format!("{h}:{}", if &c["q"] == "half" { "30" } else { "15" }),
+            None => c[0].to_string(),
+        })
+        .to_string();
+    let n = &QUARTER_TO
+        .replace_all(n, |c: &regex::Captures| match crate::actions::number(&c["h"]).filter(|h| (1..=24).contains(h)) {
+            Some(h) => format!("{}:45", if h == 1 { 12 } else { h - 1 }),
+            None => c[0].to_string(),
+        })
+        .to_string();
+    if let Some(c) = IN_ONLY.captures(n) {
+        return Some((Due::In { minutes: minutes_of(&c["n"], &c["u"])? }, "Reminder".into()));
+    }
+    if let Some(c) = AT_ONLY.captures(n) {
+        let (hour, minute, pm) = clock(&c)?;
+        return Some((Due::At { hour, minute, pm, tomorrow: c.name("tm").is_some() || c.name("tm2").is_some() }, "Reminder".into()));
+    }
     let clean = |t: &str| raw_text(raw, t.trim().trim_end_matches(['.', '!', '?'])).trim_start_matches("to ").to_string();
     if let Some(c) = IN_FIRST.captures(n).or_else(|| IN_LAST.captures(n)) {
         let minutes = minutes_of(&c["n"], &c["u"])?;
@@ -202,6 +226,10 @@ mod tests {
         assert_eq!(p("remind me tomorrow at nine to submit the report"), Some((Due::At { hour: 9, minute: 0, pm: None, tomorrow: true }, "submit the report".into())));
         assert_eq!(p("remind me to water the plants at six thirty in the evening"), Some((Due::At { hour: 6, minute: 30, pm: Some(true), tomorrow: false }, "water the plants".into())));
         assert_eq!(p("remind me at 25 to x"), None);
+        assert_eq!(p("Remind me at quarter past three."), Some((Due::At { hour: 3, minute: 15, pm: None, tomorrow: false }, "Reminder".into())));
+        assert_eq!(p("remind me at half past six to eat"), Some((Due::At { hour: 6, minute: 30, pm: None, tomorrow: false }, "eat".into())));
+        assert_eq!(p("remind me at quarter to nine pm to call"), Some((Due::At { hour: 8, minute: 45, pm: Some(true), tomorrow: false }, "call".into())));
+        assert_eq!(p("remind me in 20 minutes"), Some((Due::In { minutes: 20 }, "Reminder".into())));
         assert_eq!(p("remind me at 14 pm to x"), None);
     }
 

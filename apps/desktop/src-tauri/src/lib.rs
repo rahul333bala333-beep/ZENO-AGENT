@@ -3,6 +3,7 @@
 //! global stop shortcut and the speech sidecar.
 
 mod credentials;
+mod setup;
 mod marks_overlay;
 mod overlay;
 mod sidecar;
@@ -548,6 +549,71 @@ async fn system_snapshot(state: State<'_, AppState>, sample_ms: Option<u64>) -> 
     tauri::async_runtime::spawn_blocking(move || b.system_snapshot(ms).map(|s| json!(s))).await.map_err(|e| e.to_string())?
 }
 
+// ---------------- speech engine lifecycle and first-run setup ----------------
+
+/// (Re)start the speech sidecar in the background and publish its status.
+fn start_sidecar(handle: AppHandle) {
+    std::thread::spawn(move || {
+        let resource_dir = handle.path().resource_dir().ok();
+        let audio_dir = handle.path().app_local_data_dir().map(|d| d.join("tmp")).unwrap_or_else(|_| std::env::temp_dir());
+        let sc = match sidecar::locate(resource_dir.as_deref()) {
+            Some((prog, args, cwd)) => Sidecar::start(&prog, &args, &cwd, &audio_dir),
+            None => Sidecar::unavailable("The local speech engine isn't set up yet. Open Settings > Setup and click \"Set up voice\". Typed commands work without it."),
+        };
+        let st = handle.state::<AppState>();
+        let old = std::mem::replace(&mut *st.sidecar.lock(), sc.clone());
+        old.shutdown();
+        let _ = handle.emit("zeno://speech", sc.status());
+        // The model loads and decodes once in the background; the status
+        // then names the device (GPU or CPU).
+        sc.wait_warm();
+        let _ = handle.emit("zeno://speech", sc.status());
+    });
+}
+
+#[tauri::command]
+async fn setup_info(app: AppHandle) -> Result<setup::SetupInfo, String> {
+    let rd = app.path().resource_dir().ok();
+    let v = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || setup::info(rd.as_deref(), &v)).await.map_err(|e| e.to_string())
+}
+
+/// Install the speech engine (user clicked "Set up voice"; downloads).
+#[tauri::command]
+async fn provision_assistant(window: tauri::Window, app: AppHandle, gpu: bool, download_model: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("setup can only be started from ZENO's main window".into());
+    }
+    let rd = app.path().resource_dir().ok();
+    let h = app.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        setup::provision(rd.as_deref(), gpu, download_model, |line| {
+            let _ = h.emit("zeno://setup", json!({"line": line}));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if r.is_ok() {
+        start_sidecar(app.clone());
+    }
+    let _ = app.emit("zeno://setup", json!({"done": true, "ok": r.is_ok(), "error": r.as_ref().err()}));
+    r
+}
+
+#[tauri::command]
+fn restart_assistant(app: AppHandle) {
+    start_sidecar(app);
+}
+
+#[tauri::command]
+fn set_autostart(window: tauri::Window, on: bool) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("only from ZENO's main window".into());
+    }
+    setup::set_autostart(on)?;
+    Ok(setup::autostart_enabled())
+}
+
 // ---------------- AI provider (optional) ----------------
 
 /// Which cloud providers have a key saved (never the key itself).
@@ -771,7 +837,9 @@ pub fn run() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
-            let data_dir = app.path().app_local_data_dir().expect("app data dir");
+            // ZENO_DATA_DIR: run against another data folder (tests, portable use).
+            let data_dir = std::env::var_os("ZENO_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| app.path().app_local_data_dir().expect("app data dir"));
+            std::fs::create_dir_all(&data_dir).ok();
             let tmp_dir = data_dir.join("tmp");
             std::fs::create_dir_all(&tmp_dir).ok();
             // Drop any stale audio clips from a previous crash.
@@ -827,24 +895,13 @@ pub fn run() {
             });
 
             // Start the speech sidecar off the UI thread; typed commands work meanwhile.
-            let resource_dir = app.path().resource_dir().ok();
-            let h2 = handle.clone();
-            let audio_dir = data_dir.join("tmp");
-            std::thread::spawn(move || {
-                let sc = match sidecar::locate(resource_dir.as_deref()) {
-                    Some((prog, args, cwd)) => Sidecar::start(&prog, &args, &cwd, &audio_dir),
-                    None => Sidecar::unavailable(
-                        "Local speech engine not installed. Run scripts\\setup-assistant.ps1 (Python 3.11+, faster-whisper). Typed commands work without it.",
-                    ),
-                };
-                let st = h2.state::<AppState>();
-                *st.sidecar.lock() = sc.clone();
-                let _ = h2.emit("zeno://speech", sc.status());
-                // The model loads and decodes once in the background; the
-                // status then names the device (GPU or CPU).
-                sc.wait_warm();
-                let _ = h2.emit("zeno://speech", sc.status());
-            });
+            start_sidecar(handle.clone());
+            // Launched at sign-in: stay in the tray until the user opens ZENO.
+            if std::env::args().any(|a| a == "--minimized") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
 
             build_tray(&handle)?;
             overlay::create(&handle);
@@ -909,7 +966,11 @@ pub fn run() {
             rollback_routine,
             ai_status,
             set_ai_key,
-            delete_ai_key
+            delete_ai_key,
+            setup_info,
+            provision_assistant,
+            restart_assistant,
+            set_autostart
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

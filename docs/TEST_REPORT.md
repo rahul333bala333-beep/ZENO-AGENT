@@ -1,4 +1,50 @@
-# Test report: build 0.1.0-dev (unsigned, not released)
+# Test report: build 0.2.0 (unsigned, not released)
+
+## Run of 2026-12-21, build 0.2.0 (this session)
+
+Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM, RTX 3050 Laptop 4 GB, one 1920×1080 display at 125 %. The developer's own account; Edge (playing video), Chrome and Claude were open throughout.
+
+### Automated suites (`scripts\test-all.ps1`): all pass
+
+| Suite | Before (start of session) | Now |
+|---|---|---|
+| Rust broker: unit | 83 | 119 |
+| Rust broker: Notepad workflow / contract fixtures / utterance sets | 17 / 3 / 7 | 17 / 3 / 7 |
+| Rust broker: desktop workflow (test double + real temp folders) | 26 | 39 |
+| Rust desktop shell (`cargo test -p zeno-desktop --lib`: Credential Manager round-trip on a test target, key validation) | — | 2 |
+| Contracts (JSON Schema) | 15 | 15 |
+| Desktop UI (vitest) + typecheck | 20 | 20 |
+| Sidecar (pytest) | 38 | 47 |
+| **Total** | **209** | **269** |
+
+New tests cover: window selection (Razer/NVIDIA/overlay/minimized/ambiguous/topmost/unapproved), device summaries, power plan review + undo + deny, session power review with unsaved-work listing, Settings routes, reminders (parsing, local-time resolution, duplicates, fire once, missed), alert engine (thresholds, two readings, re-arm, cooldown, dedupe, quiet hours, missing telemetry), notification center, model fallback (off by default, never for known commands, consent preview, grants still apply, injected text refused, provider errors), provider adapters with mocked HTTP, protocol planner field, routine editor preview/save/versions/rollback, migration backup (incl. WAL contents), corrupt database refused, empty-migration guard.
+
+### Live checks on the real Windows adapters
+
+| Check | Result |
+|---|---|
+| `zeno-cli windows`: candidate windows and exclusion reasons | Razer `RzMonitorForegroundWindow` (topmost 0×0) → Helper; NVIDIA GeForce Overlay → Helper; taskbar/desktop → Shell; Realtek/Settings → Cloaked; minimized windows → Minimized |
+| Targeting session (Calculator + Notepad granted): open Calculator, snap this left, undo, open Notepad and type, snap this right, undo, snap calculator right, undo | **8/8 verified** |
+| T01 typed ×10 "Open Notepad and type project review at four" | **10/10 verified**, median 492 ms (`bench/t01-typed-0.2.0.json`) |
+| `probe devices` | Wi-Fi AX201 connected, 90 % signal; internet reachable; Bluetooth radio off, no devices; plan High performance (Balanced also listed); battery 100 %, plugged in, not charging; read in 78 ms |
+| Stop during a running 30 s diagnostics job ×30 | broker cancelled p95 153 µs; worker stopped p95 30.9 ms (`bench/stop-inflight-2026-12-21.txt`) |
+| Speech GPU bench / pipe latency | decode p95 273 ms, WER 1.7 %; speech end → transcript p95 978 ms (`PERFORMANCE_REPORT.md`) |
+| Credential Manager | write/read/delete of a test target `ZENO/test/credential-roundtrip` |
+| Release build, database upgrade 0.1 → 0.2 on a copy of the real database (outside AppData, `ZENO_DATA_DIR`) | `zeno.db.v2.bak` written first; migrated to schema 4 with **all 37 tasks, 46 steps, 11 grants, 5 preferences, 27 intents kept**, integrity ok |
+| Release build launched on this PC | main window after 4.6 s (first start incl. WebView2 profile and migration); idle after warm-up: ZENO 29 MB, WebView2 processes ~358 MB, speech engine (Whisper on GPU) 713 MB working set |
+| Installer | `ZENO_0.2.0_x64-setup.exe` built; NSIS; bundles `assistant\` sources and `scripts\provision-assistant.ps1`; Authenticode **NotSigned** |
+
+### Incident during testing (test environment, no product defect found)
+
+Launching the release build from this session directly against `%LOCALAPPDATA%\ai.zeno.desktop` produced a database whose main file kept the old data but whose new WAL held an empty schema-4 database, so ZENO showed no grants or history. The same binary on the same files outside AppData migrated correctly, and the CLI did too. This session's environment virtualizes `%LOCALAPPDATA%` for processes it starts, which can split `zeno.db` and `zeno.db-wal`; that is the most likely cause. Nothing was lost: the original files were copied first and restored, and the pre-migration backup holds everything. As a safeguard, an upgrade that comes out with no grants, preferences or tasks while the backup has some is now treated as a failed migration and the backup is restored (test added).
+
+### Not run (needs a person, a second display or a clean account)
+
+Real-microphone latency on this build, T02 false triggers, T03 Tamil/Tanglish speech, live Ctrl+Alt+Q during a task, power plan switch / lock / sleep / restart approved live, two-monitor moves, installer install/upgrade/uninstall on a clean account. Script: `PENDING_TASKS.md` §1.
+
+---
+
+# Earlier runs (build 0.1.0-dev)
 
 ## Live microphone session analysis and fixes (2026-12-21, parser 1.1.0)
 

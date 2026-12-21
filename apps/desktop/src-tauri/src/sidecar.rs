@@ -69,12 +69,26 @@ fn request_id() -> String {
     format!("req_{}", hex::encode(b))
 }
 
-/// Locate the sidecar. Order: ZENO_ASSISTANT_PYTHON env var, the dev venv in
-/// the repository, a packaged `zeno-assistant.exe` next to the app.
+/// The private environment the first-run wizard provisions for installed
+/// builds: %LOCALAPPDATA%\ZENO\assistant\.venv (the package is installed
+/// into it, so it runs isolated with `-I`).
+pub fn provisioned_python() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
+    Some(base.join("ZENO").join("engine").join(".venv").join("Scripts").join("python.exe"))
+}
+
+/// Locate the sidecar. Order: ZENO_ASSISTANT_PYTHON env var, the
+/// provisioned environment of an installed build, the developer venv in
+/// the repository (only exists on a development PC), a packaged
+/// `zeno-assistant.exe` next to the app.
 pub fn locate(resource_dir: Option<&Path>) -> Option<(PathBuf, Vec<String>, PathBuf)> {
     let worker_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../workers/assistant");
     if let Some(py) = std::env::var_os("ZENO_ASSISTANT_PYTHON") {
         return Some((PathBuf::from(py), vec!["-I".into(), "-m".into(), "zeno_assistant".into()], worker_dir));
+    }
+    if let Some(py) = provisioned_python().filter(|p| p.exists()) {
+        let cwd = py.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
+        return Some((py, vec!["-I".into(), "-m".into(), "zeno_assistant".into()], cwd));
     }
     let venv = worker_dir.join(".venv").join("Scripts").join("python.exe");
     if venv.exists() {

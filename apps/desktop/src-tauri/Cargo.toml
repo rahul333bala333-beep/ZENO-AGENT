@@ -1,6 +1,6 @@
 [package]
 name = "zeno-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "ZENO AI desktop shell (Tauri 2)"
 edition = "2021"
 license = "UNLICENSED"
@@ -26,7 +26,7 @@ hex = "0.4"
 zeno-broker = { path = "broker" }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Accessibility", "Win32_Security", "Win32_Security_Credentials"] }
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Accessibility", "Win32_Security", "Win32_Security_Credentials", "Win32_System_Registry"] }
 
 [workspace]
 members = [".", "broker"]

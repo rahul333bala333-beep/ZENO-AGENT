@@ -52,6 +52,8 @@ export interface MicApi {
   cancel: () => void;
   /** Hands-free: ignore audio until `resume()` (e.g. while ZENO acts). */
   setMuted: (m: boolean) => void;
+  /** Why the last start failed: "denied", "no-device" or "error". */
+  lastError: () => string | null;
 }
 
 export function downsample(chunks: Float32Array[], inRate: number): Int16Array {
@@ -126,21 +128,57 @@ export function useMic(): MicApi {
     setOpen(false);
   }, []);
 
+  const lastErrorRef = useRef<string | null>(null);
   const start = useCallback(
     async (o: StartOptions) => {
       setError(null);
       close();
       mutedRef.current = false;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        const constraints = (deviceId?: string): MediaStreamConstraints => ({
           audio: {
-            deviceId: o.deviceId ? { exact: o.deviceId } : undefined,
+            deviceId: deviceId ? { exact: deviceId } : undefined,
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
             channelCount: 1,
           },
         });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints(o.deviceId));
+        } catch (e) {
+          // The selected microphone is gone: use the default one and say so.
+          if (o.deviceId && ["OverconstrainedError", "NotFoundError", "NotReadableError"].includes((e as DOMException)?.name)) {
+            stream = await navigator.mediaDevices.getUserMedia(constraints(undefined));
+            setError("selected-missing");
+          } else {
+            throw e;
+          }
+        }
+        // Unplugged or disabled while open: close cleanly (no leaked
+        // AudioContext) and, for hands-free, reopen when a device returns.
+        const track = stream.getAudioTracks()[0];
+        if (track) {
+          track.onended = () => {
+            close();
+            setError("disconnected");
+            if (o.continuous) {
+              let tries = 0;
+              const retry = async () => {
+                tries += 1;
+                const devs = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+                if (devs.some((d) => d.kind === "audioinput")) {
+                  navigator.mediaDevices.removeEventListener("devicechange", retry);
+                  await start({ ...o, deviceId: devs.some((d) => d.deviceId === o.deviceId) ? o.deviceId : undefined });
+                } else if (tries > 20) {
+                  navigator.mediaDevices.removeEventListener("devicechange", retry);
+                }
+              };
+              navigator.mediaDevices.addEventListener("devicechange", retry);
+            }
+          };
+        }
         const ctx = new AudioContext();
         const rate = ctx.sampleRate;
         const src = ctx.createMediaStreamSource(stream);
@@ -227,11 +265,14 @@ export function useMic(): MicApi {
         return true;
       } catch (e) {
         const name = (e as DOMException)?.name;
-        setError(name === "NotAllowedError" ? "denied" : name === "NotFoundError" ? "no-device" : "error");
+        const why = name === "NotAllowedError" || name === "SecurityError" ? "denied" : name === "NotFoundError" || name === "OverconstrainedError" ? "no-device" : "error";
+        lastErrorRef.current = why;
+        setError(why);
         close();
         return false;
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [close],
   );
 
@@ -242,6 +283,7 @@ export function useMic(): MicApi {
   }, []);
 
   useEffect(() => () => close(), [close]);
+  const lastError = useCallback(() => lastErrorRef.current, []);
 
-  return { open, error, analyser, inSpeech, start, finish, cancel, setMuted };
+  return { open, error, analyser, inSpeech, start, finish, cancel, setMuted, lastError };
 }

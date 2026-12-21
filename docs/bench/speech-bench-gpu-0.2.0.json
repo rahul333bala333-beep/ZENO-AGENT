@@ -1,0 +1,152 @@
+{
+  "clips_source": "synthesized (SAPI, local)",
+  "devices": [
+    {
+      "device": "cuda/float16",
+      "requested": "cuda",
+      "fallback": null,
+      "load_ms": 8217,
+      "warm_ms": 9933,
+      "clips": [
+        {
+          "clip": "utt-bench-00.wav",
+          "audio_ms": 3450,
+          "decode_ms": [
+            282,
+            278,
+            239
+          ],
+          "text": "Open Notepad and type project review at four",
+          "ref": "Open Notepad and type project review at four"
+        },
+        {
+          "clip": "utt-bench-01.wav",
+          "audio_ms": 2195,
+          "decode_ms": [
+            222,
+            222,
+            216
+          ],
+          "text": "Zeno, stop",
+          "ref": "Zeno, stop"
+        },
+        {
+          "clip": "utt-bench-02.wav",
+          "audio_ms": 5035,
+          "decode_ms": [
+            261,
+            273,
+            272
+          ],
+          "text": "Hey Zeno, open Notepad and type check the booking screen at nine thirty",
+          "ref": "Hey Zeno, open notepad and type check the booking screen at nine thirty"
+        },
+        {
+          "clip": "utt-bench-03.wav",
+          "audio_ms": 3615,
+          "decode_ms": [
+            232,
+            232,
+            233
+          ],
+          "text": "Open calculator and switch back to VS Code",
+          "ref": "Open Calculator and switch back to VS Code"
+        },
+        {
+          "clip": "utt-bench-04.wav",
+          "audio_ms": 3335,
+          "decode_ms": [
+            250,
+            250,
+            243
+          ],
+          "text": "Snap this left and put the browser on the right.",
+          "ref": "Snap this left and put the browser on the right"
+        },
+        {
+          "clip": "utt-bench-05.wav",
+          "audio_ms": 3690,
+          "decode_ms": [
+            238,
+            242,
+            237
+          ],
+          "text": "Pause the music. What's my volume?",
+          "ref": "Pause the music. What's my volume?"
+        },
+        {
+          "clip": "utt-bench-06.wav",
+          "audio_ms": 2850,
+          "decode_ms": [
+            231,
+            231,
+            225
+          ],
+          "text": "Set the volume to forty percent",
+          "ref": "Set the volume to forty percent"
+        },
+        {
+          "clip": "utt-bench-07.wav",
+          "audio_ms": 2730,
+          "decode_ms": [
+            238,
+            231,
+            234
+          ],
+          "text": "Remind me at quarter past three.",
+          "ref": "Remind me at quarter past three"
+        },
+        {
+          "clip": "utt-bench-08.wav",
+          "audio_ms": 2620,
+          "decode_ms": [
+            230,
+            225,
+            237
+          ],
+          "text": "Open Stazy in VS Code",
+          "ref": "Open Stayzy in VS Code"
+        },
+        {
+          "clip": "utt-bench-09.wav",
+          "audio_ms": 2265,
+          "decode_ms": [
+            225,
+            226,
+            223
+          ],
+          "text": "Why is my PC slow?",
+          "ref": "Why is my PC slow?"
+        },
+        {
+          "clip": "utt-bench-10.wav",
+          "audio_ms": 1950,
+          "decode_ms": [
+            215,
+            221,
+            217
+          ],
+          "text": "Start dictation",
+          "ref": "Start dictation"
+        },
+        {
+          "clip": "utt-bench-11.wav",
+          "audio_ms": 1665,
+          "decode_ms": [
+            213,
+            219,
+            211
+          ],
+          "text": "Move it left",
+          "ref": "Move it left"
+        }
+      ],
+      "total_s": 18.8,
+      "decode_median_ms": 231.5,
+      "decode_p95_ms": 273,
+      "rtf_median": 0.083,
+      "wer_mean": 0.017,
+      "audio_median_ms": 2790.0
+    }
+  ]
+}

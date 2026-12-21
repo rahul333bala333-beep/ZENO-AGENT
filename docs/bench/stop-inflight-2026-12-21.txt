@@ -1,0 +1,2 @@
+{"worker_median_us":12742,"worker_p95_us":30877,"worker_max_us":40725}
+{"runs":30,"median_us":74,"p95_us":153,"max_us":169}

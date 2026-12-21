@@ -2,7 +2,7 @@
 
 ZENO controls approved Windows apps by typed or spoken command and **verifies every result from the target itself**. A local Rust broker decides what may run. Planners, including any future AI model, can only propose steps. Core commands need no AI key and no network.
 
-**Status:** Stage 1 (trusted desktop core) is working: the typed Notepad demonstration has been verified live. Voice needs the local speech engine (Python), which isn't installed on the build machine. See [docs/STATUS.md](docs/STATUS.md) and [docs/test-report.md](docs/test-report.md). **Not a release; do not distribute.**
+**Status (0.2.0):** trusted core, local GPU voice, Windows control, device/power status, reminders, opt-in alerts, routine editor, optional AI provider fallback and an unsigned NSIS installer are implemented; 269 automated tests pass. Microphone, bilingual and clean-install acceptance tests are still pending. Audit: [docs/SOP_PROGRESS.md](docs/SOP_PROGRESS.md) · status: [docs/STATUS.md](docs/STATUS.md) · tests: [docs/TEST_REPORT.md](docs/TEST_REPORT.md) · what's left: [docs/PENDING_TASKS.md](docs/PENDING_TASKS.md). **Not a release; do not distribute.**
 
 ## Prerequisites (Windows 11 x64)
 
@@ -75,7 +75,7 @@ cargo run -p zeno-broker --bin zeno-cli -- probe all
 
 `probe` only reads (foreground window, approved apps, audio, media, brightness, system). `session` runs one command per line in one broker; grant capabilities, folders and sites with `--allow connector:audio`, `--allow folder:C:\path`, `--allow site:example.com`. The CLI has no review panel, so steps that need your review are refused after 60 s.
 
-What ZENO can do, with grants, policy and evidence per command: `docs/capabilities.md`.
+What ZENO can do: [docs/VOICE_COMMANDS.md](docs/VOICE_COMMANDS.md) (phrases), `docs/capabilities.md` (grants, policy and evidence per command), [docs/PERMISSIONS.md](docs/PERMISSIONS.md) (policy), [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md). Diagnostics: `zeno-cli windows` (which window "this" is and why), `zeno-cli probe devices`, `zeno-cli stop-inflight --runs 20`.
 
 ## Recovery
 
@@ -89,7 +89,7 @@ What ZENO can do, with grants, policy and evidence per command: `docs/capabiliti
 .\scripts\build-release.ps1
 ```
 
-This produces an **unsigned** NSIS installer under `apps\desktop\src-tauri\target\release\bundle\nsis`. The speech sidecar isn't bundled yet and update signature checks aren't configured (Stage 5).
+This produces an **unsigned** NSIS installer (`ZENO_0.2.0_x64-setup.exe`) under `apps\desktop\src-tauri\target\release\bundle\nsis`. It bundles the speech engine sources and `scripts\provision-assistant.ps1`; on first start the setup wizard installs the engine into `%LOCALAPPDATA%\ZENO\engine` after you click **Set up voice** (Python 3.11+ required). Signed updates are not configured. See [docs/INSTALLATION_GUIDE.md](docs/INSTALLATION_GUIDE.md) and [docs/RECOVERY_GUIDE.md](docs/RECOVERY_GUIDE.md).
 
 ## Repository layout
 
@@ -102,7 +102,7 @@ This produces an **unsigned** NSIS installer under `apps\desktop\src-tauri\targe
 | `packages/contracts` | JSON Schemas + TypeScript types |
 | `tests/contract` | shared cross-language fixtures |
 | `fixtures` | disposable Stayzy project, utterance sets, injection documents |
-| `docs` | STATUS, capabilities, architecture, privacy, test report, design concept |
+| `docs` | SOP_PROGRESS, STATUS, FEATURE_MATRIX, capabilities, PERMISSIONS, VOICE_COMMANDS, ARCHITECTURE, TEST_REPORT, PERFORMANCE_REPORT, BUG_FIX_REPORT, INSTALLATION_GUIDE, RECOVERY_GUIDE, RELEASE_CHECKLIST, PENDING_TASKS, privacy, design concept |
 
 ## Brand assets
 
