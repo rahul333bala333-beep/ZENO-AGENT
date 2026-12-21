@@ -21,6 +21,7 @@ const CONNECTORS: Record<string, { name: string; note: string }> = {
   display: { name: "Brightness", note: "Read and change the built-in display's brightness (laptop panels)." },
   system: { name: "System diagnostics", note: "CPU, memory, disk, battery and GPU (only if NVIDIA telemetry exists)." },
   screen_reading: { name: "Screen reading (OCR)", note: "Read the text of an approved app's window, on request, in memory only." },
+  clipboard: { name: "Clipboard reading", note: "Read copied text once when you ask. Passwords, codes and app-marked private content are never read out. Nothing is kept." },
 };
 
 export function PermissionsView({ onChanged }: { onChanged: () => void }) {

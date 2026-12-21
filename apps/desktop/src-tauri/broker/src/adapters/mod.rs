@@ -106,8 +106,33 @@ pub trait NotepadAdapter: Send + Sync {
     }
 }
 
+/// One display, in ZENO's numbering: 1 = primary, then left to right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayInfo {
+    pub index: usize,
+    pub name: String,
+    pub primary: bool,
+    /// Physical pixels.
+    pub bounds: Rect,
+    pub work: Rect,
+    pub scale_percent: u32,
+}
+
 pub trait WindowAdapter: Send + Sync {
     fn is_alive(&self, id: &Identity) -> bool;
+    /// Displays attached now (numbered as in [`DisplayInfo`]).
+    fn displays(&self) -> Vec<DisplayInfo> {
+        vec![]
+    }
+    /// The display (index) that holds most of the window.
+    fn display_of(&self, _id: &Identity) -> Option<usize> {
+        None
+    }
+    /// Move the window onto `display`, keeping its size (clamped to the work
+    /// area) and its relative position. Returns (before, after) frame bounds.
+    fn move_to_display(&self, _id: &Identity, _display: &DisplayInfo, _cancel: &CancelToken) -> Result<(Rect, Rect), AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
     fn bounds(&self, id: &Identity) -> Result<Rect, AdapterError>;
     /// Snap to the left/right half of the window's current monitor work area.
     /// Returns (before, after) visible frame bounds.

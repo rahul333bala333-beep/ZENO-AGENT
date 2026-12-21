@@ -108,7 +108,7 @@ fn needs_lease(a: &Action) -> bool {
     use Action::*;
     matches!(
         a,
-        OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
+        OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
             | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo
     )
 }
@@ -537,6 +537,82 @@ impl Broker {
                 }
                 let side = if left { "left" } else { "right" };
                 Done::from(&res, format!("Moved {} to the {side} half.", app_name(&id.app)), "The window didn't land where I expected.")
+            }
+            ReadClipboard => {
+                let dd = d.clone();
+                let mut text = String::new();
+                let res = self.step(ctx, ord, "clipboard.read", None, json!({}), false, |_| {
+                    let c = dd.clipboard().map_err(Self::adapter_err)?;
+                    let (r, n) = crate::clip::reply(&c);
+                    text = r;
+                    // Evidence and history never hold the clipboard text.
+                    Ok((StepStatus::Verified, format!("read {n} characters once; the text was not kept"), None))
+                });
+                if res.status == StepStatus::Verified {
+                    // Shown and spoken once, live; the task's stored result stays empty.
+                    (self.sink)(BrokerEvent::Reply { task_id: Some(ctx.task_id.to_string()), kind: ReplyKind::Info, text });
+                    return Done::ok("");
+                }
+                Done::from(&res, "", "")
+            }
+            ListDisplays => {
+                let wa = self.window.clone();
+                let mut say = String::new();
+                let res = self.step(ctx, ord, "display.list", None, json!({}), false, |_| {
+                    let ds = wa.displays();
+                    if ds.is_empty() {
+                        return Err((StepStatus::Refused, ErrorCode::AdapterError, "I can't read the display list".into()));
+                    }
+                    say = describe_displays(&ds);
+                    Ok((StepStatus::Verified, say.clone(), None))
+                });
+                Done::from(&res, say, "")
+            }
+            MoveToDisplay { target, display } => {
+                let ds = self.window.displays();
+                if ds.is_empty() {
+                    return Done::refuse("I can't read the display list.");
+                }
+                let (r, id) = match self.resolve_target(target, sess, ctx.task_id) {
+                    Ok(x) => x,
+                    Err(d) => return d,
+                };
+                let current = self.window.display_of(&id);
+                let want = if *display == 0 {
+                    match (ds.len(), current) {
+                        (2, Some(c)) => if c == ds[0].index { ds[1].index } else { ds[0].index },
+                        _ => return Done::clarify(format!("Which display? {}", describe_displays(&ds))),
+                    }
+                } else {
+                    *display as usize
+                };
+                let Some(dest) = ds.iter().find(|x| x.index == want).cloned() else {
+                    // SOP: ask if the display is missing; never pick another one.
+                    return Done::clarify(format!("I don't see display {want}. {} Which one?", describe_displays(&ds)));
+                };
+                if current == Some(want) {
+                    return Done::ok(format!("{} is already on display {want}.", app_name(&id.app)));
+                }
+                let wa = self.window.clone();
+                let mut moved: Option<(Rect, Rect)> = None;
+                let res = self.step(ctx, ord, "window.to_display", Some(r.clone()), json!({"display": want.to_string()}), true, |id| {
+                    let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+                    let (b, a) = wa.move_to_display(&id, &dest, cancel).map_err(Self::adapter_err)?;
+                    moved = Some((b.clone(), a.clone()));
+                    let on = wa.display_of(&id);
+                    let w = &dest.work;
+                    let inside = a.left >= w.left - 8 && a.top >= w.top - 8 && a.right <= w.right + 8 && a.bottom <= w.bottom + 8;
+                    if on == Some(want) && inside {
+                        Ok((StepStatus::Verified, format!("on display {want}; bounds {b:?} -> {a:?}"), None))
+                    } else {
+                        Ok((StepStatus::Unverified, format!("asked for display {want}; window reports display {on:?} with bounds {a:?}"), None))
+                    }
+                });
+                if let (StepStatus::Verified, Some((b, a))) = (res.status, moved) {
+                    self.push_undo(UndoEntry::Bounds { identity: id.clone(), before: b, after: a });
+                    self.note_window(sess, &r, &id);
+                }
+                Done::from(&res, format!("Moved {} to display {want}.", app_name(&id.app)), "The window didn't land on that display.")
             }
             Keys { chord } => {
                 if let Some(k) = chord.strip_prefix("refused:") {
@@ -1545,7 +1621,35 @@ fn tool_of(a: &Action) -> &'static str {
         RunRoutine { .. } | ListRoutines => "routine.run",
         SaveRoutine { .. } => "routine.save",
         Undo => "undo.apply",
+        ReadClipboard => "clipboard.read",
+        ListDisplays => "display.list",
+        MoveToDisplay { .. } => "window.to_display",
     }
+}
+
+/// "You have 2 displays: 1, the primary, 2560 x 1440 at 150 %; 2, 1920 x 1080 at 100 %, to the right."
+fn describe_displays(ds: &[crate::adapters::DisplayInfo]) -> String {
+    let primary_left = ds.iter().find(|d| d.primary).map(|d| d.bounds.left).unwrap_or(0);
+    let parts: Vec<String> = ds
+        .iter()
+        .map(|d| {
+            let w = d.bounds.right - d.bounds.left;
+            let h = d.bounds.bottom - d.bounds.top;
+            let side = if d.primary {
+                ", the primary".to_string()
+            } else if d.bounds.left >= primary_left {
+                ", to the right".to_string()
+            } else {
+                ", to the left".to_string()
+            };
+            if d.primary {
+                format!("{}{side}, {w} x {h} at {} %", d.index, d.scale_percent)
+            } else {
+                format!("{}, {w} x {h} at {} %{side}", d.index, d.scale_percent)
+            }
+        })
+        .collect();
+    format!("You have {} display{}: {}.", ds.len(), if ds.len() == 1 { "" } else { "s" }, parts.join("; "))
 }
 
 fn list_names(items: &[files::FileHitView]) -> String {

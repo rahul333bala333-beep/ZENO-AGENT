@@ -645,6 +645,78 @@ impl DesktopAdapter for WinDesktop {
     fn recycle(&self, paths: &[PathBuf]) -> Result<(), AdapterError> {
         super::win_system::recycle(paths)
     }
+
+    fn clipboard(&self) -> Result<crate::clip::Clip, AdapterError> {
+        read_clipboard()
+    }
+}
+
+/// Read CF_UNICODETEXT once. Content the copying app marked private for
+/// clipboard monitors/history (password managers) is reported, not read.
+fn read_clipboard() -> Result<crate::clip::Clip, AdapterError> {
+    use crate::clip::Clip;
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    const MAX_CHARS: usize = 1 << 20;
+    struct Closer;
+    impl Drop for Closer {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseClipboard();
+            }
+        }
+    }
+    unsafe {
+        // Another app may hold the clipboard for a moment.
+        let mut open = false;
+        for _ in 0..10 {
+            if OpenClipboard(None).is_ok() {
+                open = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        if !open {
+            return Err(AdapterError::Other("the clipboard is in use by another app".into()));
+        }
+        let _close = Closer;
+        let fmt = |name: &str| RegisterClipboardFormatW(PCWSTR(HSTRING::from(name).as_ptr()));
+        for name in ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"] {
+            let f = fmt(name);
+            if f != 0 && IsClipboardFormatAvailable(f).is_ok() {
+                return Ok(Clip::MarkedPrivate);
+            }
+        }
+        let hist = fmt("CanIncludeInClipboardHistory");
+        if hist != 0 && IsClipboardFormatAvailable(hist).is_ok() {
+            if let Ok(h) = GetClipboardData(hist) {
+                let g = HGLOBAL(h.0);
+                let p = GlobalLock(g) as *const u32;
+                let allowed = p.is_null() || GlobalSize(g) < 4 || *p != 0;
+                let _ = GlobalUnlock(g);
+                if !allowed {
+                    return Ok(Clip::MarkedPrivate);
+                }
+            }
+        }
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
+            return Ok(Clip::NoText);
+        }
+        let h = GetClipboardData(CF_UNICODETEXT).map_err(|e| AdapterError::Other(format!("clipboard read failed: {e}")))?;
+        let g = HGLOBAL(h.0);
+        let p = GlobalLock(g) as *const u16;
+        if p.is_null() {
+            return Ok(Clip::NoText);
+        }
+        let cap = (GlobalSize(g) / 2).min(MAX_CHARS);
+        let units = std::slice::from_raw_parts(p, cap);
+        let n = units.iter().position(|c| *c == 0).unwrap_or(cap);
+        let text = String::from_utf16_lossy(&units[..n]);
+        let _ = GlobalUnlock(g);
+        Ok(Clip::Text(text))
+    }
 }
 
 // Silence an unused-import warning on builds where BOOL isn't otherwise used.

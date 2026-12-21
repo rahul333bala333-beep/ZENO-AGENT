@@ -65,6 +65,17 @@ The best estimate of how new phrasings fare is the untuned held-out-2 row. The o
 
 Automated suites: **190 pass** (Rust broker 119: unit 75, workflow 17 + 17, contracts 3, language sets 7; contracts 15; desktop UI 19 + typecheck; sidecar 38); `cargo check -p zeno-desktop` clean.
 
+### Phase 3 additions in this run (displays, clipboard)
+
+| Check | Result |
+|---|---|
+| "list my monitors" (real adapter, `zeno-cli session`) | ✔ "You have 1 display: 1, the primary, 1920 x 1080 at 125 %." |
+| "read the text I just copied" with the clipboard grant (real adapter) | ✔ read once; step evidence "read 791 characters once; the text was not kept". The tester's clipboard content was not printed or inspected |
+| Without the grant | refused, clipboard not touched (workflow test) |
+| Password, one-time code, private-marked content | never spoken or shown (workflow + unit tests) |
+| "Move this to display two and maximize it" (two displays) | workflow test ✔; **live pending: one monitor here** |
+| "move this to display two" with one display | asks "I don't see display 2 …", nothing moves (workflow test) |
+
 ### Still pending (needs a person and the microphone)
 
 * **Re-test false triggers live (T02)** with the fixed build: hands-free on for 10+ minutes of normal room noise and conversation, then read "Ignored without acting" in System › Voice latency and Task history (expected: no unrequested tasks).

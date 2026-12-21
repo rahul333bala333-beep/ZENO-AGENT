@@ -14,6 +14,7 @@ pub mod actions;
 pub mod adapters;
 pub mod broker;
 pub mod cancel;
+pub mod clip;
 pub mod contracts;
 pub mod desktop_exec;
 pub mod files;

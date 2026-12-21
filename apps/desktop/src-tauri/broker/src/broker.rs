@@ -229,7 +229,7 @@ impl Broker {
 
     /// Change a grant. Only called from the trusted Permissions UI.
     /// Known connector scopes (system-wide capabilities without a window).
-    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading"];
+    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading", "clipboard"];
 
     /// Normalise a grant value: canonical folder path, bare host for sites,
     /// known connector or catalog app id. Unknown values fail closed.

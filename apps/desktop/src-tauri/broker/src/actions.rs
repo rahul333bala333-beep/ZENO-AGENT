@@ -61,6 +61,12 @@ pub enum Action {
     SaveRoutine { name: String, steps: Vec<Action> },
     ListRoutines,
     Undo,
+    /// "Read the text I just copied": once, after a sensitivity check.
+    ReadClipboard,
+    ListDisplays,
+    /// Move a window to display `display` (1 = primary; 0 = "the other
+    /// display", valid only with exactly two).
+    MoveToDisplay { target: Target, display: u32 },
 }
 
 impl Action {
@@ -119,6 +125,11 @@ impl Action {
             SaveRoutine { name, steps } => format!("Save routine \"{name}\" ({} steps)", steps.len()),
             ListRoutines => "List routines".into(),
             Undo => "Undo the last change".into(),
+            ReadClipboard => "Read the clipboard text once".into(),
+            ListDisplays => "List the displays".into(),
+            MoveToDisplay { target, display } => {
+                if *display == 0 { format!("Move {} to the other display", tgt(target)) } else { format!("Move {} to display {display}", tgt(target)) }
+            }
         }
     }
 }
@@ -187,6 +198,8 @@ rx!(WINDOW_CMD, r"^(?P<cmd>minimi[sz]e|maximi[sz]e|restore|un-?minimi[sz]e)\s+(?
 rx!(SNAP, r"^(?:snap|move|put)\s+(?P<tgt>.+?)\s+(?:to\s+|on\s+)?(?:the\s+)?(?P<dir>left|right)(?:\s+side|\s+half)?$");
 rx!(TA_SNAP, r"^(?P<tgt>.+?)\s+(?P<dir>left|right)\s+side(?:-?la|-?le)?\s+(?:vai|vaiyi|vainga|podu)$");
 rx!(PRESS, r"^(?:press|hit|push|tap)\s+(?P<keys>.+?)$");
+rx!(TO_DISPLAY, r"^(?:move|put|send|throw|take|drag)\s+(?P<tgt>.+?)\s+(?:over\s+)?(?:to|onto|on|into)\s+(?:the\s+|my\s+)?(?:(?:display|monitor|screen)\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|other|next|primary|main)\s+(?:display|monitor|screen))$");
+rx!(TA_TO_DISPLAY, r"^(?P<tgt>idha|idhai|ithai|ithu|idhu|atha|adha|adhai|athu)\s+(?:(?:display|monitor|screen)\s+(?P<n>[\w]+)|(?P<ord>second|other|first|rendaavathu|rendavathu)\s+(?:display|monitor|screen))(?:-?ku|-?kku|-?la)?\s+(?:move\s+pannu|anuppu|maathu|podu|vai)$");
 rx!(TYPE_FIELD, r"(?s)^(?:type|enter|write|search\s+for|find)\s+(?P<text>.+)$");
 rx!(CLICK, r"^(?:click|press|select|choose|tap|activate|open)\s+(?:on\s+)?(?:the\s+)?(?P<name>.+?)(?:\s+(?:button|link|tab|menu|option|item))$");
 rx!(CLICK_PLAIN, r"^(?:click|tap)\s+(?:on\s+)?(?:the\s+)?(?P<name>.+?)$");
@@ -308,6 +321,8 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["system status", "how is my pc", "how's my pc doing", "pc status", "show system status", "check my system", "cpu usage", "memory usage", "ram usage", "gpu usage", "disk space", "how much disk space do i have", "how much free space", "battery level", "how much battery"], SystemStatus { deep: false }),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
+        (&["read the text i just copied", "read what i copied", "read what i just copied", "read my clipboard", "read the clipboard", "what's in my clipboard", "what is in my clipboard", "what's on my clipboard", "what's on the clipboard", "what did i copy", "what did i just copy", "clipboard-la enna irukku", "clipboard la enna irukku", "copy pannadhu enna"], ReadClipboard),
+        (&["list displays", "list my displays", "list monitors", "list my monitors", "what displays do i have", "which displays do i have", "how many monitors do i have", "how many displays do i have", "show monitor names", "show display names", "what monitors do i have"], ListDisplays),
         (&["undo", "undo that", "undo the last change", "revert that", "put it back", "change it back"], Undo),
         (&["scroll down", "page down please"], Scroll { dir: ScrollDir::Down, pages: 1 }),
         (&["scroll up"], Scroll { dir: ScrollDir::Up, pages: 1 }),
@@ -335,6 +350,20 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
     if let Some(c) = SNAP.captures(n).or_else(|| TA_SNAP.captures(n)) {
         if let Some(t) = target_of(&c["tgt"]) {
             return Some(Snap { target: t, left: &c["dir"] == "left" });
+        }
+    }
+    if let Some(c) = TO_DISPLAY.captures(n).or_else(|| TA_TO_DISPLAY.captures(n)) {
+        let display = match (c.name("n"), c.name("ord").map(|m| m.as_str())) {
+            (Some(m), _) => number(m.as_str()).filter(|d| (1..=8).contains(d)),
+            (None, Some("first" | "primary" | "main")) => Some(1),
+            (None, Some("second" | "rendaavathu" | "rendavathu")) => Some(2),
+            (None, Some("third")) => Some(3),
+            (None, Some("fourth")) => Some(4),
+            (None, Some("other" | "next")) => Some(0),
+            _ => None,
+        };
+        if let (Some(t), Some(d)) = (target_of(&c["tgt"]), display) {
+            return Some(MoveToDisplay { target: t, display: d });
         }
     }
     if let Some(c) = WINDOW_CMD.captures(n) {
@@ -633,6 +662,19 @@ mod tests {
             vec![SaveRoutine { name: "work mode".into(), steps: vec![OpenApp { app: "notepad".into() }, OpenApp { app: "calculator".into() }, OpenApp { app: "edge".into() }] }]
         );
         assert_eq!(p("start work mode"), vec![RunRoutine { name: "work mode".into() }]);
+    }
+
+    #[test]
+    fn displays_and_clipboard() {
+        assert_eq!(p("Move this to display two and maximize it"), vec![MoveToDisplay { target: Target::This, display: 2 }, Window { target: Target::It, cmd: ShowCmd::Maximize }]);
+        assert_eq!(p("put it on the second monitor")[0], MoveToDisplay { target: Target::It, display: 2 });
+        assert_eq!(p("move calculator to the other screen")[0], MoveToDisplay { target: Target::App("calculator".into()), display: 0 });
+        assert_eq!(p("move this to the primary display")[0], MoveToDisplay { target: Target::This, display: 1 });
+        assert_eq!(p("idha display two-ku move pannu")[0], MoveToDisplay { target: Target::This, display: 2 });
+        assert!(parse_steps("move this to display ninety").is_none(), "no such display is not guessed");
+        assert_eq!(p("Read the text I just copied"), vec![ReadClipboard]);
+        assert_eq!(p("what's on my clipboard?"), vec![ReadClipboard]);
+        assert_eq!(p("How many monitors do I have?"), vec![ListDisplays]);
     }
 
     #[test]

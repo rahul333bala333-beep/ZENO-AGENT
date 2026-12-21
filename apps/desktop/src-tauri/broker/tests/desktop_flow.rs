@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zeno_broker::adapters::desktop::*;
-use zeno_broker::adapters::{AdapterError, DocumentState, Identity, InsertMethod, NotepadAdapter, Rect, WindowAdapter};
+use zeno_broker::adapters::{AdapterError, DisplayInfo, DocumentState, Identity, InsertMethod, NotepadAdapter, Rect, WindowAdapter};
+use zeno_broker::clip::Clip;
 use zeno_broker::cancel::CancelToken;
 use zeno_broker::contracts::Source;
 use zeno_broker::{Broker, BrokerConfig, BrokerEvent};
@@ -31,6 +32,9 @@ struct Fake {
     next_hwnd: Mutex<isize>,
     field: Mutex<String>,
     controls: Mutex<Vec<Control>>,
+    clip: Mutex<Option<Clip>>,
+    displays: Mutex<Vec<DisplayInfo>>,
+    on_display: Mutex<usize>,
 }
 
 impl Fake {
@@ -56,6 +60,10 @@ impl Fake {
 }
 
 impl DesktopAdapter for Fake {
+    fn clipboard(&self) -> Result<Clip, AdapterError> {
+        self.log("clipboard".into());
+        Ok(self.clip.lock().clone().unwrap_or(Clip::NoText))
+    }
     fn windows_of(&self, app: &AppSpec) -> Vec<WinInfo> {
         self.windows.lock().iter().filter(|w| w.identity.app == app.id).cloned().collect()
     }
@@ -233,6 +241,27 @@ impl WindowAdapter for WinFromFake {
     fn set_bounds(&self, id: &Identity, r: &Rect) -> Result<Rect, AdapterError> {
         self.0.set_bounds(id, r)
     }
+    fn displays(&self) -> Vec<DisplayInfo> {
+        self.0.displays.lock().clone()
+    }
+    fn display_of(&self, id: &Identity) -> Option<usize> {
+        self.0.is_alive(id).then(|| *self.0.on_display.lock())
+    }
+    fn move_to_display(&self, id: &Identity, d: &DisplayInfo, _: &CancelToken) -> Result<(Rect, Rect), AdapterError> {
+        let before = self.0.bounds.lock().clone();
+        let w = (before.right - before.left).min(d.work.right - d.work.left);
+        let h = (before.bottom - before.top).min(d.work.bottom - d.work.top);
+        let after = Rect { left: d.work.left, top: d.work.top, right: d.work.left + w, bottom: d.work.top + h };
+        *self.0.bounds.lock() = after.clone();
+        *self.0.on_display.lock() = d.index;
+        self.0.log(format!("to_display {} {}", id.app, d.index));
+        Ok((before, after))
+    }
+}
+
+fn display(index: usize, primary: bool, left: i32, w: i32, h: i32, scale: u32) -> DisplayInfo {
+    let r = Rect { left, top: 0, right: left + w, bottom: h };
+    DisplayInfo { index, name: format!("DISPLAY{index}"), primary, bounds: r.clone(), work: Rect { bottom: h - 48, ..r }, scale_percent: scale }
 }
 
 struct Rig {
@@ -550,4 +579,87 @@ fn web_open_needs_site_and_browser_grants() {
     let o = r.b.handle("open github.com", Source::Voice);
     assert_eq!(o.label, Some("Verified"), "{}", o.reply);
     assert!(r.d.calls.lock().iter().any(|c| c.contains("https://github.com")));
+}
+
+
+#[test]
+fn move_to_display_two_then_maximize_and_undo() {
+    let r = rig(&[("app", "notepad")]);
+    *r.d.displays.lock() = vec![display(1, true, 0, 1920, 1080, 125), display(2, false, 1920, 2560, 1440, 100)];
+    *r.d.on_display.lock() = 1;
+    r.d.add(win(10, 100, "notepad", "a - Notepad"), true);
+    let o = r.b.handle("Move this to display two and maximize it", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.starts_with("Moved Notepad to display 2."), "{}", o.reply);
+    assert_eq!(r.d.called("to_display notepad 2"), 1);
+    assert_eq!(*r.d.on_display.lock(), 2);
+    let b = r.d.bounds.lock().clone();
+    assert!(b.left >= 1920, "window must be inside display 2: {b:?}");
+    let steps = r.b.task_steps(&r.b.list_tasks(1)[0].id);
+    assert_eq!(steps[0].tool, "window.to_display");
+    // "the other display" with two displays goes back to 1.
+    let o = r.b.handle("move it to the other screen", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(*r.d.on_display.lock(), 1);
+    let o = r.b.handle("list my monitors", Source::Typed);
+    assert!(o.reply.starts_with("You have 2 displays: 1, the primary, 1920 x 1080 at 125 %; 2, 2560 x 1440 at 100 %, to the right."), "{}", o.reply);
+}
+
+#[test]
+fn missing_display_asks_and_moves_nothing() {
+    let r = rig(&[("app", "notepad")]);
+    *r.d.displays.lock() = vec![display(1, true, 0, 1920, 1080, 125)];
+    *r.d.on_display.lock() = 1;
+    r.d.add(win(10, 100, "notepad", "a - Notepad"), true);
+    let o = r.b.handle("move this to display two", Source::Voice);
+    assert_eq!(o.kind, zeno_broker::broker::ReplyKind::Clarify, "{}", o.reply);
+    assert!(o.reply.starts_with("I don't see display 2. You have 1 display"), "{}", o.reply);
+    assert_eq!(r.d.called("to_display"), 0);
+    // "the other display" needs exactly two.
+    let o = r.b.handle("move this to the other monitor", Source::Voice);
+    assert!(o.reply.starts_with("Which display?"), "{}", o.reply);
+    assert_eq!(r.d.called("to_display"), 0);
+}
+
+#[test]
+fn clipboard_needs_its_grant_and_is_never_kept() {
+    let r = rig(&[]);
+    *r.d.clip.lock() = Some(Clip::Text("check the booking screen".into()));
+    let o = r.b.handle("Read the text I just copied", Source::Voice);
+    assert!(o.reply.contains("not in your grants"), "{}", o.reply);
+    assert_eq!(r.d.called("clipboard"), 0);
+
+    let r = rig(&[("connector", "clipboard")]);
+    *r.d.clip.lock() = Some(Clip::Text("check the booking screen".into()));
+    let o = r.b.handle("Read the text I just copied", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    let said: Vec<String> = r.ev.lock().iter().filter_map(|e| match e {
+        BrokerEvent::Reply { text, .. } => Some(text.clone()),
+        _ => None,
+    }).collect();
+    assert!(said.iter().any(|t| t == "Your clipboard says: \u{201C}check the booking screen\u{201D}"), "{said:?}");
+    // Not in the outcome, the task history or the step evidence.
+    let task = &r.b.list_tasks(1)[0];
+    assert!(!o.reply.contains("booking"));
+    assert!(!task.result_text.clone().unwrap_or_default().contains("booking"));
+    let steps = r.b.task_steps(&task.id);
+    assert_eq!(steps[0].tool, "clipboard.read");
+    assert!(steps.iter().all(|s| !s.evidence.clone().unwrap_or_default().contains("booking")));
+
+    // Secrets and private-marked content are never spoken or shown.
+    for (clip, must_not) in [(Clip::Text("Tr0ub4dor&3".into()), "Tr0ub4dor&3"), (Clip::Text("482913".into()), "482913"), (Clip::MarkedPrivate, "")] {
+        *r.d.clip.lock() = Some(clip);
+        r.ev.lock().clear();
+        let o = r.b.handle("what's on my clipboard", Source::Voice);
+        assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+        let said: Vec<String> = r.ev.lock().iter().filter_map(|e| match e {
+            BrokerEvent::Reply { text, .. } => Some(text.clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("won't read"), "{said:?}");
+        if !must_not.is_empty() {
+            assert!(!said[0].contains(must_not));
+        }
+    }
 }

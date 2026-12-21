@@ -310,6 +310,10 @@ pub trait DesktopAdapter: Send + Sync {
     fn open_path(&self, path: &std::path::Path) -> Result<Option<WinInfo>, AdapterError>;
     /// Move files to the Recycle Bin (undoable by the user from the bin).
     fn recycle(&self, paths: &[PathBuf]) -> Result<(), AdapterError>;
+    /// Read the clipboard's text once (never cached).
+    fn clipboard(&self) -> Result<crate::clip::Clip, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
 }
 
 /// Refuses everything (non-Windows builds and tests that don't need it).

@@ -99,6 +99,7 @@ impl Policy {
                     "display" => "Brightness control".to_string(),
                     "system" => "System diagnostics".to_string(),
                     "screen_reading" => "Screen reading (OCR)".to_string(),
+                    "clipboard" => "Clipboard reading".to_string(),
                     other => format!("The {other} connector"),
                 },
                 Scope::Local => "ZENO".to_string(),

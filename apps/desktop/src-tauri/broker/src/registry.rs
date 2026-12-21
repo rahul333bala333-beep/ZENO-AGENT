@@ -87,6 +87,7 @@ pub enum Effect {
     RecyclesFiles,
     OpensWebPage,
     SavesRoutine,
+    ReadsClipboard,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -361,6 +362,12 @@ fn desktop_tools() -> Vec<ToolSpec> {
           "win32: an approved browser window comes forward with a changed title; the address itself is not read", None),
         t("project.open", vec![a("project", 64, true), a("folder", 260, true), e("app", vec!["vscode", "antigravity", "explorer"])], TargetResolver::CreatesTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![LaunchesProcess, CreatesWindow],
           "win32: a new editor window appears whose title names the project folder", None),
+        t("clipboard.read", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("clipboard".into()), vec![ReadsClipboard],
+          "win32: CF_UNICODETEXT read once; content the copying app marked private is not read; secrets are not spoken; nothing is kept", None),
+        t("display.list", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
+          "win32: EnumDisplayMonitors / GetMonitorInfo / GetDpiForMonitor", None),
+        t("window.to_display", vec![a("display", 2, true)], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![MovesWindow],
+          "win32: MonitorFromWindow is the requested display and the DWM frame lies inside its work area", Some("restore previous window bounds if the window has not moved since")),
         t("job.stop", vec![a("job", 64, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
           "win32: the process tree ZENO started has exited", None),
         t("routine.save", vec![a("name", 64, true), a("steps", 4000, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Local, vec![SavesRoutine],

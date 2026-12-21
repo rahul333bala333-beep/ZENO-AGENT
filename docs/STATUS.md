@@ -4,7 +4,7 @@ Last updated: 2026-12-21 · Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB R
 
 Legend: **Done** = implemented and verified as stated · **Done (code)** = implemented and tested automatically, not yet run live · **Partial** = some checks pending · **Pending** = not implemented · **Needs you** = requires a person (microphone, bilingual reviewer).
 
-Automated suites: **190 tests pass** (Rust 119, contracts 15, desktop 19, sidecar 38). See `docs/test-report.md`, which also holds the live microphone session analysis of 2026-12-21.
+Automated suites: **198 tests pass** (Rust 126, contracts 15, desktop 19, sidecar 38). See `docs/test-report.md`, which also holds the live microphone session analysis of 2026-12-21.
 
 ## Phase 1 · Voice performance
 
@@ -39,6 +39,8 @@ Automated suites: **190 tests pass** (Rust 119, contracts 15, desktop 19, sideca
 | Capability | State | Evidence |
 |---|---|---|
 | App launch / switch / window management | Done | Live: Calculator open & switch, snap + undo, minimize/restore |
+| Displays ("Move this to display two and maximize it") | Partial | Live: display list (1 display, 125 % scaling). Missing display is asked about (test); two-display move with bounds/monitor verification and undo: workflow test only, **live needs a second monitor** |
+| Clipboard ("Read the text I just copied") | Done | Live: read once, evidence holds only the character count. Private-marked content, passwords, codes, cards and keys are never read out (tests). Needs the "Clipboard reading" grant |
 | Mouse (by control name), keyboard (allow-list), scrolling | Partial | Live: Calculator buttons via UIA, Esc cleared the display. Scrolling and typing into fields: workflow tests only. Coordinate clicking, number overlays and the grid are **not implemented** |
 | Screen understanding (UIA + OCR) | Done | Live: Calculator "Display is 12"; OCR read "12". OCR uses the window's own pixels after a grant, not the Windows capture picker |
 | Files and folders | Partial | Live: search, refine, create + undo, rename review raised and expired with no change. Move/recycle with approval: workflow tests (real temp folders) |
@@ -68,7 +70,7 @@ Automated suites: **190 tests pass** (Rust 119, contracts 15, desktop 19, sideca
 ## Remaining dependencies and unverified features
 
 * **Needs you:** real-microphone latency (System › Voice latency › Copy report), wake-word false-trigger test (T02), Tamil and Tanglish speech with a bilingual reviewer (T03), pressing Ctrl+Alt+Q during a live task, approving a review in the panel live (rename/move/recycle/npm script), media play/pause with a real player, brightness change.
-* **Not implemented:** Piper voice, schedules, file/download watchers, rule-based alerts (battery, disk, app not responding), Playwright web automation, coordinate clicks / number overlays / grid, Bluetooth/Wi-Fi/power profiles, the Windows capture picker for OCR, installer packaging of the sidecar (Stage 5), signing.
+* **Not implemented:** numbered on-screen targets ("Show numbers. Choose twelve.") and the restricted grid, Piper voice, schedules, file/download watchers, rule-based alerts (battery, disk, app not responding), Playwright web automation, coordinate clicks / number overlays / grid, Bluetooth/Wi-Fi/power profiles, the Windows capture picker for OCR, installer packaging of the sidecar (Stage 5), signing.
 * VS Code is not installed on this PC; the Antigravity editor was used for the live project test.
 * Not releasable. Do not distribute.
 
