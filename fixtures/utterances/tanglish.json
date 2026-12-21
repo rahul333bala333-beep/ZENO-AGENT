@@ -1,0 +1,235 @@
+{
+ "language": "ta-en",
+ "note": "Tanglish (romanised Tamil-English) paraphrase set. Needs a bilingual reviewer before a T03 pass is claimed.",
+ "items": [
+  {
+   "u": "Calculator open pannu",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Calculator-a open pannunga",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Calculator konjam open pannunga",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Zeno, calculator open panni vidu",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Calculator open panna mudiyuma",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Calculator thorakkanum",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "please calculator open pannu da",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Notepad open pannu",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Notepad-a thiranga",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Zeno, Notepad open pannu",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Notepad-a open pannunga",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "notepad open panni Stayzy review type pannu",
+   "kind": "notepad_type",
+   "group": "type in a new note",
+   "text": "Stayzy review"
+  },
+  {
+   "u": "volume kammi pannu",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "volume konjam kammi pannunga",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "sound ah korainga",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "volume korai",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "volume koottu",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "volume increase pannunga",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "sound jaasthi pannu",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "volume enna",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "volume evvalavu",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "ippo enna task running-la irukku",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "enna velai nadakkudhu",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "nee enna panra",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "ippo enna pannitu irukka",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "Idha left side-la vai",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "idha left side-la vainga",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Idha konjam left side-la vainga",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Idhu right side-la podu",
+   "kind": "window_move",
+   "group": "snap right",
+   "direction": "right"
+  },
+  {
+   "u": "Zeno stop",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "nirutthu",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "stop pannu",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "en pc slow-a irukku",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "pc romba slow-a irukku",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "file explorer open pannu",
+   "kind": "desktop",
+   "group": "open file explorer",
+   "action": "open_app",
+   "action_app": "explorer"
+  },
+  {
+   "u": "notepad-ku po",
+   "kind": "desktop",
+   "group": "switch app",
+   "action": "switch_app",
+   "action_app": "notepad"
+  },
+  {
+   "u": "paatu nirutthu",
+   "kind": "desktop",
+   "group": "media pause",
+   "action": "media"
+  }
+ ]
+}

@@ -3,13 +3,18 @@
   Runs every automated (portable) test suite. Interactive desktop checks are
   separate: see scripts\run-t01.ps1 and docs\test-report.md.
 #>
-$ErrorActionPreference = "Stop"
+# "Continue": in Windows PowerShell 5.1, "Stop" turns a native tool's stderr
+# progress lines (cargo's "Compiling ...") into terminating errors. Failures
+# are counted from exit codes instead.
+$ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $fail = 0
 
 Write-Host "== Rust broker (unit, workflow with test doubles, contract fixtures)"
 Push-Location (Join-Path $root "apps\desktop\src-tauri")
-cargo test -p zeno-broker; if ($LASTEXITCODE) { $fail++ }
+cargo test -p zeno-broker 2>&1 | Out-Host; if ($LASTEXITCODE) { $fail++ }
+Write-Host "== Desktop shell (Rust compile check; the exe may be running)"
+cargo check -p zeno-desktop 2>&1 | Out-Host; if ($LASTEXITCODE) { $fail++ }
 Pop-Location
 
 Write-Host "== Contracts (JSON Schema fixtures)"

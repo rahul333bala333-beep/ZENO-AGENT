@@ -3,7 +3,7 @@ import type { AppStatus, ToolSpecView } from "@zeno/contracts";
 import { Badge, Card, SectionTitle } from "@/components/ui/primitives";
 import { zeno } from "@/lib/zeno";
 import { localVoices } from "@/lib/speech";
-import { all as allLatency, clear as clearLatency, onLatency, reportText, summarize } from "@/lib/latency";
+import { all as allLatency, clear as clearLatency, ignoredCounts, onLatency, reportText, summarize } from "@/lib/latency";
 
 function LatencyCard() {
   const [, setN] = useState(0);
@@ -58,7 +58,13 @@ function LatencyCard() {
           </tbody>
         </table>
       )}
-      <p className="mt-2 text-xs text-muted">Only timings are kept, in memory. No audio or text.</p>
+      <p className="mt-2 text-sm text-muted">
+        Ignored without acting:{" "}
+        {Object.entries(ignoredCounts())
+          .map(([k, v]) => `${k} ${v}`)
+          .join(" · ") || "none"}
+      </p>
+      <p className="mt-1 text-xs text-muted">Only timings and counts are kept, in memory. No audio or text.</p>
     </Card>
   );
 }

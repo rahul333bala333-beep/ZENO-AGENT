@@ -154,6 +154,15 @@ export class EndpointDetector {
   }
 }
 
+/** Shortest voiced span sent to the speech engine. A bare "stop" is about
+ * 300-400 ms; clicks, door knocks and coughs are shorter and only make
+ * Whisper invent text. */
+export const MIN_UTTERANCE_MS = 200;
+
+export function tooShort(speechStartAt: number, speechEndAt: number, minMs = MIN_UTTERANCE_MS): boolean {
+  return speechEndAt - speechStartAt < minMs;
+}
+
 /** Latency statistics for the System view and the test report. */
 export function percentile(xs: number[], p: number): number | null {
   if (!xs.length) return null;

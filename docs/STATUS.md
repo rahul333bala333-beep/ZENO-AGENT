@@ -4,7 +4,7 @@ Last updated: 2026-12-21 · Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB R
 
 Legend: **Done** = implemented and verified as stated · **Done (code)** = implemented and tested automatically, not yet run live · **Partial** = some checks pending · **Pending** = not implemented · **Needs you** = requires a person (microphone, bilingual reviewer).
 
-Automated suites: **168 tests pass** (Rust 109, contracts 15, desktop 17, sidecar 27). See `docs/test-report.md`.
+Automated suites: **190 tests pass** (Rust 119, contracts 15, desktop 19, sidecar 38). See `docs/test-report.md`, which also holds the live microphone session analysis of 2026-12-21.
 
 ## Phase 1 · Voice performance
 
@@ -19,16 +19,17 @@ Automated suites: **168 tests pass** (Rust 109, contracts 15, desktop 17, sideca
 | Acknowledgement and transcription latency measured separately | Done (code) | System › Voice latency (median/p95, copy report). Pipe measurement: speech end → transcript median 1010 / p95 1088 ms incl. the 650 ms end-of-speech wait (target ack p95 < 1.5 s: **met on GPU in the pipe test; not yet measured with a real microphone**; not met on CPU) |
 | Numbers, times, proper names | Partial | numbers stay as spoken words in literal text; spoken numbers converted only for command slots (volume, pages, results); project names and a vocabulary setting bias Whisper and are fuzzy-matched ("Stazy" → Stayzy). Real-speech accuracy: Needs you |
 | Literal dictation | Done (code) | "Start dictation" … "Zeno, end dictation"; verified append; refuses if the note was edited |
+| Speech quality gate (no command from noise) | Done | live session: Notepad opened unasked because Whisper echoed its command prompt on noise (40/40 noise clips). Prompt removed; segments rejected on no-speech probability / log-probability: 0/80 noise clips pass, 0/20 spoken commands rejected, WER unchanged 1.0 %. Real Tamil speech through the gate: Needs you |
 | Tamil accuracy kept | Partial | `small` multilingual model kept on both devices; no Tamil voice on this PC to synthesize; Needs you (bilingual reviewer, T03) |
 
 ## Phase 2 · Hands-free assistant
 
 | Capability | State | Evidence |
 |---|---|---|
-| Optional "Hey Zeno" wake word | Done (code), experimental | segments must start with the wake word (`split_wake`, 8 tests); wake-mode decoding has no "Zeno" prompt bias. **False-trigger test (T02): Needs you.** Observed during this session: hands-free voice tasks in Task history (Notepad opened, an ungranted Calculator refused) and a stray "Zeno, open." that ran nothing |
+| Optional "Hey Zeno" wake word | Done (code), experimental | segments must start with the wake word (`split_wake`, 8 tests). Live session: 9 of 13 voice tasks were "open a new note", most within seconds of another command: false triggers from prompt echo on noise (fixed, see Phase 1). Ignored segments are now counted by reason in System › Voice latency. **Re-test T02 with the fixed build: Needs you** |
 | No repeated mic clicks | Done (code) | push-to-talk ends automatically; hands-free keeps listening; 8 s follow-up window with countdown |
 | Continuous follow-ups | Done (code) | follow-up window + "it/that" (last verified window, 2 min) |
-| English, Tamil, Tanglish | Partial | parser: English, Tanglish and Tamil-script commands (tests); speech: Needs you |
+| English, Tamil, Tanglish | Partial | parser 1.1: paraphrases, Tanglish verb forms, Tamil-script loanwords, status questions. Checked per language: held-out phrasings (untuned) EN 70 %, Tanglish 80 %, Tamil script 100 %, never acted on 20/20 non-commands; the 2 live Tamil transcripts now understood. Speech per language on the real microphone: Needs you |
 | Natural spoken replies | Partial | concise/conversational phrasing, preferred name used sparingly, local Windows voices only. **Piper voice not installed** (only David/Zira/Mark on this PC) |
 | Interrupt ZENO while speaking | Done (code) | speech is silenced by push-to-talk speech, a wake word, "quiet"/"stop" (bare words accepted only while ZENO speaks or works); own voice ignored |
 | Independent emergency stops | Done | Esc, Stop button, overlay Stop, tray Stop, Ctrl+Alt+Q, "Zeno, stop". Fixed: the global shortcut did not close the mic or silence speech. Pressing the shortcut during a live task: Needs you |

@@ -1006,6 +1006,10 @@ impl Broker {
         });
         if r1.status != StepStatus::Verified {
             let (state, msg) = match r1.status {
+                // Say what actually happened: a stop before dispatch opened nothing.
+                StepStatus::Cancelled if r1.observation.contains("before the action was dispatched") => {
+                    (TaskState::Cancelled, "Cancelled. Nothing was opened or typed.".to_string())
+                }
                 StepStatus::Cancelled => (TaskState::Cancelled, "Cancelled. A Notepad window may have opened; nothing was typed.".to_string()),
                 StepStatus::HandedBack => (TaskState::Unverified, format!("I opened Notepad but {}. Nothing was typed.", r1.observation)),
                 _ => (TaskState::Failed, format!("I couldn't get a fresh, empty note: {}. Nothing was typed.", r1.observation)),

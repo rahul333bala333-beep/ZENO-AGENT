@@ -45,6 +45,13 @@ pub struct Transcript {
     pub round_trip_ms: u64,
     pub audio_ms: u64,
     pub device: String,
+    /// Whisper's no-speech probability (highest over the segments).
+    pub no_speech_prob: f64,
+    /// Lowest average token log-probability over the segments.
+    pub avg_logprob: f64,
+    /// Set by the engine's quality gate ("no speech", "unclear"): the text
+    /// is not trusted and must never run as a command.
+    pub rejected: Option<String>,
 }
 
 #[derive(Default)]
@@ -273,6 +280,9 @@ impl Sidecar {
             round_trip_ms: t0.elapsed().as_millis() as u64,
             audio_ms: tm["audio_ms"].as_u64().unwrap_or(0),
             device: tm["device"].as_str().unwrap_or("").to_string(),
+            no_speech_prob: tm["no_speech_prob"].as_f64().unwrap_or(0.0),
+            avg_logprob: tm["avg_logprob"].as_f64().unwrap_or(0.0),
+            rejected: tm["rejected"].as_str().map(str::to_string),
         })
     }
 

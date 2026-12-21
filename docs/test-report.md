@@ -1,5 +1,77 @@
 # Test report: build 0.1.0-dev (unsigned, not released)
 
+## Live microphone session analysis and fixes (2026-12-21, parser 1.1.0)
+
+Sources: Task history (`zeno.db`, read from a copy), the running app's System › Voice latency, and its conversation view. ZENO stores no transcripts by design; the view shows only the last 4 entries, so **only 2 of the 25 transcripts in this session could be read**. Laptop microphone, hands-free on, GPU cuda/float16.
+
+### What the session shows
+
+| Measure | Result |
+|---|---|
+| Utterances transcribed (latency record) | 25 |
+| Speech end → acknowledgement | median 673 ms, **p95 923 ms** (target p95 < 1.5 s: met) |
+| Speech end → transcript / end-of-speech wait / decode | median 669 / 660 / 228 ms, p95 914 / 670 / 284 ms |
+| Voice tasks in Task history (13) | 11 verified, 1 refused correctly (Calculator not granted), 1 cancelled before dispatch. 0 adapter failures, 0 unverified |
+| "Open a new note" voice tasks | **9 of 13**; 6 started 3–20 s after another voice task (inside the follow-up window or a wake), e.g. Calculator opened 01:29:15, Notepad 01:29:20 |
+| Readable transcripts | 2 of 2 Tamil utterances not understood ("I can't do that yet"): இப்போ என்ன தாஸ்க்கு ரண்டில் இருக்கிறது? and இப்போ என்ன தாஸ்பியிரண்ணில் இருக்கிறது. (Tanglish "what task is running now", English loanwords written in Tamil script) |
+| Remaining 23 transcripts | **Pending**: not recorded, accuracy unknown |
+
+### Defects found and fixed
+
+| # | Defect | Root cause (verified) | Fix |
+|---|---|---|---|
+| 1 | **False triggers: Notepad opened without being asked** | Command-mode decoding used the prompt "Zeno, open Notepad and type meeting at four. Zeno, stop.". Whisper echoes it on non-speech audio: on the GPU model, **40/40 noise clips** (white/pink noise, breath, clicks, hum, −50 to −20 dBFS) decoded to "Zeno, open Notepad" (35) or "Zeno, stop." (5). In wake mode 6/20 decoded to "Zeno", which opens a 7 s command window. No confidence check existed | Prompt removed (hotwords kept: same 1.0 % WER, "Zeno" spelled right). Engine quality gate on Whisper's no-speech probability, log-probability and compression ratio (noise 0.68–0.89 vs speech 0.01–0.04); rejected segments never run (`ignored: "no speech" / "unclear"`). Client drops voiced spans < 200 ms (clicks, knocks) |
+| 2 | Tamil/Tanglish status question not understood | No status intent beyond "what is still running"; Tamil-script loanwords (தாஸ்க் = task) unknown to the parser | Status questions in English, Tanglish and Tamil script (phonetic, read-only) |
+| 3 | Same intention, different sentence structure, not understood | Whole-sentence patterns only | `nlu.rs`: filler/politeness stripping, Tanglish verb forms, Tamil-script lexicon + transliteration, slot-based recognition for low-risk intents. Safety rules: negations never rewritten; text-carrying actions only from start-of-utterance rewrites; questions, narration, quotes and ZENO's own replies never act |
+| 4 | Cancel reply said "A Notepad window may have opened" when the stop came before dispatch | Fixed message for every cancel | "Cancelled. Nothing was opened or typed." when nothing was dispatched |
+| 5 | `scripts\test-all.ps1` aborted on Windows PowerShell 5.1 | `$ErrorActionPreference = "Stop"` treats cargo's stderr progress as an error | Exit codes decide; also compiles the desktop shell |
+| 6 | False triggers could not be measured without logging speech | — | System › Voice latency counts ignored segments by reason only (no text) |
+
+Interruption: the only stop in the record (01:31:41) cancelled the task before dispatch, as designed; its reply text was wrong (fixed, #4). No other interruption evidence exists in the record; **live barge-in and Ctrl+Alt+Q during a task remain pending**.
+
+### Verification after the fixes
+
+Speech engine, real model on the GPU (`transcribe_samples`, same clips as the diagnosis):
+
+| Check | Before | After |
+|---|---|---|
+| Non-speech clips that produced runnable text (40 clips × command + wake mode) | 40/40 command, 6/20 wake | **0/80** |
+| Spoken commands wrongly rejected (20 synthesized English commands) | — | **0/20** |
+| English WER, same 20 commands | 1.0 % | 1.0 % |
+| GPU decode median | 228 ms (live) | 239 ms (synthesized clips) |
+
+Parser, each language checked independently (`cargo test --test utterance_sets -- --nocapture`). "Before" = parser 1.0.0 at commit 35c303b on the same fixtures:
+
+| Set | Items | Before | After |
+|---|---|---|---|
+| English T03 set (`en.json`) | 30 | 30 (100 %) | 30 (100 %) |
+| English paraphrases (`en.paraphrase.json`, 13 intentions) | 70 | 19 (27.1 %) | 70 (100 %) |
+| Tanglish T03 set (`ta-en.json`) | 6 | 6 (100 %) | 6 (100 %) |
+| Tanglish paraphrases (`tanglish.json`) | 37 | 18 (48.6 %) | 37 (100 %) |
+| Tamil script (`ta.json`; 2 live transcripts, 16 constructed) | 18 | 6 (33.3 %); live 0/2 | 18 (100 %); live 2/2 |
+| Must not act (`no-command.json`: hallucinations, ZENO's own replies, negations) | 53 | 52 (98.1 %) | 53 (100 %) |
+
+The sets above were written alongside the fixes, so they overstate generalisation. Two held-out sets measure it:
+
+| Held-out set | English | Tanglish | Tamil script | Must not act |
+|---|---|---|---|---|
+| `heldout.json`, parser 1.0.0 | 1/20 (5 %) | 0/10 | 0/8 | 10/10 |
+| `heldout.json`, first 1.1 draft (**measured before tuning**) | 10/20 (50 %) | 8/10 (80 %) | 8/8 | 10/10 |
+| `heldout2.json`, parser 1.0.0 | 3/20 (15 %) | 1/10 (10 %) | 0/8 | 10/10 |
+| `heldout2.json`, parser 1.1 (**measured before tuning**) | **14/20 (70 %)** | **8/10 (80 %)** | **8/8 (100 %)** | **10/10** |
+| Both, after tuning on their misses (no longer held out) | 39/40 | 20/20 | 16/16 | 20/20 |
+
+The best estimate of how new phrasings fare is the untuned held-out-2 row. The one remaining miss ("bring up calculator") is by design: "bring up" switches to an open window and asks before launching.
+
+Automated suites: **190 pass** (Rust broker 119: unit 75, workflow 17 + 17, contracts 3, language sets 7; contracts 15; desktop UI 19 + typecheck; sidecar 38); `cargo check -p zeno-desktop` clean.
+
+### Still pending (needs a person and the microphone)
+
+* **Re-test false triggers live (T02)** with the fixed build: hands-free on for 10+ minutes of normal room noise and conversation, then read "Ignored without acting" in System › Voice latency and Task history (expected: no unrequested tasks).
+* The quality gate thresholds were measured on synthesized English and generated noise. **Real Tamil and Tanglish speech through the gate is unverified**; if genuine speech is rejected ("I didn't catch that"), set `ZENO_NO_SPEECH_REJECT` higher (default 0.6) and report it.
+* Speech accuracy for English, Tamil and Tanglish on the real microphone (T03, bilingual reviewer); the 16 constructed Tamil-script transcripts must be confirmed against real Whisper output.
+* Barge-in while ZENO speaks, and Ctrl+Alt+Q during a live task.
+
 ## Run of 2026-12-21 (commits 0b83ad7, c0c8568 and the Phase 3 UI commit)
 
 * OS: Windows 11 Home Single Language 22631 x64 · i5-12500H, 7.7 GB RAM · NVIDIA RTX 3050 Laptop GPU (4 GB, driver 621.14)
@@ -50,6 +122,17 @@
 | Open the Stayzy fixture in Antigravity | ✔ title "stayzy - Antigravity IDE" |
 | Overlay window | ✔ 414×126, visible, topmost, WS_EX_NOACTIVATE, tool window, not foreground |
 | Desktop app with hands-free on (tester's microphone) | Observed in Task history: two voice "open a new note" tasks verified, a voice "Open Calculator" refused (not granted), a "Zeno, open." that ran nothing. Transcript accuracy and latency of these were **not** recorded |
+
+### Real microphone, batch R0 (hands-free use during the session, before the scripted checks)
+
+Laptop microphone, hands-free on, GPU cuda/float16, read from System › Voice latency (11 utterances; the commands themselves were not logged by ZENO, by design):
+
+| Measure | Median | p95 |
+|---|---|---|
+| Speech end → acknowledgement | 750 ms | **1212 ms** (target p95 < 1.5 s: met) |
+| Speech end → transcript | 749 ms | 939 ms |
+| End-of-speech wait | 660 ms | 670 ms |
+| Engine decode | 394 ms | 497 ms |
 
 ### Pending (need a person or not implemented)
 

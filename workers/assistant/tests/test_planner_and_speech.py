@@ -86,3 +86,37 @@ def test_audio_path_confined(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("ZENO_AUDIO_DIR")
     with pytest.raises(PermissionError):
         check_audio_path(str(ok))
+
+
+# ---- speech quality gate (live session: noise decoded as "Zeno, open Notepad")
+
+def test_prompt_never_contains_a_command():
+    from zeno_assistant import speech
+
+    # The old prompt was echoed on noise and opened Notepad.
+    assert speech.STYLE_PROMPT is None or not any(
+        w in speech.STYLE_PROMPT.lower() for w in ("open", "type", "stop", "launch", "close", "delete")
+    )
+
+
+@pytest.mark.parametrize(
+    "nsp,alp,cr,text,expected",
+    [
+        # Measured on the GPU model: noise clips decoded by the old prompt.
+        (0.746, -0.62, 0.9, "Zeno, open Notepad.", "no speech"),
+        (0.886, -0.80, 0.9, "Zeno, stop.", "no speech"),
+        (0.683, -0.61, 0.9, "Zeno Notepad", "no speech"),
+        (0.45, -0.75, 1.0, "you", "no speech"),
+        (0.05, -1.5, 1.0, "garbled words", "unclear"),
+        (0.02, -0.3, 3.1, "you you you you you you you you", "unclear"),
+        # Spoken commands: no-speech 0.01-0.04, log-prob above -0.5.
+        (0.013, -0.34, 0.99, "Open Calculator", None),
+        (0.037, -0.49, 0.95, "Zeno, stop.", None),
+        (0.45, -0.3, 1.0, "what's my volume", None),
+        (0.9, -2.0, 1.0, "", None),  # empty text is reported as silence by the caller
+    ],
+)
+def test_quality_gate(nsp, alp, cr, text, expected):
+    from zeno_assistant.speech import quality_gate
+
+    assert quality_gate(nsp, alp, cr, text) == expected

@@ -38,8 +38,23 @@ export function all(): LatencySample[] {
   return [...samples];
 }
 
+/** Segments discarded without acting, counted by reason only (T02 false
+ * triggers): "no speech", "unclear", "no wake word", "own voice", "too short",
+ * "silence". No text or audio is kept. */
+const ignored: Record<string, number> = {};
+
+export function recordIgnored(reason: string) {
+  ignored[reason] = (ignored[reason] ?? 0) + 1;
+  listeners.forEach((f) => f());
+}
+
+export function ignoredCounts(): Record<string, number> {
+  return { ...ignored };
+}
+
 export function clear() {
   samples.length = 0;
+  for (const k of Object.keys(ignored)) delete ignored[k];
   listeners.forEach((f) => f());
 }
 
@@ -67,5 +82,6 @@ export function reportText(): string {
     row("End-of-speech wait", "endpointMs"),
     row("Engine decode", "decodeMs"),
     row("Engine round trip", "roundTripMs"),
+    `Ignored without acting: ${Object.entries(ignored).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`,
   ].join("\n");
 }

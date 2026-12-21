@@ -14,9 +14,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrokerEvent } from "@zeno/contracts";
 import type { MicApi, Segment } from "@/hooks/useMic";
-import { record } from "@/lib/latency";
+import { record, recordIgnored } from "@/lib/latency";
 import { cue, quiet, speakingText } from "@/lib/speech";
 import type { Action } from "@/lib/store";
+import { tooShort } from "@/lib/vad";
 import { zeno, type VoiceResult } from "@/lib/zeno";
 
 export type VoicePhase = "off" | "armed" | "listening" | "processing";
@@ -99,6 +100,17 @@ export function useVoiceLoop(o: VoiceLoopOptions) {
 
   const onSegment = useCallback(async (seg: Segment) => {
     const c = opts.current;
+    if (tooShort(seg.speechStartAt, seg.speechEndAt)) {
+      // A click or knock, not speech: never decoded, never a command.
+      prefetchRef.current = null;
+      recordIgnored("too short");
+      if (!c.handsFree) {
+        c.dispatch({ type: "mic", mic: "off" });
+        set("off");
+        c.dispatch({ type: "local_reply", text: "I didn't catch that.", kind: "clarify", now: Date.now() });
+      }
+      return;
+    }
     const mode = modeFor();
     if (listenTimer.current) window.clearTimeout(listenTimer.current);
     const p: Pending = {
@@ -145,7 +157,8 @@ export function useVoiceLoop(o: VoiceLoopOptions) {
       c.dispatch({ type: "mic", mic: "armed" });
     }
     if (!r) return;
-    if (r.ignored === "silence" && !c.handsFree) {
+    if (r.ignored) recordIgnored(r.ignored);
+    if ((r.ignored === "silence" || r.ignored === "no speech" || r.ignored === "unclear") && !c.handsFree) {
       c.dispatch({ type: "local_reply", text: "I didn't catch that.", kind: "clarify", now: Date.now() });
       return;
     }

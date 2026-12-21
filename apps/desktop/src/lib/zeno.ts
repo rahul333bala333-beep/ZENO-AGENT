@@ -23,6 +23,10 @@ export interface VoiceTimings {
   round_trip_ms: number;
   audio_ms: number;
   device: string;
+  no_speech_prob: number;
+  avg_logprob: number;
+  /** Engine quality gate: "no speech" / "unclear" segments never run. */
+  rejected: string | null;
 }
 
 export interface VoiceResult {

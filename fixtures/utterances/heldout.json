@@ -1,0 +1,338 @@
+{
+ "language": "mixed",
+ "note": "HELD-OUT set written after the fixes, without tuning the parser to it. Its pass rate is reported, not forced to 100 %, except that 'no action' items must never act.",
+ "items": [
+  {
+   "u": "Hey, open the calculator for me",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "en",
+   "app": "calculator"
+  },
+  {
+   "u": "Can I get the calculator please",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "en",
+   "app": "calculator"
+  },
+  {
+   "u": "Zeno could you bring up calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "en",
+   "app": "calculator"
+  },
+  {
+   "u": "Please start up the calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "en",
+   "app": "calculator"
+  },
+  {
+   "u": "I'd like to open a new note",
+   "kind": "app_launch",
+   "group": "new note",
+   "lang": "en",
+   "app": "notepad"
+  },
+  {
+   "u": "Open an empty notepad",
+   "kind": "app_launch",
+   "group": "new note",
+   "lang": "en",
+   "app": "notepad"
+  },
+  {
+   "u": "Let's open Notepad",
+   "kind": "app_launch",
+   "group": "new note",
+   "lang": "en",
+   "app": "notepad"
+  },
+  {
+   "u": "Can you turn up the volume",
+   "kind": "desktop",
+   "group": "volume up",
+   "lang": "en",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Volume louder please",
+   "kind": "desktop",
+   "group": "volume up",
+   "lang": "en",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Turn down the sound a little",
+   "kind": "desktop",
+   "group": "volume down",
+   "lang": "en",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "Too loud, lower it",
+   "kind": "desktop",
+   "group": "volume down",
+   "lang": "en",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "How loud is my volume right now",
+   "kind": "desktop",
+   "group": "volume status",
+   "lang": "en",
+   "action": "volume_status"
+  },
+  {
+   "u": "What are you up to?",
+   "kind": "query_status",
+   "group": "what is running",
+   "lang": "en"
+  },
+  {
+   "u": "Is there a task running right now?",
+   "kind": "query_status",
+   "group": "what is running",
+   "lang": "en"
+  },
+  {
+   "u": "Anything still running?",
+   "kind": "query_status",
+   "group": "what is running",
+   "lang": "en"
+  },
+  {
+   "u": "Please snap this window to the left side",
+   "kind": "window_move",
+   "group": "snap left",
+   "lang": "en",
+   "direction": "left"
+  },
+  {
+   "u": "Could you move this to the right",
+   "kind": "window_move",
+   "group": "snap right",
+   "lang": "en",
+   "direction": "right"
+  },
+  {
+   "u": "Okay Zeno stop that",
+   "kind": "control",
+   "group": "stop",
+   "lang": "en",
+   "control": "stop"
+  },
+  {
+   "u": "Why is my computer running so slow",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "lang": "en",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "Could you open File Explorer for me",
+   "kind": "desktop",
+   "group": "open file explorer",
+   "lang": "en",
+   "action": "open_app",
+   "action_app": "explorer"
+  },
+  {
+   "u": "Calculator ah open pannunga please",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "ta-en",
+   "app": "calculator"
+  },
+  {
+   "u": "konjam calculator open pannu",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "ta-en",
+   "app": "calculator"
+  },
+  {
+   "u": "Zeno calculator thoranga",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "ta-en",
+   "app": "calculator"
+  },
+  {
+   "u": "Notepad ah open pannidu",
+   "kind": "app_launch",
+   "group": "new note",
+   "lang": "ta-en",
+   "app": "notepad"
+  },
+  {
+   "u": "Volume ah konjam koottunga",
+   "kind": "desktop",
+   "group": "volume up",
+   "lang": "ta-en",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Sound romba jaasthi ah irukku, kammi pannu",
+   "kind": "desktop",
+   "group": "volume down",
+   "lang": "ta-en",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "Ippo enna task nadakkudhu",
+   "kind": "query_status",
+   "group": "what is running",
+   "lang": "ta-en"
+  },
+  {
+   "u": "Idha left side la vai",
+   "kind": "window_move",
+   "group": "snap left",
+   "lang": "ta-en",
+   "direction": "left"
+  },
+  {
+   "u": "Niruthu da",
+   "kind": "control",
+   "group": "stop",
+   "lang": "ta-en",
+   "control": "stop"
+  },
+  {
+   "u": "Computer romba slow ah irukku",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "lang": "ta-en",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "கால்குலேட்டரை ஓபன் பண்ணுங்க",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "ta",
+   "app": "calculator"
+  },
+  {
+   "u": "கொஞ்சம் கால்குலேட்டர் ஓபன் பண்ணு",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "lang": "ta",
+   "app": "calculator"
+  },
+  {
+   "u": "நோட்பேட் ஓப்பன் பண்ணு",
+   "kind": "app_launch",
+   "group": "new note",
+   "lang": "ta",
+   "app": "notepad"
+  },
+  {
+   "u": "வால்யூம் கொஞ்சம் கம்மி பண்ணுங்க",
+   "kind": "desktop",
+   "group": "volume down",
+   "lang": "ta",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "சவுண்ட் கூட்டு",
+   "kind": "desktop",
+   "group": "volume up",
+   "lang": "ta",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "இப்போ என்ன டாஸ்க் ரன்னிங்ல இருக்கு",
+   "kind": "query_status",
+   "group": "what is running",
+   "lang": "ta"
+  },
+  {
+   "u": "நிறுத்துங்க",
+   "kind": "control",
+   "group": "stop",
+   "lang": "ta",
+   "control": "stop"
+  },
+  {
+   "u": "இதை லெப்ட் சைடுல வைங்க",
+   "kind": "window_move",
+   "group": "snap left",
+   "lang": "ta",
+   "direction": "left"
+  },
+  {
+   "u": "Thank you so much",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "Zeno",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "Notepad",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "Don't open the calculator please",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "I closed the calculator",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "Calculator open pannadhe",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "Is the calculator open?",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "Thanks Zeno, that's all",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "you you",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  },
+  {
+   "u": "கால்குலேட்டர் வேண்டாம்",
+   "kind": "unknown",
+   "group": "no action",
+   "lang": "any"
+  }
+ ]
+}

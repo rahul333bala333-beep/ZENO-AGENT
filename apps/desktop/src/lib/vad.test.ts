@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EndpointDetector, percentile, rmsDb, type VadEvent } from "./vad";
+import { EndpointDetector, MIN_UTTERANCE_MS, percentile, rmsDb, tooShort, type VadEvent } from "./vad";
 
 const RATE = 16000;
 const CHUNK_MS = 20;
@@ -94,5 +94,14 @@ describe("vad", () => {
     expect(percentile([], 0.95)).toBeNull();
     expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.5)).toBe(6);
     expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.95)).toBe(10);
+  });
+});
+
+describe("too-short segments (clicks, knocks)", () => {
+  it("drops voiced spans under the minimum and keeps a short spoken word", () => {
+    expect(MIN_UTTERANCE_MS).toBe(200);
+    expect(tooShort(1000, 1090)).toBe(true); // one 90 ms click passes onset but is not speech
+    expect(tooShort(1000, 1199)).toBe(true);
+    expect(tooShort(1000, 1350)).toBe(false); // "stop"
   });
 });

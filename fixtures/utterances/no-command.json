@@ -1,0 +1,272 @@
+{
+ "language": "any",
+ "note": "Must not act: hallucinated transcripts, ZENO's own spoken replies (the mic can pick them up), negations, chit-chat. Every item must stay 'unknown', except state questions, which may only read.",
+ "items": [
+  {
+   "u": "Zeno Notepad",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "you",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Thank you.",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Thanks for watching!",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Bye.",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "...",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Don't open Notepad",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Please don't open the calculator",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "I don't want you to open notepad",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "I opened the calculator yesterday",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "The notepad is open",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Notepad is open with a new, empty note.",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Opened Calculator.",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Switched to Calculator.",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Volume is 78% (was 68%).",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "I can't do that yet. Try \"Open Calculator\", \"Snap this left\", \"What's my volume?\".",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "How are you",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "What's the weather like",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Tell me a joke",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Open the pod bay doors",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "calculator open panna venaam",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "நோட்பேட் ஓபன் பண்ண வேண்டாம்",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Opened File Explorer.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Volume is 60%.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Cancelled before typing. The new note is open and empty.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Cancelled. The note is open; I didn't save anything.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Cancelled. The window was not moved.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Cancelled. Nothing was opened or typed.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "I opened a new note but couldn't type.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "The note contains your text. It is still unsaved.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Moved Calculator to the left half of its display.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Nothing is running.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Nothing is running. Last task: Open Calculator (Verified).",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "1 running: Open Calculator.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Stopped 1 task.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Paused. No new steps will start.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Resuming. I'll recheck targets and permissions first.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Calculator is not in your grants. Allow it in Permissions to use it.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "No folders are in your grants yet. Add one in Permissions.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Nothing is playing in a media session I can see.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "There's nothing I can undo.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Which window? I can't see one to act on.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "I'm measuring CPU, memory, disk and GPU for 30 seconds. I'll tell you what I find; you can keep working.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "The window didn't land where I expected.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "The mute state didn't change.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "What volume?",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Which app should I open?",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "No Calculator window is open. Say \"open Calculator\" to start it.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Done. I've forgotten the windows and documents from this session.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Waiting: another task owns keyboard and mouse input.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Another task is using the keyboard and mouse. Try again when it finishes.",
+   "kind": "unknown",
+   "group": "ZENO's own reply"
+  },
+  {
+   "u": "Is the calculator open?",
+   "kind": "unknown",
+   "group": "no action"
+  },
+  {
+   "u": "Is it too loud?",
+   "kind": "desktop",
+   "group": "question reads only",
+   "action": "volume_status"
+  }
+ ]
+}

@@ -25,11 +25,41 @@ from pathlib import Path
 DEFAULT_MODEL = "small"  # multilingual; best of these for Tamil
 # Preference order when several are provisioned (all multilingual).
 MODEL_PREFERENCE = ("small", "base", "tiny")
-# Decoding bias only (never instructions): spell the wake word "Zeno".
-STYLE_PROMPT = "Zeno, open Notepad and type meeting at four. Zeno, stop."
+# No initial prompt. The earlier style prompt ("Zeno, open Notepad and type
+# meeting at four. Zeno, stop.") was echoed back by Whisper on non-speech
+# audio (room noise, breath, clicks): 40/40 noise clips decoded to "Zeno,
+# open Notepad" or "Zeno, stop." in command mode, which opened Notepad during
+# the live microphone session. A prompt must never contain a command.
+STYLE_PROMPT = None
 # Proper names the decoder should prefer; user project aliases are appended.
+# Kept: same English WER as the prompt (1.0 %, 20 synthesized commands) and
+# "Zeno, stop" is spelled right; without them "Xeno, stop" and WER 3.5 %.
 DEFAULT_HOTWORDS = "Zeno Notepad Stayzy VS Code Tanglish"
 MAX_CLIP_SECONDS = 30
+
+# Quality gate on Whisper's own per-segment signals (decided on the GPU model:
+# 40 noise clips had no-speech probability 0.68-0.89, 20 spoken commands
+# 0.01-0.04). A rejected segment is never a command.
+NO_SPEECH_REJECT = float(os.environ.get("ZENO_NO_SPEECH_REJECT", "0.6"))
+NO_SPEECH_DOUBT = 0.4  # with a low log-probability as well
+LOGPROB_DOUBT = -0.6
+LOGPROB_REJECT = -1.2  # garbled even if Whisper thinks it is speech
+COMPRESSION_REJECT = 2.4  # repetition loops ("you you you ...")
+
+
+def quality_gate(no_speech_prob: float, avg_logprob: float, compression_ratio: float, text: str) -> str | None:
+    """Return why a decoded segment must be ignored, or None to accept it."""
+    if not text.strip():
+        return None  # plain silence is reported as such by the caller
+    if no_speech_prob >= NO_SPEECH_REJECT:
+        return "no speech"
+    if no_speech_prob >= NO_SPEECH_DOUBT and avg_logprob < LOGPROB_DOUBT:
+        return "no speech"
+    if avg_logprob < LOGPROB_REJECT:
+        return "unclear"
+    if compression_ratio > COMPRESSION_REJECT:
+        return "unclear"
+    return None
 
 
 def models_root() -> Path:
@@ -250,12 +280,16 @@ class Transcriber:
             beam_size=int(os.environ.get("ZENO_WHISPER_BEAM", "1")),
             condition_on_previous_text=False,
             without_timestamps=True,
-            initial_prompt=STYLE_PROMPT if (mode == "command" and lang in (None, "en")) else None,
+            initial_prompt=STYLE_PROMPT,
             hotwords=_hotwords(mode, hotwords),
             suppress_tokens=suppress,
         )
+        segments = list(segments)
         text = " ".join(s.text.strip() for s in segments).strip()
         decode_ms = int((time.perf_counter() - t0) * 1000)
+        nsp = max((float(s.no_speech_prob) for s in segments), default=0.0)
+        alp = min((float(s.avg_logprob) for s in segments), default=0.0)
+        cr = max((float(s.compression_ratio) for s in segments), default=0.0)
         return {
             "text": text,
             "language": info.language or "unknown",
@@ -263,6 +297,10 @@ class Transcriber:
             "decode_ms": decode_ms,
             "audio_ms": int(len(samples) / 16),
             "device": f"{self.device}/{self.compute_type}",
+            "no_speech_prob": round(nsp, 3),
+            "avg_logprob": round(alp, 3),
+            "compression_ratio": round(cr, 2),
+            "rejected": quality_gate(nsp, alp, cr, text),
         }
 
     # Backwards-compatible path-based entry point.

@@ -20,6 +20,7 @@ pub mod files;
 pub mod jobs;
 pub mod fuzzy;
 pub mod keys;
+pub mod nlu;
 pub mod ids;
 pub mod parser;
 pub mod policy;

@@ -1,0 +1,439 @@
+{
+ "language": "en",
+ "note": "Paraphrase set: several sentence structures per intention (T03, text side). 'group' names the intention.",
+ "items": [
+  {
+   "u": "Open Calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Can you open the calculator?",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Could you please open calculator for me",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Please launch the calculator app",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "I need the calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Hey Zeno, can you start calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Fire up the calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Open up calculator please",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Get me the calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Zeno, I want you to open calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Okay, open calculator now",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Would you open the calculator",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator"
+  },
+  {
+   "u": "Open a new note",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "New note",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Create a new note",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Can you open Notepad",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Open notepad for me please",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Start a blank note",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Take a new note",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "I need Notepad",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Make a new note in Notepad",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad"
+  },
+  {
+   "u": "Can you open Notepad and type buy milk",
+   "kind": "notepad_type",
+   "group": "type in a new note",
+   "text": "buy milk"
+  },
+  {
+   "u": "Please open a new note and type Call Dana at five",
+   "kind": "notepad_type",
+   "group": "type in a new note",
+   "text": "Call Dana at five"
+  },
+  {
+   "u": "Could you open notepad and write Stayzy standup notes please",
+   "kind": "notepad_type",
+   "group": "type in a new note",
+   "text": "Stayzy standup notes please"
+  },
+  {
+   "u": "Open a new note and type see you now",
+   "kind": "notepad_type",
+   "group": "type in a new note",
+   "text": "see you now"
+  },
+  {
+   "u": "Turn the volume up",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Make it louder",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Can you increase the volume a bit",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Volume up please",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "It's too quiet",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Raise the sound",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "I can't hear it",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10
+  },
+  {
+   "u": "Turn it down",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "Make it quieter",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "It's too loud",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "Lower the volume a little",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "Reduce the sound please",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "Could you turn the volume down",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10
+  },
+  {
+   "u": "What's my volume?",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "How loud is it?",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "Tell me the volume",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "What's the current volume level",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "What volume is it at",
+   "kind": "desktop",
+   "group": "volume status",
+   "action": "volume_status"
+  },
+  {
+   "u": "What task is running now?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "What's running?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "What are you doing right now?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "Is anything running?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "Are you busy?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "What are you working on?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "Current task",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "What is still running?",
+   "kind": "query_status",
+   "group": "what is running"
+  },
+  {
+   "u": "Snap this left",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Move this window to the left",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Put this on the left side of the screen",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Can you snap this to the left please",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Move it to the left",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left"
+  },
+  {
+   "u": "Stop",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "Zeno, stop",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "Please stop",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "Okay stop",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "Stop now",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "Stop it",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop"
+  },
+  {
+   "u": "Why is my PC slow?",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "Why is my computer so slow today",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "My laptop is really slow",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "Is my PC slow?",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "Why's the system running slow",
+   "kind": "desktop",
+   "group": "why is my pc slow",
+   "action": "system_status",
+   "deep": true
+  },
+  {
+   "u": "Open File Explorer",
+   "kind": "desktop",
+   "group": "open file explorer",
+   "action": "open_app",
+   "action_app": "explorer"
+  },
+  {
+   "u": "Can you open my files",
+   "kind": "desktop",
+   "group": "open file explorer",
+   "action": "open_app",
+   "action_app": "explorer"
+  },
+  {
+   "u": "I need file explorer",
+   "kind": "desktop",
+   "group": "open file explorer",
+   "action": "open_app",
+   "action_app": "explorer"
+  }
+ ]
+}

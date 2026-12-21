@@ -197,6 +197,12 @@ async fn voice_command(
             res.ignored = Some("silence".into());
             return Ok(res);
         }
+        // Whisper invents text for noise, breath and clicks; the engine's
+        // quality gate marks it, and it never runs as a command.
+        if let Some(why) = tr.rejected.as_deref() {
+            res.ignored = Some(why.to_string());
+            return Ok(res);
+        }
         if let Some(sp) = speaking.as_deref() {
             if is_own_voice(&text, sp) && parser::split_wake(&text).is_none() {
                 res.ignored = Some("own voice".into());

@@ -84,6 +84,9 @@ def handle_transcribe(t: Transcriber, msg: dict, received: float) -> None:
                     "decode_ms": r["decode_ms"],
                     "audio_ms": r["audio_ms"],
                     "device": r["device"],
+                    "no_speech_prob": r.get("no_speech_prob", 0.0),
+                    "avg_logprob": r.get("avg_logprob", 0.0),
+                    "rejected": r.get("rejected"),
                 },
             )
         )

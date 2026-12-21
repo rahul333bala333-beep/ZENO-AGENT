@@ -15,7 +15,9 @@ use crate::contracts::{
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub const PARSER_VERSION: &str = "1.0.0";
+/// 1.1.0: conversational rewrites (crate::nlu), Tamil-script loanwords,
+/// status questions in English/Tanglish/Tamil.
+pub const PARSER_VERSION: &str = "1.1.0";
 pub const MAX_INPUT_CHARS: usize = 10_000;
 
 /// Wake word, including common speech-recognition spellings of "Zeno"
@@ -163,7 +165,72 @@ pub fn is_reserved_stop(input: &str) -> Option<ControlWord> {
     }
 }
 
+/// Parse an utterance. The original wording is tried first; only if it is
+/// not understood are the conversational rewrites from [`crate::nlu`] tried,
+/// in order (see that module for the safety rules).
 pub fn parse(input: &str, source: Source) -> Intent {
+    let first = parse_exact(input, source);
+    // "start <anything>" also reads as "run the routine <anything>", so a
+    // lone routine run is weak: a clearer rewrite ("start a blank note" ->
+    // "open notepad") wins. Saved routine names still run as before.
+    let weak = matches!(first.actions.as_deref(), Some([crate::actions::Action::RunRoutine { .. }]));
+    if (first.kind != IntentKind::Unknown && !weak) || input.trim().is_empty() || input.chars().count() > MAX_INPUT_CHARS {
+        return first;
+    }
+    if first.kind == IntentKind::Unknown && first.clarification.as_deref() != Some(GENERIC_UNKNOWN) {
+        return first;
+    }
+    let stripped = WAKE.replace(input.trim(), "").trim().to_string();
+    if crate::nlu::is_status_question(&stripped) {
+        let mut i = base(source, IntentKind::QueryStatus);
+        i.language = Some(language_of(&stripped));
+        return i;
+    }
+    for rw in crate::nlu::rewrites(&stripped) {
+        let mut i = parse_exact(&rw.text, source);
+        if i.kind == IntentKind::Unknown {
+            continue;
+        }
+        if rw.lossy && carries_user_text(&i) {
+            continue; // never trim or change what the user wants typed/named
+        }
+        if weak && matches!(i.actions.as_deref(), Some([crate::actions::Action::RunRoutine { .. }])) {
+            continue;
+        }
+        i.language = Some(if rw.from_tamil { Language::Ta } else { language_of(&stripped) });
+        return i;
+    }
+    first
+}
+
+/// The intent holds text the user chose (to type, search, name or click).
+fn carries_user_text(i: &Intent) -> bool {
+    use crate::actions::Action::*;
+    i.text.is_some()
+        || i.actions.as_ref().is_some_and(|a| {
+            a.iter().any(|x| {
+                matches!(
+                    x,
+                    TypeText { .. }
+                        | WebSearch { .. }
+                        | CreateFolder { .. }
+                        | RenameResult { .. }
+                        | MoveResults { .. }
+                        | Click { .. }
+                        | FindFiles { query: Some(_), .. }
+                        | RefineFiles { .. }
+                        | SaveRoutine { .. }
+                        | RunRoutine { .. }
+                        | OpenSite { .. }
+                        | OpenProject { .. }
+                        | RunScript { .. }
+                        | OpenFolder { .. }
+                )
+            })
+        })
+}
+
+fn parse_exact(input: &str, source: Source) -> Intent {
     let raw = input.trim();
     if raw.is_empty() {
         return unknown(source, "I didn't get a command. Type or say what you want me to do.");
@@ -178,7 +245,9 @@ pub fn parse(input: &str, source: Source) -> Intent {
     // Reserved controls first.
     let control = match n.as_str() {
         "stop everything" | "cancel everything" | "stop all" => Some(ControlWord::StopEverything),
-        "stop" | "stop now" | "stop listening" => Some(ControlWord::Stop),
+        "stop" | "stop now" | "stop listening" | "stop it" | "stop that" => Some(ControlWord::Stop),
+        // Tanglish (also reached from Tamil script via crate::nlu).
+        "nirutthu" | "niruthu" | "stop pannu" | "podhum" | "pothum" => Some(ControlWord::Stop),
         "quiet" | "be quiet" | "stop speaking" | "stop talking" | "silence" => Some(ControlWord::Quiet),
         "pause" | "wait" | "hold on" => Some(ControlWord::Pause),
         "resume" | "continue" | "go on" | "carry on" => Some(ControlWord::Resume),
@@ -261,11 +330,13 @@ pub fn parse(input: &str, source: Source) -> Intent {
         return i;
     }
 
-    unknown(
-        source,
-        "I can't do that yet. Try \"Open Calculator\", \"Snap this left\", \"What's my volume?\", \"Why is my PC slow?\" or \"Open Notepad and type …\".",
-    )
+    unknown(source, GENERIC_UNKNOWN)
 }
+
+/// The "not understood" reply. Only this one lets [`parse`] try rewrites; a
+/// specific clarification ("What should I type in the new note?") stands.
+const GENERIC_UNKNOWN: &str =
+    "I can't do that yet. Try \"Open Calculator\", \"Snap this left\", \"What's my volume?\", \"Why is my PC slow?\" or \"Open Notepad and type …\".";
 
 /// Tamil script or common Tanglish words mark a mixed-language command.
 fn language_of(s: &str) -> Language {
@@ -273,8 +344,18 @@ fn language_of(s: &str) -> Language {
         return Language::Ta;
     }
     let l = s.to_lowercase();
-    let tanglish = ["pannu", "panni", " po", "-ku", "vai", "kammi", "koottu", "paatu", "irukku", "thira", "-la ", "aprom", "appuram"];
-    if tanglish.iter().any(|w| l.contains(w)) {
+    // Whole words (with "-la"/"-ku"/"-a" suffixes split off), so English such
+    // as "open the power settings" is not mistaken for Tanglish "po".
+    const TANGLISH: &[&str] = &[
+        "pannu", "panni", "panna", "pannunga", "po", "vai", "podu", "kammi", "koottu", "korai", "paatu", "irukku", "irukka", "thira",
+        "aprom", "appuram", "piragu", "enna", "ippo", "konjam", "nirutthu", "niruthu", "venum", "idha", "idhu", "idhai", "adhu",
+        "adhai", "la", "ku", "nga", "da", "mudiyuma", "velai", "nadakkudhu", "panra", "side-la", "maaru",
+    ];
+    let hit = l
+        .split(|c: char| c.is_whitespace() || c == '-' || c == ',' || c == '.' || c == '?' || c == '!')
+        .filter(|w| !w.is_empty())
+        .any(|w| TANGLISH.contains(&w));
+    if hit {
         Language::TaEn
     } else {
         Language::En

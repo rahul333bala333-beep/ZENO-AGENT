@@ -1,0 +1,134 @@
+{
+ "language": "ta",
+ "note": "Tamil script as Whisper writes it, including spoken English loanwords. 'origin' says whether the transcript was heard live. Needs a bilingual reviewer.",
+ "items": [
+  {
+   "u": "இப்போ என்ன தாஸ்க்கு ரண்டில் இருக்கிறது?",
+   "kind": "query_status",
+   "group": "what is running",
+   "origin": "live 2026-12-21 (Whisper transcript of the tester)"
+  },
+  {
+   "u": "இப்போ என்ன தாஸ்பியிரண்ணில் இருக்கிறது.",
+   "kind": "query_status",
+   "group": "what is running",
+   "origin": "live 2026-12-21 (Whisper transcript of the tester)"
+  },
+  {
+   "u": "இப்போ என்ன வேலை நடக்குது",
+   "kind": "query_status",
+   "group": "what is running",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "கால்குலேட்டர் ஓபன் பண்ணு",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "கால்குலேட்டர் ஓபன் பண்ணுங்க",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "கால்குலேட்டர் ஓபன் பண்ண முடியுமா",
+   "kind": "app_launch",
+   "group": "open calculator",
+   "app": "calculator",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "நோட்பேட் ஓபன் பண்ணுங்க",
+   "kind": "app_launch",
+   "group": "new note",
+   "app": "notepad",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "நோட்பேட் திற",
+   "kind": "desktop",
+   "group": "new note",
+   "action": "open_app",
+   "action_app": "notepad",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "வால்யூம் கம்மி பண்ணு",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10,
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "சத்தம் குறை",
+   "kind": "desktop",
+   "group": "volume down",
+   "action": "volume",
+   "delta": -10,
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "வால்யூம் கூட்டு",
+   "kind": "desktop",
+   "group": "volume up",
+   "action": "volume",
+   "delta": 10,
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "இதை லெஃப்ட் சைடுல வை",
+   "kind": "window_move",
+   "group": "snap left",
+   "direction": "left",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "ஸ்கிரீன்ல என்ன இருக்கு",
+   "kind": "desktop",
+   "group": "describe screen",
+   "action": "describe_screen",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "திரையில் என்ன இருக்கு",
+   "kind": "desktop",
+   "group": "describe screen",
+   "action": "describe_screen",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "பாட்டை நிறுத்து",
+   "kind": "desktop",
+   "group": "media pause",
+   "action": "media",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "ஸ்டாப்",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "நிறுத்து",
+   "kind": "control",
+   "group": "stop",
+   "control": "stop",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  },
+  {
+   "u": "நோட்பேட்க்கு போ",
+   "kind": "desktop",
+   "group": "switch app",
+   "action": "switch_app",
+   "action_app": "notepad",
+   "origin": "constructed (expected Whisper Tamil-script output; not yet heard live)"
+  }
+ ]
+}
