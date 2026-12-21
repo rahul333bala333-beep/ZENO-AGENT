@@ -149,6 +149,8 @@ pub struct Broker {
     /// The restricted grid ("Show grid"), bound to one window.
     pub(crate) grid: Mutex<Option<crate::marks::Grid>>,
     pub(crate) self_ref: Mutex<std::sync::Weak<Broker>>,
+    /// Opt-in alert rules' state (consecutive readings, cooldowns).
+    pub(crate) alerts: Mutex<crate::proactive::AlertEngine>,
 }
 
 pub(crate) type StepErr = (StepStatus, ErrorCode, String);
@@ -215,11 +217,84 @@ impl Broker {
             marks: Mutex::new(None),
             grid: Mutex::new(None),
             self_ref: Mutex::new(std::sync::Weak::new()),
+            alerts: Mutex::new(crate::proactive::AlertEngine::new()),
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
+            if cfg.db_path.is_some() {
+                Self::start_proactive(Arc::downgrade(&b));
+            }
             b
         })
+    }
+
+    /// Background ticker for reminders and opt-in alerts (2 s). Holds only a
+    /// weak reference: it ends when the broker is dropped. Notices never act.
+    fn start_proactive(me: std::sync::Weak<Broker>) {
+        let _ = std::thread::Builder::new().name("zeno-proactive".into()).spawn(move || {
+            let mut last_sample: Option<Instant> = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let Some(b) = me.upgrade() else { return };
+                b.proactive_tick(&mut last_sample);
+            }
+        });
+    }
+
+    /// Run one proactive tick now (tests and the CLI).
+    pub fn tick_proactive(&self) {
+        let mut none = None;
+        self.proactive_tick(&mut none);
+    }
+
+    pub fn alerts(&self) -> crate::proactive::AlertConfig {
+        self.alert_config()
+    }
+
+    pub fn notifications(&self, limit: usize) -> Vec<crate::store::NotificationRow> {
+        self.store.lock().list_notifications(limit).unwrap_or_default()
+    }
+
+    pub fn mark_notifications_read(&self) -> usize {
+        self.store.lock().mark_notifications_read().unwrap_or(0)
+    }
+
+    pub fn clear_notifications(&self) -> usize {
+        self.store.lock().clear_notifications().unwrap_or(0)
+    }
+
+    pub fn reminders(&self, pending_only: bool) -> Vec<crate::store::ReminderRow> {
+        self.store.lock().list_reminders(pending_only, 200).unwrap_or_default()
+    }
+
+    /// Create a reminder from the trusted UI at an exact time (RFC 3339).
+    pub fn create_reminder_at(&self, text: &str, due_rfc3339: &str) -> Result<crate::store::ReminderRow, String> {
+        let text: String = text.trim().chars().take(200).collect();
+        if text.is_empty() {
+            return Err("the reminder needs some text".into());
+        }
+        let due = crate::ids::parse_rfc3339(due_rfc3339).ok_or("invalid time")?;
+        let pending: Vec<(String, time::OffsetDateTime)> = self.reminders(true).into_iter().filter_map(|r| crate::ids::parse_rfc3339(&r.due_at).map(|d| (r.text, d))).collect();
+        if crate::reminders::is_duplicate(&text, due, &pending) {
+            return Err("you already have that reminder at that time".into());
+        }
+        let id = crate::ids::new_id("rem");
+        let due_s = crate::ids::rfc3339(due);
+        self.store.lock().insert_reminder(&id, &text, &due_s).map_err(|e| e.to_string())?;
+        self.reminders(true).into_iter().find(|r| r.id == id).ok_or_else(|| "the reminder didn't read back".to_string())
+    }
+
+    /// Cancel one reminder from the trusted UI.
+    pub fn cancel_reminder(&self, id: &str) -> bool {
+        self.store.lock().settle_reminder(id, "cancelled").unwrap_or(false)
+    }
+
+    pub fn device_status(&self) -> Result<crate::adapters::desktop::DeviceStatus, String> {
+        self.desktop.devices().map_err(|e| e.to_string())
+    }
+
+    pub fn system_snapshot(&self, sample_ms: u64) -> Result<crate::adapters::desktop::SystemSnapshot, String> {
+        self.desktop.system_snapshot(sample_ms.clamp(200, 5000), &CancelToken::detached()).map_err(|e| e.to_string())
     }
 
     // ------------------------------------------------------------------
@@ -240,7 +315,7 @@ impl Broker {
 
     /// Change a grant. Only called from the trusted Permissions UI.
     /// Known connector scopes (system-wide capabilities without a window).
-    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading", "clipboard"];
+    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading", "clipboard", "devices", "power"];
 
     /// Normalise a grant value: canonical folder path, bare host for sites,
     /// known connector or catalog app id. Unknown values fail closed.

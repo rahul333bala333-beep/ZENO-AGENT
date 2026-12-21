@@ -17,7 +17,11 @@ use std::sync::LazyLock;
 
 /// 1.1.0: conversational rewrites (crate::nlu), Tamil-script loanwords,
 /// status questions in English/Tanglish/Tamil.
-pub const PARSER_VERSION: &str = "1.1.0";
+/// 1.2.0: device / network / battery / power-plan status, power-plan
+/// changes, lock / sleep / delayed restart and shutdown (reviewed),
+/// Settings routes, reminders and timers, opt-in alert rules, "why did you
+/// tell me", daily briefing.
+pub const PARSER_VERSION: &str = "1.2.0";
 pub const MAX_INPUT_CHARS: usize = 10_000;
 
 /// Wake word, including common speech-recognition spellings of "Zeno"

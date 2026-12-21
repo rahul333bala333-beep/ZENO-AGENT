@@ -27,7 +27,37 @@ const MIGRATIONS: &[Migration] = &[
         up: include_str!("../migrations/0002_routines_jobs.up.sql"),
         down: include_str!("../migrations/0002_routines_jobs.down.sql"),
     },
+    Migration {
+        version: 3,
+        up: include_str!("../migrations/0003_notifications_reminders.up.sql"),
+        down: include_str!("../migrations/0003_notifications_reminders.down.sql"),
+    },
 ];
+
+pub const LATEST_SCHEMA: i64 = 3;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NotificationRow {
+    pub id: String,
+    pub rule: String,
+    pub title: String,
+    pub body: String,
+    pub source: String,
+    pub measured_at: String,
+    pub queued: bool,
+    pub read: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReminderRow {
+    pub id: String,
+    pub text: String,
+    pub due_at: String,
+    pub created_at: String,
+    pub state: String,
+    pub fired_at: Option<String>,
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RoutineRow {
@@ -57,6 +87,14 @@ pub enum StoreError {
     BadTransition(String, String),
     #[error("not found")]
     NotFound,
+    #[error("database backup failed: {0}")]
+    Backup(String),
+}
+
+/// `zeno.db` -> `zeno.db.v2.bak`.
+pub fn backup_path(path: &Path, version: i64) -> std::path::PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
+    path.with_file_name(format!("{name}.v{version}.bak"))
 }
 
 pub struct Store {
@@ -95,9 +133,34 @@ pub struct RecoveryReport {
 }
 
 impl Store {
+    /// Open the database file. Before applying a migration to an existing
+    /// database, copy it to `<name>.v<old>.bak`; if the migration fails the
+    /// copy is restored and the error returned (the app reports it instead
+    /// of running on a half-migrated schema).
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let conn = Connection::open(path)?;
-        Self::init(conn)
+        let existed = path.exists() && std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        let mut backup: Option<std::path::PathBuf> = None;
+        if existed {
+            let conn = Connection::open(path)?;
+            let v: Option<i64> = conn.query_row("SELECT COALESCE(MAX(version),0) FROM schema_migrations", [], |r| r.get(0)).ok();
+            if let Some(v) = v.filter(|v| *v < LATEST_SCHEMA) {
+                // Flush the WAL into the main file so the copy is complete.
+                let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                drop(conn);
+                let b = backup_path(path, v);
+                std::fs::copy(path, &b).map_err(|e| StoreError::Backup(e.to_string()))?;
+                backup = Some(b);
+            }
+        }
+        match Connection::open(path).map_err(StoreError::from).and_then(Self::init) {
+            Ok(s) => Ok(s),
+            Err(e) => {
+                if let Some(b) = &backup {
+                    let _ = std::fs::copy(b, path);
+                }
+                Err(e)
+            }
+        }
     }
 
     pub fn open_in_memory() -> Result<Self, StoreError> {
@@ -407,6 +470,97 @@ impl Store {
         Ok(rows)
     }
 
+    // ---------- notifications ----------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_notification(&self, id: &str, rule: &str, dedupe_key: Option<&str>, title: &str, body: &str, source: &str, measured_at: &str, queued: bool) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO notifications(id,rule,dedupe_key,title,body,source,measured_at,queued,read,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,0,?9)",
+            params![id, rule, dedupe_key, title, body, source, measured_at, queued as i64, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_notifications(&self, limit: usize) -> Result<Vec<NotificationRow>, StoreError> {
+        let mut st = self.conn.prepare(
+            "SELECT id,rule,title,body,source,measured_at,queued,read,created_at FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?1",
+        )?;
+        let rows = st
+            .query_map(params![limit as i64], |r| {
+                Ok(NotificationRow {
+                    id: r.get(0)?,
+                    rule: r.get(1)?,
+                    title: r.get(2)?,
+                    body: r.get(3)?,
+                    source: r.get(4)?,
+                    measured_at: r.get(5)?,
+                    queued: r.get::<_, i64>(6)? != 0,
+                    read: r.get::<_, i64>(7)? != 0,
+                    created_at: r.get(8)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn mark_notifications_read(&self) -> Result<usize, StoreError> {
+        Ok(self.conn.execute("UPDATE notifications SET read=1 WHERE read=0", [])?)
+    }
+
+    pub fn clear_notifications(&self) -> Result<usize, StoreError> {
+        Ok(self.conn.execute("DELETE FROM notifications", [])?)
+    }
+
+    // ---------- reminders ----------
+
+    pub fn insert_reminder(&self, id: &str, text: &str, due_at: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO reminders(id,text,due_at,created_at,state) VALUES (?1,?2,?3,?4,'pending')",
+            params![id, text, due_at, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_reminders(&self, pending_only: bool, limit: usize) -> Result<Vec<ReminderRow>, StoreError> {
+        let sql = if pending_only {
+            "SELECT id,text,due_at,created_at,state,fired_at FROM reminders WHERE state='pending' ORDER BY due_at LIMIT ?1"
+        } else {
+            "SELECT id,text,due_at,created_at,state,fired_at FROM reminders ORDER BY due_at DESC LIMIT ?1"
+        };
+        let mut st = self.conn.prepare(sql)?;
+        let rows = st
+            .query_map(params![limit as i64], |r| {
+                Ok(ReminderRow { id: r.get(0)?, text: r.get(1)?, due_at: r.get(2)?, created_at: r.get(3)?, state: r.get(4)?, fired_at: r.get(5)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Move a pending reminder to `state` (fired / cancelled / missed).
+    /// Returns false if it was not pending (already handled: no double fire).
+    pub fn settle_reminder(&self, id: &str, state: &str) -> Result<bool, StoreError> {
+        let n = self.conn.execute(
+            "UPDATE reminders SET state=?2, fired_at=?3 WHERE id=?1 AND state='pending'",
+            params![id, state, ids::now_rfc3339()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Pending reminders more than `grace_s` overdue become "missed".
+    pub fn miss_overdue_reminders(&self, grace_s: i64) -> Result<Vec<ReminderRow>, StoreError> {
+        let cutoff = ids::rfc3339(ids::now() - time::Duration::seconds(grace_s));
+        let mut st = self.conn.prepare("SELECT id,text,due_at,created_at,state,fired_at FROM reminders WHERE state='pending' AND due_at < ?1")?;
+        let rows = st
+            .query_map(params![cutoff], |r| {
+                Ok(ReminderRow { id: r.get(0)?, text: r.get(1)?, due_at: r.get(2)?, created_at: r.get(3)?, state: r.get(4)?, fired_at: r.get(5)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for r in &rows {
+            self.settle_reminder(&r.id, "missed")?;
+        }
+        Ok(rows)
+    }
+
     // ---------- restart policy / retention ----------
 
     /// Run at startup: close expired grants, mark in-flight tasks interrupted
@@ -437,6 +591,8 @@ impl Store {
         let cutoff = ids::rfc3339(now - time::Duration::days(RETENTION_DAYS));
         let purged_tasks = tx.execute("DELETE FROM tasks WHERE started_at < ?1", params![cutoff])?;
         let _ = tx.execute("DELETE FROM jobs WHERE started_at < ?1", params![cutoff])?;
+        let _ = tx.execute("DELETE FROM notifications WHERE created_at < ?1", params![cutoff])?;
+        let _ = tx.execute("DELETE FROM reminders WHERE state <> 'pending' AND due_at < ?1", params![cutoff])?;
         tx.commit()?;
         Ok(RecoveryReport { interrupted_tasks, unknown_intents, expired_grants, purged_tasks })
     }
@@ -455,13 +611,68 @@ mod tests {
     #[test]
     fn migrations_apply_and_reverse() {
         let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.schema_version().unwrap(), LATEST_SCHEMA);
+        s.migrate_down(2).unwrap();
         assert_eq!(s.schema_version().unwrap(), 2);
         s.migrate_down(1).unwrap();
         assert_eq!(s.schema_version().unwrap(), 1);
         s.migrate_down(0).unwrap();
         assert_eq!(s.schema_version().unwrap(), 0);
         s.migrate_up().unwrap();
-        assert_eq!(s.schema_version().unwrap(), 2);
+        assert_eq!(s.schema_version().unwrap(), LATEST_SCHEMA);
+    }
+
+    #[test]
+    fn upgrade_backs_up_the_database_first_and_keeps_data() {
+        let dir = std::env::temp_dir().join(format!("zeno-store-{}", ids::new_id("t")));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("zeno.db");
+        {
+            let mut s = Store::open(&db).unwrap();
+            s.set_pref("preferred_name", "Rahul").unwrap();
+            s.migrate_down(2).unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.schema_version().unwrap(), LATEST_SCHEMA);
+        assert_eq!(s.get_pref("preferred_name").unwrap().as_deref(), Some("Rahul"));
+        let bak = backup_path(&db, 2);
+        assert!(bak.exists(), "pre-migration copy kept at {}", bak.display());
+        let old = Connection::open(&bak).unwrap();
+        let v: i64 = old.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 2);
+        drop(old);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_corrupt_database_is_reported_not_silently_replaced() {
+        let dir = std::env::temp_dir().join(format!("zeno-store-{}", ids::new_id("t")));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("zeno.db");
+        let junk = b"this is not a sqlite database at all, just junk bytes for the test....".to_vec();
+        std::fs::write(&db, &junk).unwrap();
+        assert!(Store::open(&db).is_err());
+        assert_eq!(std::fs::read(&db).unwrap(), junk);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notifications_and_reminders_roundtrip_without_double_fire() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_notification("n1", "battery_low", Some("battery_low:battery"), "Low battery", "Battery is at 19%", "rule: battery_low", "2026-12-21T10:00:00Z", false).unwrap();
+        let n = s.list_notifications(10).unwrap();
+        assert_eq!(n.len(), 1);
+        assert!(!n[0].read);
+        assert_eq!(s.mark_notifications_read().unwrap(), 1);
+        s.insert_reminder("r1", "stretch", "2000-01-01T00:00:00Z").unwrap();
+        s.insert_reminder("r2", "call", "2999-01-01T00:00:00Z").unwrap();
+        let missed = s.miss_overdue_reminders(120).unwrap();
+        assert_eq!(missed.len(), 1);
+        assert_eq!(missed[0].id, "r1");
+        assert!(s.settle_reminder("r2", "fired").unwrap());
+        assert!(!s.settle_reminder("r2", "fired").unwrap(), "a reminder fires once");
+        assert!(s.list_reminders(true, 10).unwrap().is_empty());
     }
 
     #[test]

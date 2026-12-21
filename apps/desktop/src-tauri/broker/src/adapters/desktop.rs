@@ -275,6 +275,48 @@ pub struct SystemSnapshot {
     pub uptime_h: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct WifiState {
+    pub adapter: String,
+    pub connected: bool,
+    pub ssid: Option<String>,
+    /// 0..=100 signal quality.
+    pub signal: Option<u32>,
+    pub radio_on: Option<bool>,
+}
+
+/// Device and network state; every field is only what Windows reported
+/// (None = not available on this PC).
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct DeviceStatus {
+    pub wifi: Option<WifiState>,
+    pub bluetooth_on: Option<bool>,
+    pub bluetooth_connected: Vec<String>,
+    pub network_connected: Option<bool>,
+    pub internet: Option<bool>,
+    pub power_plan: Option<String>,
+    pub battery_percent: Option<u32>,
+    pub on_battery: Option<bool>,
+    pub charging: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerPlan {
+    pub guid: String,
+    pub name: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SessionOp {
+    Lock,
+    Sleep,
+    Restart { delay_s: u32 },
+    Shutdown { delay_s: u32 },
+    CancelShutdown,
+}
+
 /// What "this" refers to (see `winselect`).
 #[derive(Debug, Clone)]
 pub enum ThisWindow {
@@ -360,6 +402,44 @@ pub trait DesktopAdapter: Send + Sync {
     fn clipboard(&self) -> Result<crate::clip::Clip, AdapterError> {
         Err(AdapterError::Unsupported)
     }
+    /// Wi-Fi, Bluetooth, connectivity, power plan and battery as reported.
+    fn devices(&self) -> Result<DeviceStatus, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn power_plans(&self) -> Result<Vec<PowerPlan>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Activate one listed plan; returns the plans read back afterwards.
+    fn set_power_plan(&self, _guid: &str) -> Result<Vec<PowerPlan>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Lock / sleep / delayed restart or shutdown / cancel a pending one.
+    fn session(&self, _op: SessionOp) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Visible app windows whose title suggests unsaved changes ("*name",
+    /// "● name"), as "App: title".
+    fn unsaved_windows(&self) -> Vec<String> {
+        vec![]
+    }
+    /// Open an allow-listed URI (ms-settings: pages) with the shell.
+    fn open_uri(&self, _uri: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Whether the interactive session is locked (None = unknown).
+    fn session_locked(&self) -> Option<bool> {
+        None
+    }
+    /// Windows failing IsHungAppWindow: ("pid:start", app label).
+    fn hung_windows(&self) -> Vec<(String, String)> {
+        vec![]
+    }
+}
+
+/// Titles that mark unsaved changes: Notepad/Office "*name", VS Code "● name".
+pub fn title_suggests_unsaved(title: &str) -> bool {
+    let t = title.trim_start();
+    t.starts_with('*') || t.starts_with('●') || t.contains(" *") || title.contains("(Unsaved)") || title.to_lowercase().contains("unsaved")
 }
 
 /// Refuses everything (non-Windows builds and tests that don't need it).

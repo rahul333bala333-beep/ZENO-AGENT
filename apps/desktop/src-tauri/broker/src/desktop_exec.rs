@@ -27,6 +27,8 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod assist;
+
 pub const DESKTOP_DEADLINE_SECS: i64 = 120;
 pub const REVIEW_TTL: Duration = Duration::from_secs(60);
 pub const DEEP_SAMPLE_MS: u64 = 30_000;
@@ -38,6 +40,7 @@ pub struct PendingReview {
 /// Before/after of the last verified reversible changes (memory only).
 #[derive(Debug, Clone)]
 pub enum UndoEntry {
+    PowerPlan { before_guid: String, before_name: String, after_guid: String },
     Bounds { identity: Identity, before: Rect, after: Rect },
     Show { identity: Identity, before: ShowCmd, after: ShowCmd },
     Volume { before: u32, after: u32 },
@@ -57,6 +60,7 @@ impl UndoEntry {
             UndoEntry::Brightness { before, .. } => format!("the brightness change (back to {before}%)"),
             UndoEntry::CreatedFolder { path, .. } => format!("creating the folder {}", path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
             UndoEntry::Moved { pairs, .. } => format!("moving {} file(s)", pairs.len()),
+            UndoEntry::PowerPlan { before_name, .. } => format!("the power plan change (back to {before_name})"),
         }
     }
 }
@@ -109,7 +113,7 @@ fn needs_lease(a: &Action) -> bool {
     matches!(
         a,
         OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
-            | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo
+            | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. }
     )
 }
 
@@ -476,7 +480,11 @@ impl Broker {
     }
 
     fn notify(&self, title: &str, body: String, job: Option<&Job>, rule: &str) {
-        (self.sink)(BrokerEvent::Notify { title: title.into(), body, job_id: job.map(|j| j.id.clone()), rule: rule.into(), measured_at: ids::now_rfc3339() });
+        let source = match job {
+            Some(j) => format!("{} ({rule})", j.title),
+            None => rule.to_string(),
+        };
+        self.record_notice(rule, job.map(|j| j.id.as_str()), title, &body, &source, false, job);
     }
 
     // ------------------------------------------------------------------ actions
@@ -750,6 +758,9 @@ impl Broker {
             self.clear_marks();
         }
         match a {
+            DeviceStatus { .. } | PowerPlans | SetPowerPlan { .. } | Session { .. } | OpenSettings { .. } | Remind { .. } | ListReminders | CancelReminders { .. } | AlertRule { .. } | ExplainNotice | Briefing => {
+                self.exec_assist(ctx, ord, a)
+            }
             ShowNumbers => self.show_numbers(ctx, ord, sess),
             ShowGrid => self.show_grid(ctx, ord, sess),
             GridZoom { cell } => self.grid_zoom(*cell),
@@ -1790,6 +1801,7 @@ impl Broker {
             UndoEntry::Volume { .. } | UndoEntry::Mute { .. } => self.granted(Scope::Connector("audio".into())),
             UndoEntry::Brightness { .. } => self.granted(Scope::Connector("display".into())),
             UndoEntry::CreatedFolder { folder, .. } | UndoEntry::Moved { folder, .. } => self.granted(Scope::Folder(folder.clone())),
+            UndoEntry::PowerPlan { .. } => self.granted(Scope::Connector("devices".into())),
         };
         if !allowed {
             return Done::refuse(format!("I can't undo {label}: its permission was removed."));
@@ -1846,6 +1858,15 @@ impl Broker {
                     }
                     std::fs::remove_dir(path).map_err(|e| (StepStatus::Failed, ErrorCode::AdapterError, e.to_string()))?;
                     Ok((if path.exists() { StepStatus::Unverified } else { StepStatus::Verified }, "empty folder removed".into(), None))
+                }
+                UndoEntry::PowerPlan { before_guid, after_guid, .. } => {
+                    let now = d.power_plans().map_err(Self::adapter_err)?;
+                    if !now.iter().any(|p| &p.guid == after_guid && p.active) {
+                        return conflict("the power plan was changed");
+                    }
+                    let back = d.set_power_plan(before_guid).map_err(Self::adapter_err)?;
+                    let ok = back.iter().any(|p| &p.guid == before_guid && p.active);
+                    Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, "previous plan active".into(), None))
                 }
                 UndoEntry::Moved { pairs, .. } => {
                     for (from, to, size) in pairs {
@@ -1909,6 +1930,16 @@ fn tool_of(a: &Action) -> &'static str {
         ShowNumbers => "ui.number",
         ShowGrid | GridZoom { .. } | HideMarks => "ui.grid",
         Choose { .. } => "ui.invoke",
+        DeviceStatus { .. } | PowerPlans => "device.status",
+        SetPowerPlan { .. } => "power.plan",
+        Session { op: crate::adapters::desktop::SessionOp::CancelShutdown } => "session.cancel",
+        Session { .. } => "session.power",
+        OpenSettings { .. } => "settings.open",
+        Remind { .. } => "reminder.create",
+        ListReminders | Briefing => "notify.explain",
+        CancelReminders { .. } => "reminder.cancel",
+        AlertRule { .. } => "alerts.config",
+        ExplainNotice => "notify.explain",
     }
 }
 

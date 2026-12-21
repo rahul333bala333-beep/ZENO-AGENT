@@ -876,6 +876,79 @@ impl DesktopAdapter for WinDesktop {
     fn clipboard(&self) -> Result<crate::clip::Clip, AdapterError> {
         read_clipboard()
     }
+
+    fn devices(&self) -> Result<DeviceStatus, AdapterError> {
+        Ok(super::win_devices::status())
+    }
+    fn power_plans(&self) -> Result<Vec<PowerPlan>, AdapterError> {
+        super::win_devices::power_plans()
+    }
+    fn set_power_plan(&self, guid: &str) -> Result<Vec<PowerPlan>, AdapterError> {
+        super::win_devices::set_power_plan(guid)
+    }
+    fn session(&self, op: SessionOp) -> Result<String, AdapterError> {
+        super::win_devices::session(op)
+    }
+    fn open_uri(&self, uri: &str) -> Result<(), AdapterError> {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        // Only ms-settings: pages from the allow-list reach this point.
+        if !uri.starts_with("ms-settings:") || !crate::actions::SETTINGS_PAGES.iter().any(|(_, u, _)| *u == uri) {
+            return Err(AdapterError::Other("that address isn't an allowed Settings page".into()));
+        }
+        let r = unsafe { ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        if (r.0 as isize) <= 32 {
+            return Err(AdapterError::Other(format!("Windows could not open Settings (code {})", r.0 as isize)));
+        }
+        Ok(())
+    }
+    fn session_locked(&self) -> Option<bool> {
+        use windows::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION};
+        unsafe {
+            let mut buf = PWSTR::null();
+            let mut len = 0u32;
+            WTSQuerySessionInformationW(Some(WTS_CURRENT_SERVER_HANDLE), WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buf, &mut len).ok()?;
+            if buf.is_null() || (len as usize) < std::mem::size_of::<WTSINFOEXW>() {
+                return None;
+            }
+            let info = &*(buf.0 as *const WTSINFOEXW);
+            // WTS_SESSIONSTATE_LOCK = 0, UNLOCK = 1 (documented inverted on Windows 7 only).
+            let flags = info.Data.WTSInfoExLevel1.SessionFlags;
+            WTSFreeMemory(buf.0 as *mut _);
+            match flags {
+                0 => Some(true),
+                1 => Some(false),
+                _ => None,
+            }
+        }
+    }
+    fn unsaved_windows(&self) -> Vec<String> {
+        let zp = zeno_pids(std::process::id());
+        uia::top_level_windows()
+            .into_iter()
+            .filter(|h| uia::is_visible(*h))
+            .map(|h| candidate(h, &zp))
+            .filter(|c| (winselect::eligible(c) || c.minimized) && title_suggests_unsaved(&c.title))
+            .map(|c| format!("{}: {}", c.exe.trim_end_matches(".exe"), c.title.chars().take(60).collect::<String>()))
+            .collect()
+    }
+    fn hung_windows(&self) -> Vec<(String, String)> {
+        let zp = zeno_pids(std::process::id());
+        let mut out: Vec<(String, String)> = Vec::new();
+        for h in uia::top_level_windows().into_iter().filter(|h| uia::is_visible(*h)) {
+            let c = candidate(h, &zp);
+            if !(winselect::eligible(&c) || c.minimized) {
+                continue;
+            }
+            if unsafe { IsHungAppWindow(h).as_bool() } {
+                let key = format!("{}:{}", c.pid, c.process_start);
+                if !out.iter().any(|(k, _)| *k == key) {
+                    let label = app_of_window(h).map(|a| a.name.to_string()).unwrap_or_else(|| c.exe.trim_end_matches(".exe").to_string());
+                    out.push((key, label));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Read CF_UNICODETEXT once. Content the copying app marked private for

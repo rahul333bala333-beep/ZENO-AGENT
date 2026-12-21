@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub const REGISTRY_VERSION: &str = "1.1.0";
+pub const REGISTRY_VERSION: &str = "1.2.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +88,10 @@ pub enum Effect {
     OpensWebPage,
     SavesRoutine,
     ReadsClipboard,
+    /// Locks, sleeps, restarts or shuts down the Windows session.
+    EndsSession,
+    /// Creates a local reminder / changes a notification rule.
+    SchedulesNotice,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -378,6 +382,24 @@ fn desktop_tools() -> Vec<ToolSpec> {
           "sqlite: the routine row exists with the reviewed steps and a new version", Some("delete the routine in Automations")),
         t("undo.apply", vec![a("what", 64, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
           "the recorded after-state still holds before undoing; the before-state is read back afterwards", None),
+        t("device.status", vec![e("what", vec!["all", "wifi", "bluetooth", "network", "battery", "power"])], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Connector("devices".into()), vec![],
+          "Native Wifi WlanQueryInterface, Windows.Devices.Radios / Enumeration, Network List Manager GetConnectivity, PowerGetActiveScheme, GetSystemPowerStatus", None),
+        t("power.plan", vec![a("plan", 40, true), a("name", 64, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Connector("devices".into()), vec![ChangesSystemSetting],
+          "powrprof: PowerGetActiveScheme reads back the requested plan after PowerSetActiveScheme (only plans Windows lists)", Some("reactivate the previous plan if it is still unchanged")),
+        t("session.power", vec![e("op", vec!["lock", "sleep", "restart", "shutdown"]), a("delay_s", 6, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Connector("power".into()), vec![EndsSession],
+          "lock: WTS session state reads locked; sleep: SetSuspendState returned after resume; restart/shutdown: shutdown.exe accepted a delayed request (never /f)", Some("\"cancel the shutdown\" before the delay ends")),
+        t("session.cancel", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
+          "shutdown.exe /a exit code 0 (a pending shutdown/restart was cancelled) or 1116 (none pending)", None),
+        t("settings.open", vec![a("page", 40, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![LaunchesProcess],
+          "shell: an allow-listed ms-settings: page was opened; opening Settings never counts as making the change", None),
+        t("reminder.create", vec![a("due", 40, true), a("chars", 6, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![SchedulesNotice],
+          "sqlite: the pending reminder row reads back with the confirmed local time; duplicates within 60 s are refused", Some("\"cancel the reminder\"")),
+        t("reminder.cancel", vec![a("count", 4, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![SchedulesNotice],
+          "sqlite: the reminders are no longer pending", None),
+        t("alerts.config", vec![a("rule", 32, true), a("on", 5, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![SchedulesNotice],
+          "sqlite: the alerts preference reads back with the rule switched; alerts only notify, they never act", None),
+        t("notify.explain", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
+          "sqlite: the last notification's rule, source and measurement time", None),
     ]
 }
 

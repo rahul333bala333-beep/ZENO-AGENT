@@ -270,6 +270,14 @@ fn probe(what: &str) {
     if all || what == "brightness" {
         show("brightness", d.brightness().map(|a| a.into()).unwrap_or_else(|e| e.to_string().into()));
     }
+    if all || what == "devices" {
+        let t0 = Instant::now();
+        show("devices", d.devices().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+        println!("devices read in {} ms", t0.elapsed().as_millis());
+        show("power_plans", d.power_plans().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+        show("unsaved", serde_json::to_value(d.unsaved_windows()).unwrap());
+        show("hung", serde_json::to_value(d.hung_windows()).unwrap());
+    }
     if all || what == "sys" {
         show("system", d.system_snapshot(1500, &CancelToken::detached()).map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
     }

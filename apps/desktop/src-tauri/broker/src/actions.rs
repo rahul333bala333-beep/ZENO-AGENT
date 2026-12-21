@@ -6,7 +6,7 @@
 //! Spoken numbers are converted only for command slots (volume, brightness,
 //! scroll pages, result numbers). Literal text ("type ...") is never changed.
 
-use crate::adapters::desktop::{MediaOp, ScrollDir, ShowCmd};
+use crate::adapters::desktop::{MediaOp, ScrollDir, SessionOp, ShowCmd};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -74,6 +74,24 @@ pub enum Action {
     ShowGrid,
     GridZoom { cell: u32 },
     HideMarks,
+    /// Wi-Fi / Bluetooth / network / battery / power plan, or "all".
+    DeviceStatus { what: String },
+    PowerPlans,
+    SetPowerPlan { name: String },
+    /// Lock, sleep, (scheduled) restart or shutdown, cancel a pending one.
+    Session { op: SessionOp },
+    /// Open an allow-listed Settings page (manual route).
+    OpenSettings { page: String },
+    /// "Remind me in ten minutes to stretch" (text is literal).
+    Remind { due: crate::reminders::Due, text: String },
+    ListReminders,
+    CancelReminders { about: Option<String> },
+    /// Turn one opt-in alert rule on/off ("*last" = the last notice's rule).
+    AlertRule { rule: String, on: bool },
+    /// "Why did you tell me?"
+    ExplainNotice,
+    /// Daily briefing: next reminder, running jobs, latest notice, system.
+    Briefing,
 }
 
 impl Action {
@@ -142,8 +160,54 @@ impl Action {
             MoveToDisplay { target, display } => {
                 if *display == 0 { format!("Move {} to the other display", tgt(target)) } else { format!("Move {} to display {display}", tgt(target)) }
             }
+            DeviceStatus { what } => if what == "all" { "Read device and network status".into() } else { format!("Read {what} status") },
+            PowerPlans => "List power plans".into(),
+            SetPowerPlan { name } => format!("Switch the power plan to {name}"),
+            Session { op } => match op {
+                SessionOp::Lock => "Lock the PC".into(),
+                SessionOp::Sleep => "Put the PC to sleep".into(),
+                SessionOp::Restart { delay_s } => format!("Restart the PC in {}", human_delay(*delay_s)),
+                SessionOp::Shutdown { delay_s } => format!("Shut down the PC in {}", human_delay(*delay_s)),
+                SessionOp::CancelShutdown => "Cancel a scheduled shutdown or restart".into(),
+            },
+            OpenSettings { page } => format!("Open {page} settings"),
+            Remind { .. } => "Create a reminder".into(),
+            ListReminders => "List reminders".into(),
+            CancelReminders { .. } => "Cancel reminders".into(),
+            AlertRule { rule, on } => format!("Turn {} {} alerts", if *on { "on" } else { "off" }, if rule == "*last" { "the last".to_string() } else { crate::proactive::rule_name(rule).to_lowercase() }),
+            ExplainNotice => "Explain the last notification".into(),
+            Briefing => "Daily briefing".into(),
         }
     }
+}
+
+pub fn human_delay(s: u32) -> String {
+    match s {
+        s if s < 90 => format!("{s} seconds"),
+        s if s < 5400 => format!("{} minutes", (s + 30) / 60),
+        s => format!("{:.1} hours", s as f64 / 3600.0),
+    }
+}
+
+/// Allow-listed Settings pages (ms-settings URIs) for manual routes.
+pub const SETTINGS_PAGES: &[(&str, &str, &[&str])] = &[
+    ("Bluetooth", "ms-settings:bluetooth", &["bluetooth", "bluetooth and devices", "devices"]),
+    ("Wi-Fi", "ms-settings:network-wifi", &["wifi", "wi-fi", "wi fi", "wireless"]),
+    ("Network", "ms-settings:network", &["network", "internet", "network and internet"]),
+    ("Display", "ms-settings:display", &["display", "screen", "brightness", "monitor"]),
+    ("Sound", "ms-settings:sound", &["sound", "audio", "speakers", "microphone"]),
+    ("Power", "ms-settings:powersleep", &["power", "battery", "power and battery", "sleep", "power mode"]),
+    ("Notifications", "ms-settings:notifications", &["notification", "notifications"]),
+    ("Storage", "ms-settings:storagesense", &["storage", "disk", "storage sense"]),
+    ("Startup apps", "ms-settings:startupapps", &["startup", "startup apps", "start up apps"]),
+    ("Apps", "ms-settings:appsfeatures", &["apps", "installed apps"]),
+    ("Privacy", "ms-settings:privacy", &["privacy", "privacy and security"]),
+    ("Windows Update", "ms-settings:windowsupdate", &["update", "windows update", "updates"]),
+];
+
+pub fn settings_page(spoken: &str) -> Option<(&'static str, &'static str)> {
+    let s = spoken.trim().trim_start_matches("the ").trim();
+    SETTINGS_PAGES.iter().find(|(_, _, al)| al.contains(&s)).map(|(n, u, _)| (*n, *u))
 }
 
 pub fn app_name(id: &str) -> String {
@@ -241,6 +305,14 @@ rx!(OPEN_PROJECT2, r"^open\s+(?:the\s+|my\s+)?project\s+(?P<name>[\w .-]+?)$");
 rx!(RUN_SCRIPT, r"^(?:run|start)\s+(?:the\s+)?(?:npm\s+)?(?:script\s+)?(?P<script>[a-z0-9:_-]+)(?:\s+script)?\s+(?:in|for|on)\s+(?:the\s+|my\s+)?(?:project\s+)?(?P<project>[\w .-]+?)(?:\s+project)?$");
 rx!(STOP_JOB, r"^(?:stop|kill|end|cancel)\s+(?:the\s+)?(?P<which>server|build|job|script|dev\s+server|download\s+alert|diagnostics|measurement)(?:\s+.*)?$");
 rx!(RUN_ROUTINE, r#"^(?:start|run|begin|do|activate)\s+["']?(?P<name>[\w .'-]{2,40}?)["']?(?:\s+routine)?$"#);
+rx!(SET_POWER_PLAN, r"^(?:switch|change|set|put)\s+(?:the\s+|my\s+)?(?:pc\s+|computer\s+|laptop\s+)?(?:power\s+(?:plan|mode)\s+)?(?:to|on)\s+(?:the\s+)?(?P<name>balanced|high\s+performance|power\s+saver|ultimate\s+performance|best\s+performance|battery\s+saver|power\s+saving)(?:\s+(?:mode|plan|power\s+plan))?$|^use\s+(?:the\s+)?(?P<name2>balanced|high\s+performance|power\s+saver|ultimate\s+performance)\s+(?:power\s+)?(?:plan|mode)$");
+rx!(LOCK_PC, r"^(?:lock|lock\s+up)\s+(?:my\s+|the\s+)?(?:pc|computer|laptop|screen|workstation|system)$|^(?:pc|computer|laptop)\s+lock\s+pannu$");
+rx!(SLEEP_PC, r"^(?:put|send)\s+(?:my\s+|the\s+)?(?:pc|computer|laptop|system)\s+to\s+sleep$|^sleep\s+(?:my\s+|the\s+)?(?:pc|computer|laptop)$");
+rx!(POWER_OFF, r"^(?:please\s+)?(?:schedule\s+(?:a\s+)?)?(?P<op>restart|reboot|shut\s*down|turn\s+off|power\s+off)(?:\s+(?:my\s+|the\s+)?(?:pc|computer|laptop|system))?(?:\s+(?:in|after)\s+(?P<n>[\w -]+?)\s+(?P<u>minutes?|mins?|hours?|hrs?|seconds?|secs?))?$");
+rx!(CANCEL_POWER, r"^(?:cancel|abort|stop)\s+(?:the\s+|my\s+)?(?:scheduled\s+|pending\s+)?(?:shut\s*down|restart|reboot)$");
+rx!(OPEN_SETTINGS, r"^(?:open|show|go\s+to)\s+(?:the\s+|my\s+)?(?P<page>[a-z -]+?)\s+settings$");
+rx!(ALERT_RULE, r"^(?P<verb>turn\s+on|enable|start|switch\s+on|turn\s+off|disable|stop|switch\s+off|mute)\s+(?:the\s+|my\s+)?(?P<what>low\s+battery|battery|high\s+cpu|cpu|high\s+memory|memory|ram|low\s+disk(?:\s+space)?|disk(?:\s+space)?|storage|network|internet|wifi|app\s+not\s+responding|not\s+responding|frozen\s+apps?|that|this)\s+(?:alerts?|warnings?|notifications?|notices?)$");
+rx!(CANCEL_REMINDER, r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:the\s+|my\s+)?(?:reminders?|timers?)(?:\s+(?:about|for|to)\s+(?P<about>.+))?$|^stop\s+(?:the\s+)?timer$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -354,6 +426,90 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
     ];
     if let Some((_, a)) = simple.iter().find(|(forms, _)| forms.contains(&n)) {
         return Some(a.clone());
+    }
+    let device: &[(&[&str], &str)] = &[
+        (&["wifi status", "wi-fi status", "is wifi on", "is wi-fi on", "am i connected to wifi", "am i on wifi", "what wifi am i on", "which wifi am i on", "what wi-fi am i on", "what network am i on", "wifi connect aagi irukka", "wifi irukka"], "wifi"),
+        (&["bluetooth status", "is bluetooth on", "show bluetooth", "show my bluetooth", "show bluetooth devices", "what bluetooth devices are connected", "bluetooth devices", "connected devices", "what devices are connected", "bluetooth on-a irukka"], "bluetooth"),
+        (&["network status", "am i online", "am i connected", "am i connected to the internet", "is the internet working", "is my internet working", "internet status", "do i have internet", "check the internet", "internet irukka", "net irukka"], "network"),
+        (&["battery status", "am i charging", "is it charging", "is the laptop charging", "is my laptop charging", "is the battery charging", "charging status", "charge aagudha", "charge aaguthaa"], "battery"),
+        (&["what power plan am i on", "which power plan am i on", "what's my power plan", "what is my power plan", "current power plan", "power plan status", "what power mode am i on"], "power"),
+        (&["device status", "devices status", "show my devices", "show device status", "system information", "show system information", "system info"], "all"),
+    ];
+    if let Some((_, w)) = device.iter().find(|(forms, _)| forms.contains(&n)) {
+        return Some(DeviceStatus { what: (*w).to_string() });
+    }
+    let more: &[(&[&str], Action)] = &[
+        (&["list power plans", "show power plans", "what power plans do i have", "list power modes"], PowerPlans),
+        (&["what are my reminders", "list reminders", "list my reminders", "show reminders", "show my reminders", "what reminders do i have", "any reminders", "do i have any reminders"], ListReminders),
+        (&["why did you tell me", "why did you tell me that", "why did you notify me", "why that alert", "why that notification", "what was that alert", "what was that notification", "why did i get that alert"], ExplainNotice),
+        (&["daily briefing", "give me a briefing", "give me my briefing", "brief me", "what did i miss", "what's next", "what is next", "morning briefing", "briefing"], Briefing),
+    ];
+    if let Some((_, a)) = more.iter().find(|(forms, _)| forms.contains(&n)) {
+        return Some(a.clone());
+    }
+    if let Some((due, text)) = crate::reminders::parse(n, raw) {
+        if !text.trim().is_empty() {
+            return Some(Remind { due, text });
+        }
+    }
+    if let Some(c) = CANCEL_REMINDER.captures(n) {
+        return Some(CancelReminders { about: c.name("about").map(|m| m.as_str().trim().to_string()) });
+    }
+    if let Some(c) = SET_POWER_PLAN.captures(n) {
+        let raw_name = c.name("name").or_else(|| c.name("name2")).map(|m| m.as_str()).unwrap_or("");
+        let name = match raw_name.split_whitespace().collect::<Vec<_>>().join(" ").as_str() {
+            "best performance" => "high performance".to_string(),
+            "battery saver" | "power saving" => "power saver".to_string(),
+            x => x.to_string(),
+        };
+        return Some(SetPowerPlan { name });
+    }
+    if LOCK_PC.is_match(n) {
+        return Some(Session { op: SessionOp::Lock });
+    }
+    if SLEEP_PC.is_match(n) {
+        return Some(Session { op: SessionOp::Sleep });
+    }
+    if CANCEL_POWER.is_match(n) {
+        return Some(Session { op: SessionOp::CancelShutdown });
+    }
+    if let Some(c) = POWER_OFF.captures(n) {
+        // A bare "restart" / "shut down" needs the device word or a delay,
+        // so "restart the music" or "turn off the lights" never match here.
+        let has_dev = ["pc", "computer", "laptop", "system"].iter().any(|w| n.split_whitespace().any(|x| x == *w));
+        if has_dev || c.name("n").is_some() || n.starts_with("schedule") {
+            let delay_s = match (c.name("n"), c.name("u")) {
+                (Some(nn), Some(u)) => {
+                    let v = number(nn.as_str())?;
+                    let u = u.as_str();
+                    let s = if u.starts_with('h') { v * 3600 } else if u.starts_with('s') { v } else { v * 60 };
+                    s.clamp(30, 24 * 3600)
+                }
+                _ => 60,
+            };
+            let op = &c["op"];
+            return Some(Session { op: if op.starts_with("re") { SessionOp::Restart { delay_s } } else { SessionOp::Shutdown { delay_s } } });
+        }
+    }
+    if let Some(c) = OPEN_SETTINGS.captures(n) {
+        if let Some((page, _)) = settings_page(&c["page"]) {
+            return Some(OpenSettings { page: page.to_string() });
+        }
+    }
+    if let Some(c) = ALERT_RULE.captures(n) {
+        let v = &c["verb"];
+        let on = v.contains("on") || v == "enable" || v == "start";
+        let w = &c["what"];
+        let rule = match w {
+            x if x.contains("battery") => "battery_low",
+            x if x.contains("cpu") => "cpu_high",
+            x if x.contains("memory") || x == "ram" => "memory_high",
+            x if x.contains("disk") || x == "storage" => "disk_low",
+            "network" | "internet" | "wifi" => "network_down",
+            "that" | "this" => "*last",
+            _ => "app_not_responding",
+        };
+        return Some(AlertRule { rule: rule.into(), on });
     }
     if let Some(c) = SAVE_ROUTINE.captures(n) {
         let name = c["name"].trim().to_string();
@@ -560,7 +716,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -610,6 +766,37 @@ mod tests {
 
     fn p(s: &str) -> Vec<Action> {
         parse_steps(s).unwrap_or_else(|| panic!("no parse: {s}"))
+    }
+
+    #[test]
+    fn devices_power_reminders_and_alerts_parse() {
+        use crate::adapters::desktop::SessionOp;
+        assert_eq!(p("What WiFi am I on?"), vec![DeviceStatus { what: "wifi".into() }]);
+        assert_eq!(p("Show Bluetooth"), vec![DeviceStatus { what: "bluetooth".into() }]);
+        assert_eq!(p("am I online"), vec![DeviceStatus { what: "network".into() }]);
+        assert_eq!(p("is the laptop charging"), vec![DeviceStatus { what: "battery".into() }]);
+        assert_eq!(p("switch to the power saver plan"), vec![SetPowerPlan { name: "power saver".into() }]);
+        assert_eq!(p("set the power plan to high performance"), vec![SetPowerPlan { name: "high performance".into() }]);
+        assert_eq!(p("use balanced power plan"), vec![SetPowerPlan { name: "balanced".into() }]);
+        assert_eq!(p("lock my PC"), vec![Session { op: SessionOp::Lock }]);
+        assert_eq!(p("put the computer to sleep"), vec![Session { op: SessionOp::Sleep }]);
+        assert_eq!(p("restart my computer"), vec![Session { op: SessionOp::Restart { delay_s: 60 } }]);
+        assert_eq!(p("shut down the pc in 30 minutes"), vec![Session { op: SessionOp::Shutdown { delay_s: 1800 } }]);
+        assert_eq!(p("schedule a shutdown in 2 hours"), vec![Session { op: SessionOp::Shutdown { delay_s: 7200 } }]);
+        assert_eq!(p("cancel the shutdown"), vec![Session { op: SessionOp::CancelShutdown }]);
+        assert!(parse_steps("restart").is_none(), "a bare restart is not a power request");
+        assert!(parse_steps("turn off the lights").is_none());
+        assert_eq!(p("open bluetooth settings"), vec![OpenSettings { page: "Bluetooth".into() }]);
+        assert!(parse_steps("open registry settings").is_none());
+        assert_eq!(p("Remind me in 10 minutes to stretch and drink water"), vec![Remind { due: crate::reminders::Due::In { minutes: 10 }, text: "stretch and drink water".into() }]);
+        assert_eq!(p("what are my reminders"), vec![ListReminders]);
+        assert_eq!(p("cancel my reminders"), vec![CancelReminders { about: None }]);
+        assert_eq!(p("cancel the reminder about the standup"), vec![CancelReminders { about: Some("the standup".into()) }]);
+        assert_eq!(p("turn on low battery alerts"), vec![AlertRule { rule: "battery_low".into(), on: true }]);
+        assert_eq!(p("disable that alert"), vec![AlertRule { rule: "*last".into(), on: false }]);
+        assert_eq!(p("turn off cpu warnings"), vec![AlertRule { rule: "cpu_high".into(), on: false }]);
+        assert_eq!(p("Why did you tell me?"), vec![ExplainNotice]);
+        assert_eq!(p("what did I miss"), vec![Briefing]);
     }
 
     #[test]

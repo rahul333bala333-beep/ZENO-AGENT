@@ -9,6 +9,8 @@ pub mod desktop;
 #[cfg(windows)]
 pub mod uia;
 #[cfg(windows)]
+pub mod win_devices;
+#[cfg(windows)]
 pub mod win_ocr;
 #[cfg(windows)]
 pub mod win_system;

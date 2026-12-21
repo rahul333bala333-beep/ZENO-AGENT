@@ -37,6 +37,9 @@ struct Fake {
     on_display: Mutex<usize>,
     ui: Mutex<Vec<UiTarget>>,
     this: Mutex<Option<ThisWindow>>,
+    battery: Mutex<Option<(u32, bool)>>,
+    plans: Mutex<Vec<PowerPlan>>,
+    unsaved: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -45,6 +48,10 @@ impl Fake {
         *f.volume.lock() = 50;
         *f.next_hwnd.lock() = 1000;
         *f.bounds.lock() = Rect { left: 100, top: 100, right: 700, bottom: 600 };
+        *f.plans.lock() = vec![
+            PowerPlan { guid: "381b4222-f694-41f0-9685-ff5bb260df2e".into(), name: "Balanced".into(), active: true },
+            PowerPlan { guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c".into(), name: "High performance".into(), active: false },
+        ];
         Arc::new(f)
     }
     fn add(&self, w: WinInfo, front: bool) {
@@ -113,6 +120,44 @@ impl DesktopAdapter for Fake {
     }
     fn previous_window(&self, exclude_pid: u32) -> Option<WinInfo> {
         self.windows.lock().iter().find(|w| w.identity.pid != exclude_pid).cloned()
+    }
+    fn devices(&self) -> Result<DeviceStatus, AdapterError> {
+        let b = *self.battery.lock();
+        Ok(DeviceStatus {
+            wifi: Some(WifiState { adapter: "Test Wi-Fi".into(), connected: true, ssid: Some("Lab".into()), signal: Some(70), radio_on: Some(true) }),
+            bluetooth_on: Some(false),
+            bluetooth_connected: vec![],
+            network_connected: Some(true),
+            internet: Some(true),
+            power_plan: self.plans.lock().iter().find(|p| p.active).map(|p| p.name.clone()),
+            battery_percent: b.map(|x| x.0),
+            on_battery: b.map(|x| x.1),
+            charging: b.map(|x| !x.1),
+        })
+    }
+    fn power_plans(&self) -> Result<Vec<PowerPlan>, AdapterError> {
+        Ok(self.plans.lock().clone())
+    }
+    fn set_power_plan(&self, guid: &str) -> Result<Vec<PowerPlan>, AdapterError> {
+        self.log(format!("power_plan {guid}"));
+        for p in self.plans.lock().iter_mut() {
+            p.active = p.guid == guid;
+        }
+        Ok(self.plans.lock().clone())
+    }
+    fn session(&self, op: SessionOp) -> Result<String, AdapterError> {
+        self.log(format!("session {op:?}"));
+        Ok("accepted".into())
+    }
+    fn session_locked(&self) -> Option<bool> {
+        Some(self.called("session Lock") > 0)
+    }
+    fn unsaved_windows(&self) -> Vec<String> {
+        self.unsaved.lock().clone()
+    }
+    fn open_uri(&self, uri: &str) -> Result<(), AdapterError> {
+        self.log(format!("uri {uri}"));
+        Ok(())
     }
     fn this_window(&self, own: u32) -> ThisWindow {
         if let Some(t) = self.this.lock().clone() {
@@ -206,6 +251,7 @@ impl DesktopAdapter for Fake {
         Err(AdapterError::Unsupported)
     }
     fn system_snapshot(&self, ms: u64, _: &CancelToken) -> Result<SystemSnapshot, AdapterError> {
+        let batt = *self.battery.lock();
         Ok(SystemSnapshot {
             sample_ms: ms,
             cpu: 12.0,
@@ -216,8 +262,8 @@ impl DesktopAdapter for Fake {
             top_memory: vec![],
             disks: vec![],
             gpu: None,
-            battery_percent: None,
-            on_battery: None,
+            battery_percent: batt.map(|b| b.0),
+            on_battery: batt.map(|b| b.1),
             uptime_h: 1.0,
         })
     }
@@ -397,6 +443,148 @@ fn this_means_the_window_behind_zeno_and_unapproved_apps_are_refused() {
     let o = r.b.handle("snap this right", Source::Typed);
     assert_ne!(o.label, Some("Verified"));
     assert_eq!(r.d.called("snap"), 1);
+}
+
+fn reviews_seen(r: &Rig) -> Vec<(String, Vec<String>)> {
+    r.ev.lock().iter().filter_map(|e| match e {
+        BrokerEvent::Review { title, details, .. } => Some((title.clone(), details.clone())),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn device_status_needs_the_devices_grant_and_reports_only_what_was_read() {
+    let r = rig(&[]);
+    let o = r.b.handle("what wifi am i on", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("not in your grants") || o.reply.to_lowercase().contains("devices"), "{}", o.reply);
+    r.b.set_grant("connector", "devices", true).unwrap();
+    let o = r.b.handle("what wifi am i on", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(o.reply, "Wi-Fi is connected to Lab with 70% signal.");
+    let o = r.b.handle("is the laptop charging", Source::Typed);
+    assert_eq!(o.reply, "This PC reports no battery.");
+}
+
+#[test]
+fn power_plan_change_is_reviewed_verified_and_undoable() {
+    let r = rig(&[("connector", "devices")]);
+    let h = answer_review(&r, true);
+    let o = r.b.handle("switch to the high performance plan", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("power_plan 8c5e7fda"), 1);
+    let rv = reviews_seen(&r);
+    assert!(rv[0].0.contains("High performance"));
+    assert!(rv[0].1.iter().any(|d| d.contains("Current plan: Balanced")));
+    let o = r.b.handle("undo that", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(r.d.plans.lock().iter().any(|p| p.name == "Balanced" && p.active));
+    // Denied: nothing changes.
+    let h = answer_review(&r, false);
+    let o = r.b.handle("set the power plan to high performance", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(r.d.called("power_plan 8c5e7fda"), 1);
+    // A plan this PC doesn't have is asked about, not guessed.
+    let o = r.b.handle("switch to the ultimate performance plan", Source::Voice);
+    assert!(o.reply.contains("no \"ultimate performance\" plan"), "{}", o.reply);
+}
+
+#[test]
+fn session_power_needs_a_trusted_review_and_lists_unsaved_work() {
+    let r = rig(&[("connector", "power")]);
+    r.d.unsaved.lock().push("notepad: *draft - Notepad".into());
+    // Denied (or expired / stopped): nothing reaches Windows.
+    let h = answer_review(&r, false);
+    let o = r.b.handle("shut down the pc in 30 minutes", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(r.d.called("session"), 0);
+    let rv = reviews_seen(&r);
+    assert!(rv[0].1.iter().any(|d| d.contains("*draft")), "{:?}", rv[0].1);
+    assert!(rv[0].1.iter().any(|d| d.contains("Nothing is force-closed")));
+    // Approved in ZENO's window: scheduled once.
+    let h = answer_review(&r, true);
+    let o = r.b.handle("restart my computer in 10 minutes", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("session Restart { delay_s: 600 }"), 1);
+    // Cancelling a pending shutdown needs no review.
+    let o = r.b.handle("cancel the shutdown", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("session CancelShutdown"), 1);
+    // Lock is verified from the session state.
+    let h = answer_review(&r, true);
+    let o = r.b.handle("lock my pc", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    // Without the power grant nothing is even reviewed.
+    let r2 = rig(&[]);
+    let o = r2.b.handle("lock my pc", Source::Voice);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(reviews_seen(&r2).is_empty());
+}
+
+#[test]
+fn settings_route_opens_the_page_and_never_claims_the_change() {
+    let r = rig(&[]);
+    let o = r.b.handle("open bluetooth settings", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.contains("I won't count it as done"));
+    assert_eq!(r.d.called("uri ms-settings:bluetooth"), 1);
+}
+
+#[test]
+fn reminders_are_created_once_fire_once_and_can_be_cancelled() {
+    let r = rig(&[]);
+    let o = r.b.handle("Remind me in 10 minutes to Stretch", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.contains("Stretch"));
+    let o = r.b.handle("remind me in 10 minutes to stretch", Source::Voice);
+    assert!(o.reply.contains("didn't add it twice"), "{}", o.reply);
+    assert_eq!(r.b.reminders(true).len(), 1);
+    // A due reminder (created from the UI in the past) fires exactly once.
+    let past = zeno_broker::ids::rfc3339(zeno_broker::ids::now() - time::Duration::seconds(5));
+    r.b.create_reminder_at("Join the call", &past).unwrap();
+    r.b.tick_proactive();
+    r.b.tick_proactive();
+    let fired: Vec<_> = r.ev.lock().iter().filter_map(|e| match e {
+        BrokerEvent::Notify { title, body, .. } if title == "Reminder" => Some(body.clone()),
+        _ => None,
+    }).collect();
+    assert_eq!(fired, vec!["Join the call".to_string()]);
+    // Long overdue (ZENO was closed): reported as missed, not fired as on time.
+    let old = zeno_broker::ids::rfc3339(zeno_broker::ids::now() - time::Duration::hours(3));
+    r.b.create_reminder_at("Old one", &old).unwrap();
+    r.b.tick_proactive();
+    assert!(r.b.notifications(10).iter().any(|n| n.title == "Missed reminder"));
+    let o = r.b.handle("cancel my reminders", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(r.b.reminders(true).is_empty());
+}
+
+#[test]
+fn opt_in_alerts_notify_once_explain_themselves_and_can_be_disabled() {
+    let r = rig(&[]);
+    *r.d.battery.lock() = Some((12, true));
+    // Off by default: nothing.
+    r.b.tick_proactive();
+    assert!(r.b.notifications(10).is_empty());
+    let o = r.b.handle("turn on low battery alerts", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(r.b.alerts().battery_low);
+    r.b.tick_proactive();
+    r.b.tick_proactive();
+    let n = r.b.notifications(10);
+    assert_eq!(n.len(), 1, "{n:?}");
+    assert!(n[0].body.contains("12%"));
+    let o = r.b.handle("why did you tell me", Source::Voice);
+    assert!(o.reply.contains("Low battery") && o.reply.contains("rule"), "{}", o.reply);
+    let o = r.b.handle("disable that alert", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.contains("Low battery alerts are off"), "{}", o.reply);
+    assert!(!r.b.alerts().battery_low);
 }
 
 #[test]
