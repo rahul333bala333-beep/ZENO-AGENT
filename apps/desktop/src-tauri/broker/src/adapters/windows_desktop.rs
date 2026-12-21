@@ -248,6 +248,50 @@ fn named(u: &Uia, id: &Identity, name: &str) -> Result<Vec<(IUIAutomationElement
     Ok(if exact.is_empty() { prefix } else { exact })
 }
 
+/// Invoke / select / toggle / expand one control through its UIA pattern.
+fn press(e: &IUIAutomationElement, c: &Control) -> Result<Invoked, AdapterError> {
+    unsafe {
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+            p.Invoke().map_err(|x| AdapterError::Other(x.to_string()))?;
+            return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: "invoke".into() });
+        }
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+            p.Select().map_err(|x| AdapterError::Other(x.to_string()))?;
+            let sel = p.CurrentIsSelected().map(|b| b.as_bool()).unwrap_or(false);
+            return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: format!("select (selected: {sel})") });
+        }
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+            p.Toggle().map_err(|x| AdapterError::Other(x.to_string()))?;
+            let st = p.CurrentToggleState().map(|s| s.0).unwrap_or(-1);
+            return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: format!("toggle (state {st})") });
+        }
+        if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
+            p.Expand().map_err(|x| AdapterError::Other(x.to_string()))?;
+            return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: "expand".into() });
+        }
+    }
+    Err(AdapterError::Other(format!("\"{}\" cannot be activated through UI Automation", c.name)))
+}
+
+/// A numberable control, or None if the element is not interactive.
+fn ui_target(e: &IUIAutomationElement) -> Option<UiTarget> {
+    let i = uia::info(e);
+    if !interactive(i.control_type) || i.offscreen {
+        return None;
+    }
+    unsafe {
+        let r = e.CurrentBoundingRectangle().ok()?;
+        Some(UiTarget {
+            key: uia::runtime_id(e)?,
+            kind: kind_name(i.control_type).into(),
+            name: i.name.trim().to_string(),
+            rect: Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            enabled: e.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
+            password: e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false),
+        })
+    }
+}
+
 // ------------------------------------------------------------------ trait impl
 
 impl DesktopAdapter for WinDesktop {
@@ -478,27 +522,50 @@ impl DesktopAdapter for WinDesktop {
         if cancel.is_cancelled() {
             return Err(AdapterError::Cancelled);
         }
-        unsafe {
-            if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
-                p.Invoke().map_err(|x| AdapterError::Other(x.to_string()))?;
-                return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: "invoke".into() });
-            }
-            if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
-                p.Select().map_err(|x| AdapterError::Other(x.to_string()))?;
-                let sel = p.CurrentIsSelected().map(|b| b.as_bool()).unwrap_or(false);
-                return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: format!("select (selected: {sel})") });
-            }
-            if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
-                p.Toggle().map_err(|x| AdapterError::Other(x.to_string()))?;
-                let st = p.CurrentToggleState().map(|s| s.0).unwrap_or(-1);
-                return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: format!("toggle (state {st})") });
-            }
-            if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
-                p.Expand().map_err(|x| AdapterError::Other(x.to_string()))?;
-                return Ok(Invoked { kind: c.kind.clone(), name: c.name.clone(), pattern: "expand".into() });
-            }
+        press(e, c)
+    }
+
+    fn targets(&self, id: &Identity) -> Result<Vec<UiTarget>, AdapterError> {
+        let u = Uia::new().map_err(AdapterError::Inaccessible)?;
+        let root = uia_window(&u, id)?;
+        Ok(onscreen(&u, &root, 4000).iter().filter_map(ui_target).collect())
+    }
+
+    fn target_at(&self, id: &Identity, x: i32, y: i32) -> Result<Option<UiTarget>, AdapterError> {
+        // The window's own visible controls, not a screen hit test: ZENO's
+        // grid layer (or any window on top) can't be mistaken for the target,
+        // and the result is inside this window by construction. The smallest
+        // control containing the point wins (a button over its pane).
+        let inside = |t: &UiTarget| x >= t.rect.left && x < t.rect.right && y >= t.rect.top && y < t.rect.bottom;
+        Ok(self
+            .targets(id)?
+            .into_iter()
+            .filter(|t| t.enabled && inside(t))
+            .min_by_key(|t| ((t.rect.right - t.rect.left) as i64) * ((t.rect.bottom - t.rect.top) as i64)))
+    }
+
+    fn activate(&self, id: &Identity, t: &UiTarget, cancel: &CancelToken) -> Result<Invoked, AdapterError> {
+        let u = Uia::new().map_err(AdapterError::Inaccessible)?;
+        let root = uia_window(&u, id)?;
+        let e = onscreen(&u, &root, 4000)
+            .into_iter()
+            .find(|e| uia::runtime_id(e).as_deref() == Some(t.key.as_str()))
+            .ok_or(AdapterError::Stale)?;
+        let now = ui_target(&e).ok_or(AdapterError::Stale)?;
+        let close = |a: i32, b: i32| (a - b).abs() <= 4;
+        let same_place = close(now.rect.left, t.rect.left) && close(now.rect.top, t.rect.top) && close(now.rect.right, t.rect.right) && close(now.rect.bottom, t.rect.bottom);
+        if now.name != t.name || now.kind != t.kind || !same_place || !now.enabled {
+            return Err(AdapterError::Stale);
         }
-        Err(AdapterError::Other(format!("\"{}\" cannot be activated through UI Automation", c.name)))
+        if cancel.is_cancelled() {
+            return Err(AdapterError::Cancelled);
+        }
+        let c = Control { kind: now.kind.clone(), name: now.name.clone() };
+        if now.kind == "text field" || now.kind == "combo box" {
+            uia::set_focus(&e).map_err(AdapterError::Inaccessible)?;
+            return Ok(Invoked { kind: c.kind, name: c.name, pattern: "focus".into() });
+        }
+        press(&e, &c)
     }
 
     fn find_named(&self, id: &Identity, name: &str) -> Result<Vec<Control>, AdapterError> {

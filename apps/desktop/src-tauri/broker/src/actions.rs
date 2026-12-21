@@ -67,6 +67,13 @@ pub enum Action {
     /// Move a window to display `display` (1 = primary; 0 = "the other
     /// display", valid only with exactly two).
     MoveToDisplay { target: Target, display: u32 },
+    /// "Show numbers": number the visible controls of the window in front.
+    ShowNumbers,
+    /// "Choose twelve": a shown number, or a grid cell (preview, then press).
+    Choose { n: u32 },
+    ShowGrid,
+    GridZoom { cell: u32 },
+    HideMarks,
 }
 
 impl Action {
@@ -127,6 +134,11 @@ impl Action {
             Undo => "Undo the last change".into(),
             ReadClipboard => "Read the clipboard text once".into(),
             ListDisplays => "List the displays".into(),
+            ShowNumbers => "Number the controls in this window".into(),
+            Choose { n } => format!("Choose {n}"),
+            ShowGrid => "Show a grid over this window".into(),
+            GridZoom { cell } => format!("Zoom into cell {cell}"),
+            HideMarks => "Hide numbers and grid".into(),
             MoveToDisplay { target, display } => {
                 if *display == 0 { format!("Move {} to the other display", tgt(target)) } else { format!("Move {} to display {display}", tgt(target)) }
             }
@@ -198,6 +210,8 @@ rx!(WINDOW_CMD, r"^(?P<cmd>minimi[sz]e|maximi[sz]e|restore|un-?minimi[sz]e)\s+(?
 rx!(SNAP, r"^(?:snap|move|put)\s+(?P<tgt>.+?)\s+(?:to\s+|on\s+)?(?:the\s+)?(?P<dir>left|right)(?:\s+side|\s+half)?$");
 rx!(TA_SNAP, r"^(?P<tgt>.+?)\s+(?P<dir>left|right)\s+side(?:-?la|-?le)?\s+(?:vai|vaiyi|vainga|podu)$");
 rx!(PRESS, r"^(?:press|hit|push|tap)\s+(?P<keys>.+?)$");
+rx!(CHOOSE, r"^(?:choose|pick|select|number|go\s+with|option|choose\s+number|pick\s+number|select\s+number|press\s+number|click\s+number|tap\s+number)\s+(?P<n>[\w -]+?)(?:\s+(?:pannu|please))?$");
+rx!(GRID_ZOOM, r"^zoom\s+(?:in\s+)?(?:into|in\s+to|on|to)?\s*(?:cell\s+|square\s+|box\s+)?(?P<n>[\w-]+)$");
 rx!(TO_DISPLAY, r"^(?:move|put|send|throw|take|drag)\s+(?P<tgt>.+?)\s+(?:over\s+)?(?:to|onto|on|into)\s+(?:the\s+|my\s+)?(?:(?:display|monitor|screen)\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|other|next|primary|main)\s+(?:display|monitor|screen))$");
 rx!(TA_TO_DISPLAY, r"^(?P<tgt>idha|idhai|ithai|ithu|idhu|atha|adha|adhai|athu)\s+(?:(?:display|monitor|screen)\s+(?P<n>[\w]+)|(?P<ord>second|other|first|rendaavathu|rendavathu)\s+(?:display|monitor|screen))(?:-?ku|-?kku|-?la)?\s+(?:move\s+pannu|anuppu|maathu|podu|vai)$");
 rx!(TYPE_FIELD, r"(?s)^(?:type|enter|write|search\s+for|find)\s+(?P<text>.+)$");
@@ -323,6 +337,9 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
         (&["read the text i just copied", "read what i copied", "read what i just copied", "read my clipboard", "read the clipboard", "what's in my clipboard", "what is in my clipboard", "what's on my clipboard", "what's on the clipboard", "what did i copy", "what did i just copy", "clipboard-la enna irukku", "clipboard la enna irukku", "copy pannadhu enna"], ReadClipboard),
         (&["list displays", "list my displays", "list monitors", "list my monitors", "what displays do i have", "which displays do i have", "how many monitors do i have", "how many displays do i have", "show monitor names", "show display names", "what monitors do i have"], ListDisplays),
+        (&["show numbers", "show the numbers", "show me numbers", "number the buttons", "number everything", "number the controls", "label the buttons", "numbers kaattu", "numbers kaattunga", "number podu"], ShowNumbers),
+        (&["show grid", "show the grid", "show me the grid", "show a grid", "grid kaattu", "grid podu", "mouse grid"], ShowGrid),
+        (&["hide numbers", "hide the numbers", "clear numbers", "remove numbers", "hide grid", "hide the grid", "close the grid", "close grid", "clear the grid", "remove the grid", "numbers podhum", "grid podhum", "cancel numbers", "cancel grid"], HideMarks),
         (&["undo", "undo that", "undo the last change", "revert that", "put it back", "change it back"], Undo),
         (&["scroll down", "page down please"], Scroll { dir: ScrollDir::Down, pages: 1 }),
         (&["scroll up"], Scroll { dir: ScrollDir::Up, pages: 1 }),
@@ -449,6 +466,17 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
     }
     if n.contains("brightness") && BRI_DOWN.is_match(n) || n == "dimmer" {
         return Some(Brightness { set: None, delta: Some(-10) });
+    }
+    if let Some(c) = CHOOSE.captures(n) {
+        let k = c["n"].trim().trim_start_matches("number ").trim_start_matches("cell ").trim();
+        if let Some(k) = number(k).filter(|k| (1..=99).contains(k)) {
+            return Some(Choose { n: k });
+        }
+    }
+    if let Some(c) = GRID_ZOOM.captures(n) {
+        if let Some(k) = number(&c["n"]).filter(|k| (1..=9).contains(k)) {
+            return Some(GridZoom { cell: k });
+        }
     }
     if let Some(c) = PRESS.captures(n) {
         let keys = c["keys"].trim();
@@ -662,6 +690,20 @@ mod tests {
             vec![SaveRoutine { name: "work mode".into(), steps: vec![OpenApp { app: "notepad".into() }, OpenApp { app: "calculator".into() }, OpenApp { app: "edge".into() }] }]
         );
         assert_eq!(p("start work mode"), vec![RunRoutine { name: "work mode".into() }]);
+    }
+
+    #[test]
+    fn numbers_and_grid() {
+        assert_eq!(p("Show numbers. Choose twelve."), vec![ShowNumbers, Choose { n: 12 }]);
+        assert_eq!(p("pick number 3"), vec![Choose { n: 3 }]);
+        assert_eq!(p("Show grid. Zoom into four. Scroll down two pages."), vec![ShowGrid, GridZoom { cell: 4 }, Scroll { dir: ScrollDir::Down, pages: 2 }]);
+        assert_eq!(p("zoom in to 7"), vec![GridZoom { cell: 7 }]);
+        assert_eq!(p("zoom in"), vec![Keys { chord: "Ctrl+Plus".into() }], "plain zoom in stays a shortcut");
+        assert_eq!(p("hide the numbers"), vec![HideMarks]);
+        assert_eq!(p("numbers kaattu"), vec![ShowNumbers]);
+        assert!(parse_steps("zoom into twelve").is_none(), "grid cells are 1-9");
+        // "click two" still means the control named "two" (Calculator).
+        assert_eq!(p("click two"), vec![Click { name: "two".into() }]);
     }
 
     #[test]

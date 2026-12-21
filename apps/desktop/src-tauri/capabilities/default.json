@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main ZENO window: window controls and event listening only. All broker actions go through typed commands.",
-  "windows": ["main", "overlay"],
+  "windows": ["main", "overlay", "marks"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

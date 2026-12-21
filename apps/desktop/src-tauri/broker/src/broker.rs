@@ -71,6 +71,11 @@ pub enum BrokerEvent {
     Notify { title: String, body: String, job_id: Option<String>, rule: String, measured_at: String },
     /// File search results (paths and modified dates) for the UI.
     Files { items: Vec<crate::files::FileHitView> },
+    /// Numbers or grid to draw over one window (physical pixels). `window`
+    /// None = hide. The overlay is click-through and never takes focus.
+    /// `hwnd` is the target window: the layer sits directly above it in Z
+    /// order (not topmost), so windows in front of the target cover it too.
+    Marks { app: Option<String>, hwnd: Option<isize>, window: Option<crate::adapters::Rect>, marks: Vec<crate::marks::MarkView>, grid: Option<crate::adapters::Rect> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -139,6 +144,10 @@ pub struct Broker {
     pub(crate) jobs: Mutex<HashMap<String, Arc<crate::jobs::Job>>>,
     pub(crate) undo: Mutex<Vec<crate::desktop_exec::UndoEntry>>,
     pub(crate) file_results: Mutex<Vec<crate::files::FileHit>>,
+    /// Numbers shown on screen ("Show numbers"), bound to one window layout.
+    pub(crate) marks: Mutex<Option<crate::marks::MarkSet>>,
+    /// The restricted grid ("Show grid"), bound to one window.
+    pub(crate) grid: Mutex<Option<crate::marks::Grid>>,
     pub(crate) self_ref: Mutex<std::sync::Weak<Broker>>,
 }
 
@@ -203,6 +212,8 @@ impl Broker {
             jobs: Mutex::new(HashMap::new()),
             undo: Mutex::new(Vec::new()),
             file_results: Mutex::new(Vec::new()),
+            marks: Mutex::new(None),
+            grid: Mutex::new(None),
             self_ref: Mutex::new(std::sync::Weak::new()),
         }))
         .map(|b: Arc<Broker>| {
@@ -359,6 +370,7 @@ impl Broker {
     pub fn stop_all(&self) -> StopReport {
         let t0 = Instant::now();
         self.stop.stop_all();
+        self.clear_marks();
         let cancelled_tasks = {
             let live = self.live.lock();
             for t in live.values() {

@@ -21,6 +21,7 @@ pub mod files;
 pub mod jobs;
 pub mod fuzzy;
 pub mod keys;
+pub mod marks;
 pub mod nlu;
 pub mod ids;
 pub mod parser;

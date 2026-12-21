@@ -230,6 +230,24 @@
    "kind": "desktop",
    "group": "media pause",
    "action": "media"
+  },
+  {
+   "u": "numbers kaattu",
+   "kind": "desktop",
+   "group": "show numbers",
+   "action": "show_numbers"
+  },
+  {
+   "u": "grid kaattu",
+   "kind": "desktop",
+   "group": "show grid",
+   "action": "show_grid"
+  },
+  {
+   "u": "numbers podhum",
+   "kind": "desktop",
+   "group": "hide numbers",
+   "action": "hide_marks"
   }
  ]
 }

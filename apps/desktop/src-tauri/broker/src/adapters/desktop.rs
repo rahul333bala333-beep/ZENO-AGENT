@@ -173,6 +173,19 @@ pub struct Control {
     pub name: String,
 }
 
+/// One visible control that can be numbered or found under a grid cell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UiTarget {
+    /// UI Automation runtime id: identifies this exact element while it lives.
+    pub key: String,
+    pub kind: String,
+    pub name: String,
+    /// Physical screen pixels.
+    pub rect: Rect,
+    pub enabled: bool,
+    pub password: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ScreenSummary {
     pub app: String,
@@ -310,6 +323,20 @@ pub trait DesktopAdapter: Send + Sync {
     fn open_path(&self, path: &std::path::Path) -> Result<Option<WinInfo>, AdapterError>;
     /// Move files to the Recycle Bin (undoable by the user from the bin).
     fn recycle(&self, paths: &[PathBuf]) -> Result<(), AdapterError>;
+    /// Visible interactive controls of the window (for numbering).
+    fn targets(&self, _id: &Identity) -> Result<Vec<UiTarget>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// The interactive control under a screen point, only if it belongs to
+    /// this window (for the grid).
+    fn target_at(&self, _id: &Identity, _x: i32, _y: i32) -> Result<Option<UiTarget>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Press (invoke / select / toggle / expand) or focus exactly this
+    /// control, after checking it still has the same identity, name and place.
+    fn activate(&self, _id: &Identity, _t: &UiTarget, _cancel: &CancelToken) -> Result<Invoked, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
     /// Read the clipboard's text once (never cached).
     fn clipboard(&self) -> Result<crate::clip::Clip, AdapterError> {
         Err(AdapterError::Unsupported)

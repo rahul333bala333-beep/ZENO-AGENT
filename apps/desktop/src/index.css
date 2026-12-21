@@ -194,3 +194,5 @@ textarea {
 
 /* Overlay window: the whole window is the panel. */
 .overlay-root, .overlay-root body, .overlay-root #root { height: 100%; overflow: hidden; background: var(--bg); }
+/* Numbers / grid layer: fully transparent, never receives input. */
+.marks-root, .marks-root body, .marks-root #root { height: 100%; overflow: hidden; background: transparent !important; pointer-events: none; }

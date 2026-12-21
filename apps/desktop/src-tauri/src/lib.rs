@@ -2,6 +2,7 @@
 //! live in the broker crate; this layer wires it to the UI, the tray, the
 //! global stop shortcut and the speech sidecar.
 
+mod marks_overlay;
 mod overlay;
 mod sidecar;
 
@@ -627,6 +628,8 @@ pub fn run() {
                     }
                     // A review needs the user: flash ZENO in the taskbar and
                     // show the overlay (no focus change).
+                    // Numbers / grid: move the click-through layer over the window.
+                    BrokerEvent::Marks { window, hwnd, .. } => marks_overlay::place(&emit_handle, window.as_ref(), *hwnd),
                     BrokerEvent::Review { .. } => {
                         if let Some(w) = emit_handle.get_webview_window("main") {
                             let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
@@ -678,6 +681,8 @@ pub fn run() {
 
             build_tray(&handle)?;
             overlay::create(&handle);
+            marks_overlay::create(&handle);
+            marks_overlay::watch_foreground(&handle);
             Ok(())
         })
         .on_window_event(|window, event| {

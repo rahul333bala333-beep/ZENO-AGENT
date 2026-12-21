@@ -116,7 +116,23 @@ export type BrokerEvent =
   | { type: "review_closed"; review_id: string; approved: boolean }
   | { type: "job"; job_id: string; kind: string; title: string; state: string; last_signal: string | null }
   | { type: "notify"; title: string; body: string; job_id: string | null; rule: string; measured_at: string }
-  | { type: "files"; items: FileHit[] };
+  | { type: "files"; items: FileHit[] }
+  /** Numbers or grid over one window (physical px); window null = hide. */
+  | { type: "marks"; app: string | null; hwnd: number | null; window: ScreenRect | null; marks: MarkView[]; grid: ScreenRect | null };
+
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface MarkView {
+  n: number;
+  rect: ScreenRect;
+  /** Screen-reader label, e.g. "button Seven". */
+  label: string;
+}
 
 export interface FileHit {
   index: number;

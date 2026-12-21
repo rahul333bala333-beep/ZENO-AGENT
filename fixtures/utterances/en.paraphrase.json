@@ -434,6 +434,48 @@
    "group": "open file explorer",
    "action": "open_app",
    "action_app": "explorer"
+  },
+  {
+   "u": "Show numbers",
+   "kind": "desktop",
+   "group": "show numbers",
+   "action": "show_numbers"
+  },
+  {
+   "u": "Number the buttons",
+   "kind": "desktop",
+   "group": "show numbers",
+   "action": "show_numbers"
+  },
+  {
+   "u": "Choose twelve",
+   "kind": "desktop",
+   "group": "choose a number",
+   "action": "choose"
+  },
+  {
+   "u": "Pick number 3",
+   "kind": "desktop",
+   "group": "choose a number",
+   "action": "choose"
+  },
+  {
+   "u": "Show grid",
+   "kind": "desktop",
+   "group": "show grid",
+   "action": "show_grid"
+  },
+  {
+   "u": "Zoom into four",
+   "kind": "desktop",
+   "group": "grid zoom",
+   "action": "grid_zoom"
+  },
+  {
+   "u": "Hide the numbers",
+   "kind": "desktop",
+   "group": "hide numbers",
+   "action": "hide_marks"
   }
  ]
 }

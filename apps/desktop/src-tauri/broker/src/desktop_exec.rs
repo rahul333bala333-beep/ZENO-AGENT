@@ -108,7 +108,7 @@ fn needs_lease(a: &Action) -> bool {
     use Action::*;
     matches!(
         a,
-        OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
+        OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
             | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo
     )
 }
@@ -385,6 +385,12 @@ impl Broker {
         self.targets.lock().mint(TargetKind::Window, w.identity.clone(), task_id)
     }
 
+    /// A reference to exactly this (still live) window, e.g. the one the
+    /// numbers or grid were drawn on.
+    fn mint_ref(&self, id: &Identity, task_id: &str) -> Option<String> {
+        self.window.is_alive(id).then(|| self.targets.lock().mint(TargetKind::Window, id.clone(), task_id))
+    }
+
     fn granted(&self, scope: Scope) -> bool {
         self.policy.lock().is_granted(&scope, ids::now())
     }
@@ -472,11 +478,284 @@ impl Broker {
 
     // ------------------------------------------------------------------ actions
 
+    /// Hide numbers and grid (overlay too). Called on Stop and on any action
+    /// that changes the screen.
+    pub(crate) fn clear_marks(&self) {
+        let had = self.marks.lock().take().is_some() | self.grid.lock().take().is_some();
+        if had {
+            (self.sink)(BrokerEvent::Marks { app: None, hwnd: None, window: None, marks: vec![], grid: None });
+        }
+    }
+
+    fn emit_marks(&self) {
+        if let Some(m) = self.marks.lock().as_ref() {
+            (self.sink)(BrokerEvent::Marks { app: Some(m.app.clone()), hwnd: Some(m.identity.top_hwnd), window: Some(m.window.clone()), marks: crate::marks::views(&m.marks), grid: None });
+        } else if let Some(g) = self.grid.lock().as_ref() {
+            (self.sink)(BrokerEvent::Marks { app: Some(g.app.clone()), hwnd: Some(g.identity.top_hwnd), window: Some(g.window.clone()), marks: vec![], grid: Some(g.region.clone()) });
+        }
+    }
+
+    /// "Show numbers": number the enabled, visible controls of "this" window.
+    fn show_numbers(&self, ctx: &Ctx, ord: u32, sess: &mut Session) -> Done {
+        self.clear_marks();
+        let (r, id) = match self.resolve_target(&Target::This, sess, ctx.task_id) {
+            Ok(x) => x,
+            Err(d) => return d,
+        };
+        let (d, wa) = (self.desktop.clone(), self.window.clone());
+        let mut set = None;
+        let res = self.step(ctx, ord, "ui.number", Some(r.clone()), json!({}), false, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let window = wa.bounds(&id).map_err(Self::adapter_err)?;
+            let ts = d.targets(&id).map_err(Self::adapter_err)?;
+            let marks = crate::marks::number(&window, ts);
+            if marks.is_empty() {
+                return Err((StepStatus::Refused, ErrorCode::AdapterError, "I can't see any controls I could number in this window. Try \"show grid\"".into()));
+            }
+            let obs = format!("{} numbers on {} controls; window {:?}", marks.len(), marks.len(), window);
+            set = Some(crate::marks::MarkSet {
+                identity: id.clone(),
+                app: app_name(&id.app),
+                fingerprint: crate::marks::fingerprint(&window, &marks),
+                window,
+                marks,
+                created: Instant::now(),
+            });
+            Ok((StepStatus::Verified, obs, None))
+        });
+        let Some(set) = set else { return Done::from(&res, "", "") };
+        let (n, app) = (set.marks.len(), set.app.clone());
+        *self.grid.lock() = None;
+        *self.marks.lock() = Some(set);
+        self.emit_marks();
+        self.note_window(sess, &r, &id);
+        Done::from(&res, format!("Showing {n} numbers on {app}. Say \"choose\" and a number."), "")
+    }
+
+    fn show_grid(&self, ctx: &Ctx, ord: u32, sess: &mut Session) -> Done {
+        self.clear_marks();
+        let (r, id) = match self.resolve_target(&Target::This, sess, ctx.task_id) {
+            Ok(x) => x,
+            Err(d) => return d,
+        };
+        let wa = self.window.clone();
+        let mut window = None;
+        let res = self.step(ctx, ord, "ui.grid", Some(r.clone()), json!({}), false, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let w = wa.bounds(&id).map_err(Self::adapter_err)?;
+            window = Some(w.clone());
+            Ok((StepStatus::Verified, format!("3 x 3 grid over {w:?}"), None))
+        });
+        let Some(window) = window else { return Done::from(&res, "", "") };
+        let app = app_name(&id.app);
+        *self.grid.lock() = Some(crate::marks::Grid { identity: id.clone(), app: app.clone(), region: window.clone(), window, depth: 0, created: Instant::now(), pending: None });
+        self.emit_marks();
+        self.note_window(sess, &r, &id);
+        Done::from(&res, format!("Grid on {app}. Say \"zoom into\" a cell, or \"choose\" a cell."), "")
+    }
+
+    /// The grid is still valid: same live window, same bounds, not expired.
+    fn grid_valid(&self) -> Result<(), Done> {
+        let mut g = self.grid.lock();
+        let Some(grid) = g.as_ref() else { return Err(Done::clarify("Say \"show grid\" first.")) };
+        let fresh = grid.created.elapsed() < crate::marks::TTL
+            && self.window.is_alive(&grid.identity)
+            && self.window.bounds(&grid.identity).map(|b| crate::marks::same_rect(&b, &grid.window)).unwrap_or(false);
+        if !fresh {
+            *g = None;
+            drop(g);
+            (self.sink)(BrokerEvent::Marks { app: None, hwnd: None, window: None, marks: vec![], grid: None });
+            return Err(Done::refuse("The window moved or the grid expired, so I hid it. Say \"show grid\" again."));
+        }
+        Ok(())
+    }
+
+    fn grid_zoom(&self, cell: u32) -> Done {
+        if let Err(d) = self.grid_valid() {
+            return d;
+        }
+        let mut g = self.grid.lock();
+        let grid = g.as_mut().expect("checked");
+        if grid.depth >= crate::marks::GRID_MAX_DEPTH {
+            return Done::clarify("That's as far as the grid zooms. Say \"choose\" and a cell.");
+        }
+        let Some(r) = crate::marks::cell(&grid.region, cell) else { return Done::clarify("Cells go from 1 to 9.") };
+        grid.region = r;
+        grid.depth += 1;
+        grid.pending = None;
+        drop(g);
+        self.emit_marks();
+        Done::ok(format!("Zoomed into cell {cell}."))
+    }
+
+    /// "Choose N": a shown number, or a grid cell (preview first).
+    fn choose(&self, ctx: &Ctx, ord: u32, n: u32, sess: &mut Session) -> Done {
+        if self.marks.lock().is_some() {
+            return self.choose_number(ctx, ord, n, sess);
+        }
+        if self.grid.lock().is_some() {
+            return self.choose_cell(ctx, ord, n, sess);
+        }
+        Done::clarify("Say \"show numbers\" or \"show grid\" first.")
+    }
+
+    fn expire_numbers(&self, why: &str) -> Done {
+        *self.marks.lock() = None;
+        (self.sink)(BrokerEvent::Marks { app: None, hwnd: None, window: None, marks: vec![], grid: None });
+        Done::refuse(format!("{why}, so those numbers expired and I pressed nothing. Say \"show numbers\" again."))
+    }
+
+    fn choose_number(&self, ctx: &Ctx, ord: u32, n: u32, sess: &mut Session) -> Done {
+        let (identity, _window, fp, created, count, chosen) = {
+            let m = self.marks.lock();
+            let m = m.as_ref().expect("checked");
+            (m.identity.clone(), m.window.clone(), m.fingerprint, m.created, m.marks.len(), m.marks.iter().find(|(k, _)| *k == n).map(|(_, t)| t.clone()))
+        };
+        if created.elapsed() >= crate::marks::TTL {
+            return self.expire_numbers("It's been over two minutes");
+        }
+        let Some(t) = chosen else { return Done::clarify(format!("There's no number {n}. The numbers go from 1 to {count}.")) };
+        // Re-read the window now: the numbers must still describe it.
+        if !self.window.is_alive(&identity) {
+            return self.expire_numbers("That window closed");
+        }
+        let now = match (self.window.bounds(&identity), self.desktop.targets(&identity)) {
+            (Ok(w), Ok(ts)) => {
+                let marks = crate::marks::number(&w, ts);
+                crate::marks::fingerprint(&w, &marks)
+            }
+            _ => 0,
+        };
+        if now != fp {
+            return self.expire_numbers("The window changed since I showed the numbers");
+        }
+        if t.password {
+            return Done { status: StepStatus::HandedBack, say: format!("Number {n} is a password field. Click it and type it yourself."), kind: ReplyKind::Handback };
+        }
+        if risky_control(&t.name) {
+            return Done::refuse(format!("Number {n} is {}, which could send, delete, buy or change something, so I won't press it by voice. Please click it yourself.", label(&t)));
+        }
+        let Some(r) = self.mint_ref(&identity, ctx.task_id) else { return self.expire_numbers("That window closed") };
+        let d = self.desktop.clone();
+        let tt = t.clone();
+        let res = self.step(ctx, ord, "ui.invoke", Some(r.clone()), json!({"name": format!("number {n}")}), true, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let inv = d.activate(&id, &tt, cancel_of(ctx)).map_err(Self::adapter_err)?;
+            Ok((StepStatus::Verified, format!("number {n}: {} \"{}\" via {}", inv.kind, inv.name, inv.pattern), None))
+        });
+        let mut changed = false;
+        if res.status == StepStatus::Verified {
+            self.note_window(sess, &r, &identity);
+            changed = self.renumber_after_press(&identity, fp);
+        }
+        let verb = if t.kind == "text field" || t.kind == "combo box" { "Focused" } else { "Pressed" };
+        let more = if changed { " The window changed, so I renumbered it: check the numbers before choosing again." } else { "" };
+        Done::from(&res, format!("{verb} {}.{more}", label(&t)), "I'm not sure that control responded.")
+    }
+
+    /// After a press the app may enable, hide or move controls. Like Voice
+    /// Access, show fresh numbers at once: the old ones can no longer be
+    /// chosen (the set is replaced). Returns true if the numbers changed.
+    fn renumber_after_press(&self, identity: &Identity, old: u64) -> bool {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let (Ok(w), Ok(ts)) = (self.window.bounds(identity), self.desktop.targets(identity)) else {
+            self.clear_marks();
+            return true;
+        };
+        let marks = crate::marks::number(&w, ts);
+        let fp = crate::marks::fingerprint(&w, &marks);
+        if fp == old {
+            return false;
+        }
+        if marks.is_empty() {
+            self.clear_marks();
+            return true;
+        }
+        if let Some(m) = self.marks.lock().as_mut() {
+            m.window = w;
+            m.fingerprint = fp;
+            m.marks = marks;
+            m.created = Instant::now();
+        }
+        self.emit_marks();
+        true
+    }
+
+    fn choose_cell(&self, ctx: &Ctx, ord: u32, n: u32, sess: &mut Session) -> Done {
+        if let Err(d) = self.grid_valid() {
+            return d;
+        }
+        let (identity, region, pending) = {
+            let g = self.grid.lock();
+            let g = g.as_ref().expect("checked");
+            (g.identity.clone(), g.region.clone(), g.pending.as_ref().filter(|p| p.cell == n && p.at.elapsed() < crate::marks::PICK_TTL).map(|p| p.target.clone()))
+        };
+        let Some(cell) = crate::marks::cell(&region, n) else { return Done::clarify("Cells go from 1 to 9.") };
+        let (x, y) = crate::marks::center(&cell);
+        let found = match self.desktop.target_at(&identity, x, y) {
+            Ok(f) => f,
+            Err(e) => return Done::refuse(format!("I can't tell what is under cell {n}: {e}.")),
+        };
+        let Some(t) = found else {
+            if let Some(g) = self.grid.lock().as_mut() {
+                g.pending = None;
+            }
+            return Done::clarify(format!("Nothing I can press is under the middle of cell {n}. Zoom into it or choose another cell."));
+        };
+        if t.password {
+            return Done { status: StepStatus::HandedBack, say: "That's a password field. Click it and type it yourself.".into(), kind: ReplyKind::Handback };
+        }
+        if risky_control(&t.name) {
+            return Done::refuse(format!("Cell {n} is on {}, which could send, delete, buy or change something, so I won't press it by voice.", label(&t)));
+        }
+        // First choice only previews; the same cell over the same control,
+        // chosen again, presses it.
+        let confirmed = pending.as_ref().is_some_and(|p| p.key == t.key && crate::marks::same_rect(&p.rect, &t.rect));
+        if !confirmed {
+            if let Some(g) = self.grid.lock().as_mut() {
+                g.pending = Some(crate::marks::PendingPick { cell: n, target: t.clone(), at: Instant::now() });
+            }
+            return Done { status: StepStatus::Refused, say: format!("Cell {n} is on the {} {}. Say \"choose {n}\" again to press it, or zoom in.", t.kind, label(&t)), kind: ReplyKind::Clarify };
+        }
+        let r = match self.mint_ref(&identity, ctx.task_id) {
+            Some(r) => r,
+            None => return Done::refuse("That window is gone."),
+        };
+        let d = self.desktop.clone();
+        let tt = t.clone();
+        let res = self.step(ctx, ord, "ui.invoke", Some(r.clone()), json!({"name": format!("grid cell {n}")}), true, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let inv = d.activate(&id, &tt, cancel_of(ctx)).map_err(Self::adapter_err)?;
+            Ok((StepStatus::Verified, format!("grid cell {n}: {} \"{}\" via {}", inv.kind, inv.name, inv.pattern), None))
+        });
+        if let Some(g) = self.grid.lock().as_mut() {
+            g.pending = None;
+        }
+        if res.status == StepStatus::Verified {
+            self.note_window(sess, &r, &identity);
+        }
+        Done::from(&res, format!("Pressed {}.", label(&t)), "I'm not sure that control responded.")
+    }
+
     fn exec_action(&self, ctx: &Ctx, ord: u32, a: &Action, sess: &mut Session) -> Done {
         use Action::*;
         let d = &self.desktop;
         let cancel = ctx.cancel;
+        // Anything that moves, scrolls, switches or types changes what is on
+        // screen: shown numbers and the grid expire first (T09).
+        if matches!(a, OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Scroll { .. } | Keys { .. } | TypeText { .. } | Click { .. } | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo) {
+            self.clear_marks();
+        }
         match a {
+            ShowNumbers => self.show_numbers(ctx, ord, sess),
+            ShowGrid => self.show_grid(ctx, ord, sess),
+            GridZoom { cell } => self.grid_zoom(*cell),
+            Choose { n } => self.choose(ctx, ord, *n, sess),
+            HideMarks => {
+                let had = self.marks.lock().is_some() || self.grid.lock().is_some();
+                self.clear_marks();
+                Done::ok(if had { "Hidden." } else { "Nothing is shown." })
+            }
             OpenApp { app } | SwitchApp { app } => {
                 let Some(spec) = desktop::app_by_id(app) else { return Done::clarify("Which app?") };
                 let existing = d.windows_of(&spec).into_iter().next();
@@ -1624,7 +1903,14 @@ fn tool_of(a: &Action) -> &'static str {
         ReadClipboard => "clipboard.read",
         ListDisplays => "display.list",
         MoveToDisplay { .. } => "window.to_display",
+        ShowNumbers => "ui.number",
+        ShowGrid | GridZoom { .. } | HideMarks => "ui.grid",
+        Choose { .. } => "ui.invoke",
     }
+}
+
+fn label(t: &desktop::UiTarget) -> String {
+    if t.name.trim().is_empty() { format!("the unnamed {}", t.kind) } else { format!("\"{}\"", t.name.trim()) }
 }
 
 /// "You have 2 displays: 1, the primary, 2560 x 1440 at 150 %; 2, 1920 x 1080 at 100 %, to the right."
@@ -1824,4 +2110,8 @@ fn kill_tree(j: &Job) -> bool {
         std::thread::sleep(Duration::from_millis(100));
     }
     false
+}
+
+fn cancel_of<'a>(ctx: &'a Ctx) -> &'a crate::cancel::CancelToken {
+    ctx.cancel
 }

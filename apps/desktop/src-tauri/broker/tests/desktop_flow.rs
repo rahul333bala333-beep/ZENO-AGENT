@@ -35,6 +35,7 @@ struct Fake {
     clip: Mutex<Option<Clip>>,
     displays: Mutex<Vec<DisplayInfo>>,
     on_display: Mutex<usize>,
+    ui: Mutex<Vec<UiTarget>>,
 }
 
 impl Fake {
@@ -60,6 +61,23 @@ impl Fake {
 }
 
 impl DesktopAdapter for Fake {
+    fn targets(&self, _: &Identity) -> Result<Vec<UiTarget>, AdapterError> {
+        Ok(self.ui.lock().clone())
+    }
+    fn target_at(&self, _: &Identity, x: i32, y: i32) -> Result<Option<UiTarget>, AdapterError> {
+        Ok(self.ui.lock().iter().find(|t| x >= t.rect.left && x < t.rect.right && y >= t.rect.top && y < t.rect.bottom).cloned())
+    }
+    fn activate(&self, _: &Identity, t: &UiTarget, _: &CancelToken) -> Result<Invoked, AdapterError> {
+        if !self.ui.lock().iter().any(|u| u == t) {
+            return Err(AdapterError::Stale);
+        }
+        self.log(format!("activate {}", t.name));
+        // Pressing "Equals" enables a memory button (layout change).
+        if t.name == "Equals" {
+            self.ui.lock().push(ut("m", "Memory recall", 110, 150));
+        }
+        Ok(Invoked { kind: t.kind.clone(), name: t.name.clone(), pattern: "invoke".into() })
+    }
     fn clipboard(&self) -> Result<Clip, AdapterError> {
         self.log("clipboard".into());
         Ok(self.clip.lock().clone().unwrap_or(Clip::NoText))
@@ -257,6 +275,25 @@ impl WindowAdapter for WinFromFake {
         self.0.log(format!("to_display {} {}", id.app, d.index));
         Ok((before, after))
     }
+}
+
+fn ut(key: &str, name: &str, left: i32, top: i32) -> UiTarget {
+    UiTarget { key: key.into(), kind: "button".into(), name: name.into(), rect: Rect { left, top, right: left + 60, bottom: top + 40 }, enabled: true, password: false }
+}
+
+fn calc_rig() -> Rig {
+    let r = rig(&[("app", "calculator")]);
+    r.d.add(win(40, 400, "calculator", "Calculator"), true);
+    // Window bounds 100,100 - 700,600 (Fake default).
+    *r.d.ui.lock() = vec![ut("7", "Seven", 110, 400), ut("p", "Plus", 300, 400), ut("e", "Equals", 500, 400), ut("x", "Close Calculator", 600, 110)];
+    r
+}
+
+fn last_marks(r: &Rig) -> Option<(usize, bool)> {
+    r.ev.lock().iter().rev().find_map(|e| match e {
+        BrokerEvent::Marks { window, marks, grid, .. } => Some((marks.len(), window.is_some() && grid.is_some())),
+        _ => None,
+    })
 }
 
 fn display(index: usize, primary: bool, left: i32, w: i32, h: i32, scale: u32) -> DisplayInfo {
@@ -662,4 +699,106 @@ fn clipboard_needs_its_grant_and_is_never_kept() {
             assert!(!said[0].contains(must_not));
         }
     }
+}
+
+
+#[test]
+fn numbers_are_bound_to_the_layout_and_expire_when_it_changes() {
+    let r = calc_rig();
+    let o = r.b.handle("show numbers", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(o.reply, "Showing 4 numbers on Calculator. Say \"choose\" and a number.");
+    assert_eq!(last_marks(&r), Some((4, false)));
+    // Reading order: Close (top row) is 1, then Seven, Plus, Equals.
+    let o = r.b.handle("choose 2", Source::Voice);
+    assert_eq!(o.reply, "Pressed \"Seven\".", "{}", o.reply);
+    assert_eq!(r.d.called("activate Seven"), 1);
+    let steps = r.b.task_steps(&r.b.list_tasks(1)[0].id);
+    assert_eq!((steps[0].tool.as_str(), steps[0].status.as_str()), ("ui.invoke", "verified"));
+    // The app moves a control: old numbers must not press anything.
+    r.d.ui.lock()[1].rect.left += 30;
+    let o = r.b.handle("choose 3", Source::Voice);
+    assert!(o.reply.starts_with("The window changed since I showed the numbers, so those numbers expired"), "{}", o.reply);
+    assert_eq!(r.d.called("activate"), 1);
+    assert_eq!(last_marks(&r), Some((0, false)), "overlay hidden");
+    let o = r.b.handle("choose 3", Source::Voice);
+    assert!(o.reply.starts_with("Say \"show numbers\""), "{}", o.reply);
+    assert!(r.b.handle("choose 99", Source::Voice).reply.starts_with("Say"));
+}
+
+#[test]
+fn pressing_renumbers_when_the_app_changes_its_layout() {
+    let r = calc_rig();
+    r.b.handle("show numbers", Source::Voice);
+    let o = r.b.handle("choose 4", Source::Voice);
+    assert!(o.reply.starts_with("Pressed \"Equals\". The window changed, so I renumbered it"), "{}", o.reply);
+    assert_eq!(last_marks(&r), Some((5, false)), "fresh numbers drawn");
+    // The new numbering is what "choose" uses now: 2 is "Memory recall".
+    let o = r.b.handle("choose 2", Source::Voice);
+    assert_eq!(o.reply, "Pressed \"Memory recall\".", "{}", o.reply);
+}
+
+#[test]
+fn risky_and_password_targets_are_never_pressed_by_voice() {
+    let r = calc_rig();
+    let mut pw = ut("pw", "Password", 110, 300);
+    pw.kind = "text field".into();
+    pw.password = true;
+    r.d.ui.lock().push(pw);
+    r.b.handle("show numbers", Source::Voice);
+    let o = r.b.handle("choose 1", Source::Voice);
+    assert!(o.reply.contains("\"Close Calculator\", which could send, delete, buy or change something"), "{}", o.reply);
+    let o = r.b.handle("choose 2", Source::Voice);
+    assert_eq!(o.kind, zeno_broker::broker::ReplyKind::Handback, "{}", o.reply);
+    assert_eq!(r.d.called("activate"), 0);
+}
+
+#[test]
+fn numbers_need_the_window_grant() {
+    let r = rig(&[]);
+    r.d.add(win(40, 400, "calculator", "Calculator"), true);
+    *r.d.ui.lock() = vec![ut("7", "Seven", 110, 400)];
+    let o = r.b.handle("show numbers", Source::Voice);
+    assert!(o.reply.contains("not in your grants"), "{}", o.reply);
+    assert_eq!(last_marks(&r), None);
+}
+
+#[test]
+fn grid_previews_then_presses_and_expires_when_the_window_moves() {
+    let r = calc_rig();
+    let o = r.b.handle("Show grid. Zoom into seven.", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(last_marks(&r), Some((0, true)));
+    // Window 100..700 x 100..600; cell 7 = x 100..300, y 433..600; its
+    // cell 2 centre is (200, 461): nothing there. Seven is at 110..170 x 400..440.
+    let o = r.b.handle("choose 2", Source::Voice);
+    assert!(o.reply.starts_with("Nothing I can press is under the middle of cell 2"), "{}", o.reply);
+    r.b.handle("hide grid", Source::Voice);
+    r.b.handle("show grid", Source::Voice);
+    // Cell 7 of the window: x 100..300, y 433..600, centre (200, 516).
+    r.d.ui.lock()[0].rect = Rect { left: 170, top: 500, right: 230, bottom: 540 };
+    let o = r.b.handle("choose 7", Source::Voice);
+    assert_eq!(o.reply, "Cell 7 is on the button \"Seven\". Say \"choose 7\" again to press it, or zoom in.");
+    assert_eq!(r.d.called("activate"), 0, "a preview presses nothing");
+    let o = r.b.handle("choose 7", Source::Voice);
+    assert_eq!(o.reply, "Pressed \"Seven\".", "{}", o.reply);
+    assert_eq!(r.d.called("activate Seven"), 1);
+    // The window moves: the grid expires.
+    *r.d.bounds.lock() = Rect { left: 0, top: 0, right: 600, bottom: 500 };
+    let o = r.b.handle("choose 7", Source::Voice);
+    assert!(o.reply.starts_with("The window moved or the grid expired"), "{}", o.reply);
+    assert_eq!(r.d.called("activate"), 1);
+}
+
+#[test]
+fn stop_and_window_actions_hide_numbers() {
+    let r = calc_rig();
+    r.b.handle("show numbers", Source::Voice);
+    r.b.stop_all();
+    assert_eq!(last_marks(&r), Some((0, false)));
+    assert!(r.b.handle("choose 2", Source::Voice).reply.starts_with("Say"));
+    r.b.handle("show numbers", Source::Voice);
+    r.b.handle("snap this left", Source::Voice);
+    assert!(r.b.handle("choose 2", Source::Voice).reply.starts_with("Say"), "snap expires the numbers");
+    assert_eq!(r.d.called("activate"), 0);
 }

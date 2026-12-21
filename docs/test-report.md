@@ -76,6 +76,22 @@ Automated suites: **190 pass** (Rust broker 119: unit 75, workflow 17 + 17, cont
 | "Move this to display two and maximize it" (two displays) | workflow test ✔; **live pending: one monitor here** |
 | "move this to display two" with one display | asks "I don't see display 2 …", nothing moves (workflow test) |
 
+### Numbered targets and grid (Calculator, 1920 x 1080 at 125 %, real adapters)
+
+| Check | Result |
+|---|---|
+| "show numbers" (CLI and in the app) | ✔ 34–37 controls numbered in reading order; badges drawn at each control's corner in the click-through layer |
+| choose 13, 19, 30, 24, 34 (Clear, Seven, Plus, Five, Equals) | ✔ each pressed once via UIA Invoke; display read back "12" |
+| "choose 3" after "=" enabled the memory buttons | ✔ numbers expired, nothing pressed (later fixed to renumber after a press) |
+| "choose 3" = "Close Calculator" (in the app) | ✔ refused, Calculator untouched |
+| Mouse click through the layer on "C" | ✔ reached Calculator (display 3 → 0) |
+| ZENO in front of the numbered window | ✔ ZENO covers the badges (layer is not topmost) |
+| Target comes forward after a press | ✔ layer restacked above it (after two fixes, below) |
+| "show grid", "zoom into 8", "choose 5" ×2 (in the app) | ✔ preview "Cell 5 is on the button Three", then pressed; display "7 + 3" |
+| "hide grid" | ✔ layer hidden |
+
+Defects found live and fixed in this run: the layer was topmost and covered ZENO; it fell behind the target when the target was activated (a topmost window above the target, and UWP frames that finish raising after the foreground event); grid hit-testing with ElementFromPoint hit ZENO's own layer (failed safe, pressed nothing) and now uses the window's own control list.
+
 ### Still pending (needs a person and the microphone)
 
 * **Re-test false triggers live (T02)** with the fixed build: hands-free on for 10+ minutes of normal room noise and conversation, then read "Ignored without acting" in System › Voice latency and Task history (expected: no unrequested tasks).
