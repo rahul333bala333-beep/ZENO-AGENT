@@ -412,10 +412,13 @@ impl Broker {
                 return self.resolve_target(&Target::This, sess, task_id);
             }
             Target::This => {
-                let fg = self.desktop.foreground();
-                let w = match fg {
-                    Some(w) if w.identity.pid != own => Some(w),
-                    _ => self.desktop.previous_window(own),
+                let w = match self.desktop.this_window(own) {
+                    desktop::ThisWindow::One(w) => Some(w),
+                    desktop::ThisWindow::Ambiguous(ws) => {
+                        let names: Vec<String> = ws.iter().map(window_label).collect();
+                        return Err(Done::clarify(format!("Which window do you mean: {}? Say its name, for example \"snap {} left\".", or_list(&names), names[0])));
+                    }
+                    desktop::ThisWindow::None => None,
                 };
                 if w.is_none() {
                     // The foreground can't be observed: fall back to the last
@@ -2114,4 +2117,28 @@ fn kill_tree(j: &Job) -> bool {
 
 fn cancel_of<'a>(ctx: &'a Ctx) -> &'a crate::cancel::CancelToken {
     ctx.cancel
+}
+
+/// "Calculator", or "Bank - Firefox" for an unapproved app (its own title).
+fn window_label(w: &WinInfo) -> String {
+    if w.identity.app != "unapproved" {
+        if let Some(a) = desktop::app_by_id(&w.identity.app) {
+            return a.name.to_string();
+        }
+    }
+    let t: String = w.title.chars().take(40).collect();
+    if t.trim().is_empty() {
+        w.exe.trim_end_matches(".exe").to_string()
+    } else {
+        t
+    }
+}
+
+/// "a", "a or b", "a, b or c".
+fn or_list(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        n => format!("{} or {}", items[..n - 1].join(", "), items[n - 1]),
+    }
 }

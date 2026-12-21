@@ -36,6 +36,7 @@ struct Fake {
     displays: Mutex<Vec<DisplayInfo>>,
     on_display: Mutex<usize>,
     ui: Mutex<Vec<UiTarget>>,
+    this: Mutex<Option<ThisWindow>>,
 }
 
 impl Fake {
@@ -112,6 +113,15 @@ impl DesktopAdapter for Fake {
     }
     fn previous_window(&self, exclude_pid: u32) -> Option<WinInfo> {
         self.windows.lock().iter().find(|w| w.identity.pid != exclude_pid).cloned()
+    }
+    fn this_window(&self, own: u32) -> ThisWindow {
+        if let Some(t) = self.this.lock().clone() {
+            return t;
+        }
+        match self.foreground().filter(|w| w.identity.pid != own).or_else(|| self.previous_window(own)) {
+            Some(w) => ThisWindow::One(w),
+            None => ThisWindow::None,
+        }
     }
     fn window(&self, id: &Identity) -> Option<WinInfo> {
         self.windows.lock().iter().find(|w| w.identity.top_hwnd == id.top_hwnd).cloned()
@@ -387,6 +397,37 @@ fn this_means_the_window_behind_zeno_and_unapproved_apps_are_refused() {
     let o = r.b.handle("snap this right", Source::Typed);
     assert_ne!(o.label, Some("Verified"));
     assert_eq!(r.d.called("snap"), 1);
+}
+
+#[test]
+fn an_ambiguous_this_asks_and_nothing_moves() {
+    let r = rig(&[("app", "notepad"), ("app", "calculator")]);
+    r.d.add(win(10, 100, "notepad", "a - Notepad"), false);
+    r.d.add(win(11, 101, "calculator", "Calculator"), false);
+    r.d.add(win(1, std::process::id(), "unapproved", "ZENO"), true);
+    *r.d.this.lock() = Some(ThisWindow::Ambiguous(vec![win(11, 101, "calculator", "Calculator"), win(10, 100, "notepad", "a - Notepad")]));
+    let o = r.b.handle("snap this left", Source::Typed);
+    assert_ne!(o.label, Some("Verified"));
+    assert!(o.reply.contains("Calculator or Notepad"), "{}", o.reply);
+    assert_eq!(r.d.called("snap"), 0);
+    // Naming the app resolves it.
+    *r.d.this.lock() = None;
+    let o = r.b.handle("snap notepad left", Source::Typed);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("snap notepad"), 1);
+}
+
+#[test]
+fn an_unapproved_intended_window_is_refused_not_replaced_by_an_approved_one() {
+    // The selector picked the window the user was in (unapproved). The
+    // approved Notepad behind it must not be used instead.
+    let r = rig(&[("app", "notepad")]);
+    r.d.add(win(10, 100, "notepad", "a - Notepad"), false);
+    r.d.add(win(1, std::process::id(), "unapproved", "ZENO"), true);
+    *r.d.this.lock() = Some(ThisWindow::One(win(20, 200, "unapproved", "Bank - Firefox")));
+    let o = r.b.handle("snap this left", Source::Typed);
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(r.d.called("snap"), 0, "{}", o.reply);
 }
 
 #[test]

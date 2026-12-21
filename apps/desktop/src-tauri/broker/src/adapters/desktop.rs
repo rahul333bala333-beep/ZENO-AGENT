@@ -275,6 +275,15 @@ pub struct SystemSnapshot {
     pub uptime_h: f64,
 }
 
+/// What "this" refers to (see `winselect`).
+#[derive(Debug, Clone)]
+pub enum ThisWindow {
+    One(WinInfo),
+    /// Several plausible windows, best first: ZENO asks which one.
+    Ambiguous(Vec<WinInfo>),
+    None,
+}
+
 pub trait DesktopAdapter: Send + Sync {
     /// Visible top-level windows of an approved app.
     fn windows_of(&self, app: &AppSpec) -> Vec<WinInfo>;
@@ -287,6 +296,16 @@ pub trait DesktopAdapter: Send + Sync {
     /// The topmost app window not owned by `exclude_pid` (the window the user
     /// was looking at before typing into ZENO).
     fn previous_window(&self, exclude_pid: u32) -> Option<WinInfo>;
+    /// The window "this" means: the eligible foreground window, else the
+    /// last eligible window that held the foreground before ZENO, else the
+    /// Z order (asking when it is ambiguous). ZENO's own windows, shell
+    /// surfaces, vendor helpers and hidden/minimized/tiny windows never count.
+    fn this_window(&self, own_pid: u32) -> ThisWindow {
+        match self.foreground().filter(|w| w.identity.pid != own_pid).or_else(|| self.previous_window(own_pid)) {
+            Some(w) => ThisWindow::One(w),
+            None => ThisWindow::None,
+        }
+    }
     fn window(&self, id: &Identity) -> Option<WinInfo>;
     fn is_alive(&self, id: &Identity) -> bool;
     /// Minimize / maximize / restore and report the observed state.

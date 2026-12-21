@@ -144,6 +144,7 @@ pub trait WindowAdapter: Send + Sync {
 pub fn platform_desktop() -> std::sync::Arc<dyn desktop::DesktopAdapter> {
     #[cfg(windows)]
     {
+        windows_desktop::start_foreground_tracker();
         std::sync::Arc::new(windows_desktop::WinDesktop)
     }
     #[cfg(not(windows))]

@@ -31,5 +31,6 @@ pub mod store;
 pub mod targets;
 pub mod task;
 pub mod text;
+pub mod winselect;
 
 pub use broker::{Broker, BrokerConfig, BrokerEvent, EventSink};

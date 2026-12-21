@@ -10,6 +10,8 @@ use super::desktop::*;
 use super::uia::{self, Uia};
 use super::{AdapterError, Identity, Rect};
 use crate::cancel::CancelToken;
+use crate::winselect::{self, Candidate, Choice, Remembered};
+use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -173,6 +175,147 @@ fn force_foreground(h: HWND) -> bool {
         std::thread::sleep(Duration::from_millis(120));
         ok && GetForegroundWindow() == h || GetForegroundWindow() == h
     }
+}
+
+// ------------------------------------------------------------------ "this" window
+
+fn info_for(h: HWND) -> WinInfo {
+    let app = app_of_window(h).map(|a| a.id).unwrap_or("unapproved");
+    info_of(h, app)
+}
+
+/// ZENO's process and its descendants (WebView2 renderers, the sidecar).
+/// Refreshed at most every 3 s.
+fn zeno_pids(own: u32) -> HashSet<u32> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    static CACHE: Mutex<Option<(Instant, u32, HashSet<u32>)>> = Mutex::new(None);
+    if let Some((t, o, set)) = CACHE.lock().as_ref() {
+        if *o == own && t.elapsed() < Duration::from_secs(3) {
+            return set.clone();
+        }
+    }
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            if Process32FirstW(snap, &mut e).is_ok() {
+                loop {
+                    pairs.push((e.th32ProcessID, e.th32ParentProcessID));
+                    if Process32NextW(snap, &mut e).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+    }
+    let mut set: HashSet<u32> = HashSet::from([own]);
+    // Breadth-first over parent links; bounded so a pid cycle can't spin.
+    for _ in 0..6 {
+        let before = set.len();
+        for (pid, parent) in &pairs {
+            if *pid != 0 && set.contains(parent) {
+                set.insert(*pid);
+            }
+        }
+        if set.len() == before {
+            break;
+        }
+    }
+    *CACHE.lock() = Some((Instant::now(), own, set.clone()));
+    set
+}
+
+/// Everything `winselect` needs about one top-level window.
+fn candidate(h: HWND, zeno: &HashSet<u32>) -> Candidate {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONULL};
+    let pid = uia::window_pid(h);
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let minimized = IsIconic(h).as_bool();
+        let rect = frame(h).unwrap_or_default();
+        let mut transparent = false;
+        if ex & WS_EX_LAYERED.0 != 0 {
+            if ex & WS_EX_TRANSPARENT.0 != 0 {
+                transparent = true;
+            }
+            let (mut key, mut alpha, mut flags) = (COLORREF(0), 255u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
+            if GetLayeredWindowAttributes(h, Some(&mut key), Some(&mut alpha), Some(&mut flags)).is_ok() && flags.0 & LWA_ALPHA.0 != 0 && alpha == 0 {
+                transparent = true;
+            }
+        }
+        let r = RECT { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+        let on_screen = !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).0.is_null();
+        Candidate {
+            hwnd: uia::hwnd_val(h),
+            pid,
+            process_start: uia::process_start(pid).unwrap_or(0),
+            exe: file_name_lower(&exe_of(pid)),
+            class: uia::class_name(h),
+            title: uia::window_title(h),
+            visible: uia::is_visible(h),
+            cloaked: is_cloaked(h),
+            minimized,
+            owned: GetWindow(h, GW_OWNER).map(|o| !o.0.is_null()).unwrap_or(false),
+            tool_window: ex & WS_EX_TOOLWINDOW.0 != 0,
+            no_activate: ex & WS_EX_NOACTIVATE.0 != 0,
+            transparent,
+            disabled: style & WS_DISABLED.0 != 0,
+            topmost: ex & WS_EX_TOPMOST.0 != 0,
+            rect,
+            on_screen,
+            zeno: zeno.contains(&pid),
+        }
+    }
+}
+
+/// Last eligible non-ZENO foreground window (the window the user was in
+/// before turning to ZENO).
+static LAST_FOREGROUND: Mutex<Option<Remembered>> = Mutex::new(None);
+
+/// Poll the foreground window (4 Hz, only re-evaluated when it changes) and
+/// remember the last eligible one that isn't ZENO's. Started once.
+pub fn start_foreground_tracker() {
+    static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    STARTED.get_or_init(|| {
+        let own = std::process::id();
+        let _ = std::thread::Builder::new().name("zeno-foreground".into()).spawn(move || {
+            let mut last = 0isize;
+            let mut checked = Instant::now();
+            loop {
+                std::thread::sleep(Duration::from_millis(250));
+                let h = uia::foreground();
+                let v = uia::hwnd_val(h);
+                if v == 0 || (v == last && checked.elapsed() < Duration::from_secs(2)) {
+                    continue;
+                }
+                last = v;
+                checked = Instant::now();
+                let c = candidate(h, &zeno_pids(own));
+                if winselect::eligible(&c) {
+                    *LAST_FOREGROUND.lock() = Some(Remembered::of(&c));
+                }
+            }
+        });
+    });
+}
+
+/// Diagnostics (zeno-cli windows): every visible top-level window with its
+/// exclusion reason, and what "this" resolves to.
+pub fn explain_windows() -> (Vec<(Candidate, Option<winselect::Exclusion>)>, Option<Remembered>) {
+    let zp = zeno_pids(std::process::id());
+    let list = uia::top_level_windows()
+        .into_iter()
+        .filter(|h| uia::is_visible(*h))
+        .map(|h| {
+            let c = candidate(h, &zp);
+            let x = winselect::exclusion(&c);
+            (c, x)
+        })
+        .collect();
+    (list, LAST_FOREGROUND.lock().clone())
 }
 
 // ------------------------------------------------------------------ UIA helpers
@@ -377,10 +520,27 @@ impl DesktopAdapter for WinDesktop {
 
     fn previous_window(&self, exclude_pid: u32) -> Option<WinInfo> {
         // EnumWindows walks top-level windows in Z order, topmost first.
-        uia::top_level_windows().into_iter().find(|h| is_app_window(*h) && uia::window_pid(*h) != exclude_pid).map(|h| {
-            let app = app_of_window(h).map(|a| a.id).unwrap_or("unapproved");
-            info_of(h, app)
-        })
+        let zp = zeno_pids(exclude_pid);
+        uia::top_level_windows()
+            .into_iter()
+            .filter(|h| uia::is_visible(*h))
+            .find(|h| winselect::eligible(&candidate(*h, &zp)))
+            .map(info_for)
+    }
+
+    fn this_window(&self, own_pid: u32) -> ThisWindow {
+        start_foreground_tracker();
+        let zp = zeno_pids(own_pid);
+        let fg = uia::foreground();
+        let hs: Vec<HWND> = uia::top_level_windows().into_iter().filter(|h| *h == fg || uia::is_visible(*h)).collect();
+        let cands: Vec<Candidate> = hs.iter().map(|h| candidate(*h, &zp)).collect();
+        let fgi = hs.iter().position(|h| *h == fg && !fg.0.is_null());
+        let remembered = LAST_FOREGROUND.lock().clone();
+        match winselect::choose(&cands, fgi, remembered.as_ref()) {
+            Choice::One(i, _) => ThisWindow::One(info_for(hs[i])),
+            Choice::Ambiguous(v) => ThisWindow::Ambiguous(v.into_iter().map(|i| info_for(hs[i])).collect()),
+            Choice::None => ThisWindow::None,
+        }
     }
 
     fn window(&self, id: &Identity) -> Option<WinInfo> {

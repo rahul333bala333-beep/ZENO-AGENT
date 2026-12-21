@@ -17,7 +17,7 @@ use zeno_broker::{Broker, BrokerConfig, BrokerEvent};
 
 fn usage() -> ! {
     eprintln!(
-        "zeno-cli <parse|run|t01|inspect|stop-latency> [--grant APP]... [--voice] [--db PATH] [--runs N] [--report PATH] [TEXT]"
+        "zeno-cli <parse|run|session|t01|inspect|windows|probe|stop-latency> [--grant APP]... [--voice] [--db PATH] [--runs N] [--report PATH] [TEXT]"
     );
     std::process::exit(2)
 }
@@ -137,6 +137,7 @@ fn main() {
             println!("{{\"stop_calls\":100,\"p50_us\":{},\"p95_us\":{}}}", samples[49].0, p95);
         }
         "inspect" => inspect(),
+        "windows" => windows(a.runs),
         "probe" => probe(a.text.as_deref().unwrap_or("all")),
         _ => usage(),
     }
@@ -159,6 +160,47 @@ fn inspect() {
 #[cfg(not(windows))]
 fn inspect() {
     println!("inspect is Windows-only");
+}
+
+/// Every visible top-level window with the reason it can or can't be "this",
+/// then what "this" resolves to. With --runs N, watch the foreground for N
+/// seconds first so the tracker has history (switch windows meanwhile).
+#[cfg(windows)]
+fn windows(watch_s: usize) {
+    use zeno_broker::adapters::desktop::{DesktopAdapter, ThisWindow};
+    use zeno_broker::adapters::windows_desktop::{explain_windows, start_foreground_tracker, WinDesktop};
+    dpi_aware();
+    start_foreground_tracker();
+    if watch_s > 0 && watch_s != 10 {
+        eprintln!("watching the foreground for {watch_s} s...");
+        std::thread::sleep(std::time::Duration::from_secs(watch_s as u64));
+    } else {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
+    let (list, remembered) = explain_windows();
+    for (c, x) in &list {
+        let r = format!("{}x{}", c.rect.right - c.rect.left, c.rect.bottom - c.rect.top);
+        println!(
+            "{:<12} {:<28} {:<26} {:<34} {:>9} {}{}",
+            x.map(|e| format!("{e:?}")).unwrap_or_else(|| "ELIGIBLE".into()),
+            c.exe.chars().take(28).collect::<String>(),
+            c.class.chars().take(26).collect::<String>(),
+            c.title.chars().take(34).collect::<String>(),
+            r,
+            if c.topmost { "topmost " } else { "" },
+            if c.zeno { "zeno" } else { "" }
+        );
+    }
+    println!("remembered foreground: {remembered:?}");
+    match WinDesktop.this_window(std::process::id()) {
+        ThisWindow::One(w) => println!("\"this\" = {} [{}] \"{}\"", w.identity.app, w.exe, w.title),
+        ThisWindow::Ambiguous(ws) => println!("\"this\" is ambiguous: {:?}", ws.iter().map(|w| w.title.clone()).collect::<Vec<_>>()),
+        ThisWindow::None => println!("\"this\" = none"),
+    }
+}
+#[cfg(not(windows))]
+fn windows(_: usize) {
+    println!("windows is Windows-only");
 }
 
 /// T01: repeat the Notepad task, record each run.
