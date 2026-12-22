@@ -67,6 +67,8 @@ pub enum BrokerEvent {
     ReviewClosed { review_id: String, approved: bool },
     /// Background job state (diagnostics, project scripts).
     Job { job_id: String, kind: String, title: String, state: String, last_signal: Option<String> },
+    /// A piece of a streamed conversation reply (speak complete clauses).
+    ReplyChunk { turn_id: String, text: String },
     /// Proactive notice: what changed, from which job/rule, and when.
     Notify { title: String, body: String, job_id: Option<String>, rule: String, measured_at: String },
     /// File search results (paths and modified dates) for the UI.
@@ -89,6 +91,12 @@ pub struct Outcome {
     /// Command received -> plan shown (acknowledgement), ms.
     pub ack_ms: Option<u128>,
     pub duration_ms: u128,
+    /// A conversation reply (no tool ran).
+    #[serde(default)]
+    pub conversation: bool,
+    /// Streaming turn id when the reply was streamed as `ReplyChunk`s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,9 +121,9 @@ pub(crate) struct DictationSession {
 }
 
 pub(crate) struct LiveTask {
-    cancel: CancelToken,
+    pub(crate) cancel: CancelToken,
     revision: u32,
-    summary: String,
+    pub(crate) summary: String,
 }
 
 pub struct Broker {
@@ -153,6 +161,12 @@ pub struct Broker {
     pub(crate) alerts: Mutex<crate::proactive::AlertEngine>,
     /// Optional model fallback (set by the desktop shell); None = local only.
     pub(crate) planner: Mutex<Option<crate::reasoning::PlannerFn>>,
+    /// Optional conversation model (streaming); None = offline notices.
+    pub(crate) chat: Mutex<Option<crate::dialogue::ChatFn>>,
+    /// Short-term conversation memory and session language.
+    pub(crate) dialogue: Mutex<crate::dialogue::DialogueState>,
+    /// Message draft of this session (never sent by ZENO).
+    pub(crate) drafts: Mutex<Option<crate::desktop_exec::more::Draft>>,
 }
 
 pub(crate) type StepErr = (StepStatus, ErrorCode, String);
@@ -221,6 +235,9 @@ impl Broker {
             self_ref: Mutex::new(std::sync::Weak::new()),
             alerts: Mutex::new(crate::proactive::AlertEngine::new()),
             planner: Mutex::new(None),
+            chat: Mutex::new(None),
+            dialogue: Mutex::new(crate::dialogue::DialogueState::default()),
+            drafts: Mutex::new(None),
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
@@ -423,9 +440,14 @@ impl Broker {
             "voice_volume",
             "launch_on_startup",
             "setup_done",
+            "contacts",
+            "reply_language",
+            "everyday_controls",
+            "everyday_exclusions",
+            "overlay_position",
         ];
         // Structured values (aliases, vocabulary) may be longer than a word.
-        let max = if matches!(key, "project_aliases" | "vocabulary") { 8000 } else { 200 };
+        let max = if matches!(key, "project_aliases" | "vocabulary" | "contacts" | "everyday_exclusions") { 8000 } else { 200 };
         if !ALLOWED.contains(&key) || value.len() > max {
             return Err("unknown or invalid preference".into());
         }
@@ -689,13 +711,26 @@ impl Broker {
             intent.control = Some(c);
             return self.control(intent, t0);
         }
+        if let Some(o) = self.route_first(input, source, t0) {
+            return o;
+        }
         let intent = parser::parse(input, source);
         if intent.kind == IntentKind::Unknown {
-            if let Some(o) = self.try_model(input, &intent, t0) {
-                return o;
-            }
+            return self.route_last(input, intent, t0);
         }
-        self.handle_intent(intent, t0)
+        let o = self.handle_intent(intent, t0);
+        self.remember_exchange(input, &o.reply, o.task_id.is_some());
+        o
+    }
+
+    /// Install (or remove) the optional conversation model.
+    pub fn set_chat(&self, f: Option<crate::dialogue::ChatFn>) {
+        *self.chat.lock() = f;
+    }
+
+    /// Conversation memory for the UI ("What do you remember?").
+    pub fn conversation(&self) -> Vec<crate::dialogue::Turn> {
+        self.dialogue.lock().turns.iter().cloned().collect()
     }
 
     /// Install (or remove) the optional model planner.
@@ -725,7 +760,10 @@ impl Broker {
             }
             IntentKind::WindowMove => self.run_window_move(intent, t0),
             IntentKind::QueryStatus => {
-                let running = self.running_tasks();
+                let mut running = self.running_tasks();
+                // Background jobs and watchers are ZENO's work too; open
+                // documents are not.
+                running.extend(self.jobs.lock().values().filter(|j| j.running()).map(|j| (j.id.clone(), j.title.clone())));
                 let reply = if running.is_empty() {
                     match self.list_tasks(1).first() {
                         Some(t) => format!(
@@ -771,6 +809,8 @@ impl Broker {
             intent,
             ack_ms: Some(t0.elapsed().as_millis()),
             duration_ms: t0.elapsed().as_millis(),
+            conversation: false,
+            turn_id: None,
         }
     }
 
@@ -818,6 +858,8 @@ impl Broker {
             intent,
             ack_ms: Some(t0.elapsed().as_millis()),
             duration_ms: t0.elapsed().as_millis(),
+            conversation: false,
+            turn_id: None,
         }
     }
 
@@ -1048,6 +1090,8 @@ impl Broker {
             intent,
             ack_ms: ack,
             duration_ms: t0.elapsed().as_millis(),
+            conversation: false,
+            turn_id: None,
         }
     }
 

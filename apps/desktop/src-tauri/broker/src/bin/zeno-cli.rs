@@ -203,6 +203,19 @@ fn main() {
                 }
             }
         }
+        "route" => {
+            let t = a.text.clone().unwrap_or_else(|| usage());
+            let pre = zeno_broker::dialogue::classify_pre(&t);
+            let strict = zeno_broker::parser::parse(&t, source);
+            let canon = zeno_broker::concepts::canonical(&t);
+            let canon_kind = canon.as_ref().map(|c| zeno_broker::parser::parse(c, source));
+            let post = zeno_broker::dialogue::classify_post(&t);
+            println!("{}", serde_json::json!({
+                "pre": format!("{pre:?}"), "strict": strict.kind, "strict_actions": strict.actions,
+                "canonical": canon, "canonical_kind": canon_kind.as_ref().map(|i| i.kind), "canonical_actions": canon_kind.and_then(|i| i.actions),
+                "post": format!("{post:?}"), "lang": zeno_broker::concepts::spoken_language(&t).code(),
+            }));
+        }
         "inspect" => inspect(),
         "windows" => windows(a.runs),
         "probe" => probe(a.text.as_deref().unwrap_or("all")),

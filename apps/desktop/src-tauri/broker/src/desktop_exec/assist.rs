@@ -79,6 +79,7 @@ impl Broker {
     pub(crate) fn record_notice(&self, rule: &str, key: Option<&str>, title: &str, body: &str, source: &str, queued: bool, job: Option<&crate::jobs::Job>) {
         let measured = ids::now_rfc3339();
         let _ = self.store.lock().insert_notification(&ids::new_id("ntf"), rule, key, title, body, source, &measured, queued);
+        self.remember_result(&format!("{title}: {body}"));
         if !queued {
             (self.sink)(BrokerEvent::Notify { title: title.into(), body: body.into(), job_id: job.map(|j| j.id.clone()), rule: rule.into(), measured_at: measured });
         }

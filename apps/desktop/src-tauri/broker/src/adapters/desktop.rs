@@ -426,6 +426,14 @@ pub trait DesktopAdapter: Send + Sync {
     fn open_uri(&self, _uri: &str) -> Result<(), AdapterError> {
         Err(AdapterError::Unsupported)
     }
+    /// Whether the app's executable is present on this PC.
+    fn is_installed(&self, app: &AppSpec) -> bool {
+        (app.exe)().iter().any(|p| p.is_file())
+    }
+    /// Hand a message to the default mail app as a draft (mailto:). Never sends.
+    fn open_mailto(&self, _uri: &str) -> Result<(), AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
     /// Whether the interactive session is locked (None = unknown).
     fn session_locked(&self) -> Option<bool> {
         None

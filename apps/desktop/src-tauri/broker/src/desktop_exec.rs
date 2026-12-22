@@ -29,6 +29,8 @@ use std::time::{Duration, Instant};
 
 mod assist;
 mod model;
+pub(crate) mod more;
+mod talk;
 
 pub const DESKTOP_DEADLINE_SECS: i64 = 120;
 pub const REVIEW_TTL: Duration = Duration::from_secs(60);
@@ -114,7 +116,7 @@ fn needs_lease(a: &Action) -> bool {
     matches!(
         a,
         OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
-            | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. }
+            | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. } | OpenBeside { .. }
     )
 }
 
@@ -850,10 +852,10 @@ impl Broker {
             OpenApp { app } | SwitchApp { app } => {
                 let Some(spec) = desktop::app_by_id(app) else { return Done::clarify("Which app?") };
                 let existing = d.windows_of(&spec).into_iter().next();
-                match (existing, matches!(a, SwitchApp { .. })) {
-                    (Some(w), _) => self.focus_window(ctx, ord, &spec, w, sess),
-                    (None, true) => Done::clarify(format!("No {} window is open. Say \"open {}\" to start it.", spec.name, spec.name)),
-                    (None, false) => self.launch(ctx, ord, &spec, None, sess),
+                // "Bring up / switch to" an app that isn't running opens it.
+                match existing {
+                    Some(w) => self.focus_window(ctx, ord, &spec, w, sess),
+                    None => self.launch(ctx, ord, &spec, None, sess),
                 }
             }
             Window { target, cmd } => {
@@ -1254,7 +1256,8 @@ impl Broker {
                 Done::from(&res, format!("Brightness is {after}% (was {before}%)."), format!("I asked for {target}%, but the display reports {after}%."))
             }
             SystemStatus { deep } => self.system_status(ctx, ord, *deep),
-            FindFiles { query, ext, period } => self.find_files(ctx, ord, query.as_deref(), ext, period.as_deref()),
+            FindFiles { query, ext, period, folder } => self.find_files(ctx, ord, query.as_deref(), ext, period.as_deref(), folder.as_deref()),
+            OpenBeside { .. } | OrganizePreview { .. } | WatchDownload | DraftMessage { .. } | SendDraft { .. } => self.exec_more(ctx, ord, a, sess),
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
                 let kw = kw.trim_end_matches('s');
@@ -1453,10 +1456,19 @@ impl Broker {
         Done::ok("I'm measuring CPU, memory, disk and GPU for 30 seconds. I'll tell you what I find; you can keep working.")
     }
 
-    fn find_files(&self, ctx: &Ctx, ord: u32, query: Option<&str>, ext: &[String], period: Option<&str>) -> Done {
-        let roots = files::roots(&self.policy.lock().grants().to_vec(), ids::now());
+    fn find_files(&self, ctx: &Ctx, ord: u32, query: Option<&str>, ext: &[String], period: Option<&str>, folder: Option<&str>) -> Done {
+        let mut roots = files::roots(&self.policy.lock().grants().to_vec(), ids::now());
         if roots.is_empty() {
             return Done::refuse("No folders are in your grants yet. Add one in Permissions and I'll search it.");
+        }
+        if let Some(f) = folder {
+            let want = f.trim().to_lowercase();
+            let names: Vec<String> = roots.iter().map(|(_, p)| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default()).collect();
+            let pick = crate::fuzzy::best_match(&want, &names).cloned().or_else(|| crate::fuzzy::best_match(want.trim_end_matches('s'), &names).cloned());
+            match pick {
+                Some(n) => roots.retain(|(_, p)| p.file_name().map(|x| x.to_string_lossy().to_lowercase()) == Some(n.clone())),
+                None => return Done::refuse(format!("\"{f}\" isn't one of your granted folders. Add it in Permissions.")),
+            }
         }
         let mut all: Vec<FileHit> = Vec::new();
         let mut ord = ord;
@@ -1683,7 +1695,7 @@ impl Broker {
         order
             .iter()
             .filter_map(|id| desktop::app_by_id(id))
-            .find(|s| s.browser && (s.exe)().iter().any(|p| p.is_file()) && self.granted(Scope::App(s.id.into())))
+            .find(|s| s.browser && self.desktop.is_installed(s) && self.granted(Scope::App(s.id.into())))
     }
 
     fn open_web(&self, ctx: &Ctx, ord: u32, site: &str, url: &str, sess: &mut Session, query: Option<&str>) -> Done {
@@ -1746,7 +1758,7 @@ impl Broker {
             Ok(x) => x,
             Err(d) => return d,
         };
-        let installed = |id: &str| desktop::app_by_id(id).map(|s| (s.exe)().iter().any(|p| p.is_file())).unwrap_or(false);
+        let installed = |id: &str| desktop::app_by_id(id).map(|s| self.desktop.is_installed(&s)).unwrap_or(false);
         let editor = match app {
             Some(a) => a.to_string(),
             None => ["vscode", "antigravity"].iter().find(|id| installed(id)).map(|s| s.to_string()).unwrap_or_else(|| "vscode".into()),
@@ -2008,6 +2020,11 @@ fn tool_of(a: &Action) -> &'static str {
         ShowGrid | GridZoom { .. } | HideMarks => "ui.grid",
         Choose { .. } => "ui.invoke",
         DeviceStatus { .. } | PowerPlans => "device.status",
+        OpenBeside { .. } => "window.place",
+        OrganizePreview { .. } => "files.find",
+        WatchDownload => "watch.download",
+        DraftMessage { .. } => "message.draft",
+        SendDraft { .. } => "message.send",
         SetPowerPlan { .. } => "power.plan",
         Session { op: crate::adapters::desktop::SessionOp::CancelShutdown } => "session.cancel",
         Session { .. } => "session.power",

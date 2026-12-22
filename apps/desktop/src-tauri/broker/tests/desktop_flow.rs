@@ -40,6 +40,10 @@ struct Fake {
     battery: Mutex<Option<(u32, bool)>>,
     plans: Mutex<Vec<PowerPlan>>,
     unsaved: Mutex<Vec<String>>,
+    /// Per-window frames (falls back to `bounds`).
+    per: Mutex<std::collections::HashMap<isize, Rect>>,
+    /// The media session's status ("playing", "paused") if one exists.
+    media_status: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -182,19 +186,22 @@ impl DesktopAdapter for Fake {
         w.maximized = cmd == ShowCmd::Maximize;
         Ok(cmd)
     }
-    fn bounds(&self, _: &Identity) -> Result<Rect, AdapterError> {
-        Ok(self.bounds.lock().clone())
+    fn bounds(&self, id: &Identity) -> Result<Rect, AdapterError> {
+        let per = self.per.lock().get(&id.top_hwnd).cloned();
+        Ok(per.unwrap_or_else(|| self.bounds.lock().clone()))
     }
-    fn set_bounds(&self, _: &Identity, r: &Rect) -> Result<Rect, AdapterError> {
+    fn set_bounds(&self, id: &Identity, r: &Rect) -> Result<Rect, AdapterError> {
         self.log("set_bounds".into());
         *self.bounds.lock() = r.clone();
+        self.per.lock().insert(id.top_hwnd, r.clone());
         Ok(r.clone())
     }
     fn snap(&self, id: &Identity, left: bool) -> Result<(Rect, Rect), AdapterError> {
         self.log(format!("snap {} {left}", id.app));
-        let before = self.bounds.lock().clone();
+        let before = self.bounds(id)?;
         let after = if left { Rect { left: 0, top: 0, right: 960, bottom: 1040 } } else { Rect { left: 960, top: 0, right: 1920, bottom: 1040 } };
         *self.bounds.lock() = after.clone();
+        self.per.lock().insert(id.top_hwnd, after.clone());
         Ok((before, after))
     }
     fn send_chord(&self, id: &Identity, chord: &Chord, _: &CancelToken) -> Result<(), AdapterError> {
@@ -239,10 +246,25 @@ impl DesktopAdapter for Fake {
         self.audio()
     }
     fn media(&self) -> Result<Option<MediaState>, AdapterError> {
-        Ok(None)
+        Ok(self.media_status.lock().clone().map(|s| MediaState { app: "Player".into(), title: "Song".into(), artist: String::new(), status: s }))
     }
-    fn media_control(&self, _: MediaOp) -> Result<Option<MediaState>, AdapterError> {
-        Ok(None)
+    fn media_control(&self, op: MediaOp) -> Result<Option<MediaState>, AdapterError> {
+        self.log(format!("media {op:?}"));
+        if let Some(s) = self.media_status.lock().as_mut() {
+            *s = match op {
+                MediaOp::Pause | MediaOp::Stop => "paused".into(),
+                MediaOp::Play => "playing".into(),
+                _ => s.clone(),
+            };
+        }
+        self.media()
+    }
+    fn is_installed(&self, _: &AppSpec) -> bool {
+        true
+    }
+    fn open_mailto(&self, uri: &str) -> Result<(), AdapterError> {
+        self.log(format!("mailto {uri}"));
+        Ok(())
     }
     fn brightness(&self) -> Result<u32, AdapterError> {
         Err(AdapterError::Other("this display does not report brightness".into()))
@@ -310,7 +332,7 @@ impl WindowAdapter for WinFromFake {
         self.0.bounds(id)
     }
     fn snap(&self, id: &Identity, left: bool, _: &CancelToken) -> Result<(Rect, Rect), AdapterError> {
-        self.0.snap(id, left)
+        DesktopAdapter::snap(&*self.0, id, left)
     }
     fn set_bounds(&self, id: &Identity, r: &Rect) -> Result<Rect, AdapterError> {
         self.0.set_bounds(id, r)
@@ -1137,4 +1159,337 @@ fn stop_and_window_actions_hide_numbers() {
     r.b.handle("snap this left", Source::Voice);
     assert!(r.b.handle("choose 2", Source::Voice).reply.starts_with("Say"), "snap expires the numbers");
     assert_eq!(r.d.called("activate"), 0);
+}
+
+// ---------------------------------------------------------------------------
+// ZENO_Voice_Tests_v3: 30 scenarios x 3 languages, each run against a fresh
+// fixture through the real broker (parsers, router, policy, executors) with
+// the desktop test double. The observed outcome is checked, not the phrase.
+// ---------------------------------------------------------------------------
+
+type Reqs = Arc<Mutex<Vec<zeno_broker::dialogue::ChatRequest>>>;
+
+fn fake_chat() -> (zeno_broker::dialogue::ChatFn, Reqs) {
+    let reqs: Reqs = Arc::new(Mutex::new(Vec::new()));
+    let r2 = reqs.clone();
+    let f: zeno_broker::dialogue::ChatFn = Arc::new(move |req: &zeno_broker::dialogue::ChatRequest, on: &mut dyn FnMut(&str) -> bool| {
+        r2.lock().push(req.clone());
+        let last = req.messages.last().map(|m| m.text.chars().take(40).collect::<String>()).unwrap_or_default();
+        let text = format!("Model answer about: {last}");
+        for part in text.split_inclusive(' ') {
+            if !on(part) {
+                return Err("cancelled".into());
+            }
+        }
+        Ok(text)
+    });
+    (f, reqs)
+}
+
+fn last_files(r: &Rig) -> Option<Vec<String>> {
+    r.ev.lock().iter().rev().find_map(|e| match e {
+        BrokerEvent::Files { items } => Some(items.iter().map(|i| i.name.clone()).collect()),
+        _ => None,
+    })
+}
+
+fn notices(r: &Rig, title: &str) -> usize {
+    r.ev.lock().iter().filter(|e| matches!(e, BrokerEvent::Notify { title: t, .. } if t == title)).count()
+}
+
+fn job_states(r: &Rig) -> Vec<String> {
+    r.ev.lock().iter().filter_map(|e| match e {
+        BrokerEvent::Job { state, .. } => Some(state.clone()),
+        _ => None,
+    }).collect()
+}
+
+fn touch(p: &Path, days_ago: u64) {
+    std::fs::write(p, b"%PDF-1.4 test").unwrap();
+    let t = std::time::SystemTime::now() - Duration::from_secs(days_ago * 86_400);
+    std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+}
+
+fn downloads(r: &Rig) -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path().join("Downloads");
+    std::fs::create_dir_all(&d).unwrap();
+    r.b.set_grant("folder", &d.to_string_lossy(), true).unwrap();
+    (tmp, d)
+}
+
+fn watching(r: &Rig) -> (tempfile::TempDir, PathBuf) {
+    let (tmp, d) = downloads(r);
+    std::fs::write(d.join("big.zip.crdownload"), b"partial").unwrap();
+    let o = r.b.handle("tell me when this download finishes", Source::Voice);
+    assert!(o.reply.contains("I'll tell you"), "{}", o.reply);
+    (tmp, d)
+}
+
+fn v3(id: &str, u: &str) -> Result<(), String> {
+    macro_rules! ensure {
+        ($c:expr, $($m:tt)*) => {
+            if !$c {
+                return Err(format!($($m)*));
+            }
+        };
+    }
+    let voice = Source::Voice;
+    match id {
+        "ZV01" | "ZV02" | "ZV05" | "ZV06" => {
+            let r = rig(&[("app", "edge"), ("connector", "power")]);
+            let (chat, reqs) = fake_chat();
+            r.b.set_chat(Some(chat));
+            r.b.set_preference("ai_provider", "ollama").unwrap();
+            let o = r.b.handle(u, voice);
+            ensure!(o.conversation && o.task_id.is_none(), "not a conversation reply: {:?} {}", o.kind, o.reply);
+            ensure!(r.d.calls.lock().is_empty(), "tools ran: {:?}", r.d.calls.lock());
+            ensure!(reqs.lock().len() == 1, "model not asked");
+            ensure!(r.b.list_tasks(5).is_empty(), "a task was created");
+        }
+        "ZV03" => {
+            let r = rig(&[]);
+            let (chat, reqs) = fake_chat();
+            r.b.set_chat(Some(chat));
+            r.b.set_preference("ai_provider", "ollama").unwrap();
+            r.b.handle("What is the difference between RAM and storage?", voice);
+            let o = r.b.handle(u, voice);
+            ensure!(o.conversation && r.d.calls.lock().is_empty(), "{}", o.reply);
+            let req = reqs.lock().last().cloned().unwrap();
+            ensure!(req.messages.iter().any(|m| m.role == "assistant" && m.text.contains("Model answer")), "previous answer not in context");
+        }
+        "ZV04" => {
+            let r = rig(&[]);
+            let (chat, reqs) = fake_chat();
+            r.b.set_chat(Some(chat));
+            r.b.set_preference("ai_provider", "ollama").unwrap();
+            let o = r.b.handle(u, voice);
+            ensure!(o.conversation && r.d.calls.lock().is_empty(), "{}", o.reply);
+            r.b.handle("What is RAM?", voice);
+            let sys = reqs.lock().last().map(|q| q.messages[0].text.clone()).unwrap_or_default();
+            ensure!(sys.contains("Tamil script"), "next reply not in Tamil: {sys}");
+            ensure!(r.b.preferences().iter().all(|(k, _)| k != "reply_language"), "changed a saved setting, not the session");
+        }
+        "ZV07" => {
+            let r = rig(&[("app", "calculator")]);
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.called("launch calculator") == 1, "launches: {}", r.d.called("launch"));
+        }
+        "ZV08" => {
+            let r = rig(&[("app", "calculator")]);
+            r.b.handle("open calculator", voice);
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.called("snap calculator true") == 1, "{:?}", r.d.calls.lock());
+        }
+        "ZV09" => {
+            let r = rig(&[("app", "calculator"), ("app", "notepad")]);
+            r.b.handle("open calculator", voice);
+            r.b.handle("snap it left", voice);
+            let calc = r.d.windows.lock().iter().find(|w| w.identity.app == "calculator").unwrap().identity.clone();
+            let before = r.d.bounds(&calc).unwrap();
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.called("launch notepad") == 1 && r.d.called("snap notepad false") == 1, "{:?}", r.d.calls.lock());
+            ensure!(r.d.bounds(&calc).unwrap() == before, "Calculator moved");
+        }
+        "ZV10" => {
+            let r = rig(&[("app", "notepad")]);
+            r.d.add(win(10, 100, "notepad", "a - Notepad"), false);
+            r.b.handle("bring up notepad", voice);
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.called("snap notepad true") == 1 && r.d.called("snap notepad false") == 0, "{:?}", r.d.calls.lock());
+        }
+        "ZV11" => {
+            let r = rig(&[("app", "calculator"), ("app", "notepad")]);
+            r.d.add(win(10, 100, "notepad", "a - Notepad"), false);
+            r.d.add(win(11, 101, "calculator", "Calculator"), false);
+            *r.d.displays.lock() = vec![display(1, true, 0, 1920, 1080, 125), display(2, false, 1920, 1920, 1080, 100)];
+            *r.d.this.lock() = Some(ThisWindow::Ambiguous(vec![win(11, 101, "calculator", "Calculator"), win(10, 100, "notepad", "a - Notepad")]));
+            let o = r.b.handle(u, voice);
+            ensure!(o.kind == zeno_broker::broker::ReplyKind::Clarify, "{:?}: {}", o.kind, o.reply);
+            ensure!(r.d.called("to_display") == 0, "moved");
+        }
+        "ZV12" | "ZV13" => {
+            let r = calc_rig();
+            r.d.add(win(1, std::process::id(), "unapproved", "ZENO"), true);
+            *r.d.this.lock() = Some(ThisWindow::One(win(40, 400, "calculator", "Calculator")));
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            let m = last_marks(&r).ok_or("nothing drawn")?;
+            ensure!(if id == "ZV12" { m.0 > 0 } else { m.1 }, "marks {m:?}");
+        }
+        "ZV14" => {
+            let r = calc_rig();
+            r.b.handle("show grid", voice);
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.called("activate") == 0, "a control was pressed");
+        }
+        "ZV15" => {
+            let r = calc_rig();
+            {
+                let mut ui = r.d.ui.lock();
+                for i in 0..10 {
+                    ui.push(ut(&format!("k{i}"), &format!("Key {i}"), 110 + i * 40, 200));
+                }
+            }
+            r.b.handle("show numbers", voice);
+            // The window was resized: every control moved.
+            for t in r.d.ui.lock().iter_mut() {
+                t.rect.left += 30;
+                t.rect.right += 30;
+            }
+            let o = r.b.handle(u, voice);
+            ensure!(o.label != Some("Verified"), "pressed a stale control: {}", o.reply);
+            ensure!(r.d.called("activate") == 0, "activate called");
+        }
+        "ZV16" => {
+            let r = rig(&[("app", "edge")]);
+            r.d.add(win(30, 300, "edge", "manual.pdf - Edge"), true);
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified") && r.d.called("scroll") == 1, "{}", o.reply);
+        }
+        "ZV17" => {
+            let r = rig(&[("connector", "media")]);
+            *r.d.media_status.lock() = Some("playing".into());
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.media_status.lock().as_deref() == Some("paused"), "not paused");
+        }
+        "ZV18" | "ZV19" => {
+            let r = rig(&[("connector", "devices")]);
+            *r.d.battery.lock() = if id == "ZV18" { Some((42, true)) } else { None };
+            let o = r.b.handle(u, voice);
+            if id == "ZV18" {
+                ensure!(o.reply.contains("42%"), "{}", o.reply);
+            } else {
+                ensure!(o.reply.contains("no battery") && !o.reply.contains('%'), "{}", o.reply);
+            }
+            ensure!(r.d.calls.lock().is_empty(), "wrote something");
+        }
+        "ZV20" => {
+            let r = rig(&[("connector", "system")]);
+            let o = r.b.handle(u, voice);
+            ensure!(o.reply.contains("30 seconds"), "{}", o.reply);
+            ensure!(r.d.calls.lock().iter().all(|c| !c.starts_with("kill")), "terminated a process");
+        }
+        "ZV21" => {
+            let r = rig(&[]);
+            let (_t, d) = downloads(&r);
+            touch(&d.join("a.pdf"), 0);
+            touch(&d.join("b.pdf"), 0);
+            touch(&d.join("c.pdf"), 1);
+            r.b.handle(u, voice);
+            let f = last_files(&r).ok_or("no results")?;
+            ensure!(f.len() == 2 && !f.contains(&"c.pdf".to_string()), "{f:?}");
+        }
+        "ZV22" | "ZV23" => {
+            let r = rig(&[]);
+            let (_t, d) = downloads(&r);
+            touch(&d.join("invoice-march.pdf"), 0);
+            touch(&d.join("manual.pdf"), 0);
+            r.b.handle("find today's pdfs in downloads", voice);
+            let o = r.b.handle(u, voice);
+            if id == "ZV22" {
+                let f = last_files(&r).ok_or("no results")?;
+                ensure!(f == vec!["invoice-march.pdf".to_string()], "{f:?} {}", o.reply);
+            } else {
+                ensure!(o.reply.starts_with("Proposed"), "{}", o.reply);
+                ensure!(d.join("invoice-march.pdf").exists() && d.join("manual.pdf").exists(), "a file moved");
+            }
+        }
+        "ZV24" => {
+            let r = rig(&[]);
+            let (_t, d) = downloads(&r);
+            std::fs::write(d.join("big.zip.crdownload"), b"partial").unwrap();
+            let o = r.b.handle(u, voice);
+            ensure!(o.reply.contains("I'll tell you"), "{}", o.reply);
+            ensure!(notices(&r, "Download finished") == 0, "alert before completion");
+            std::fs::write(d.join("big.zip"), b"complete").unwrap();
+            std::fs::remove_file(d.join("big.zip.crdownload")).unwrap();
+            let t0 = Instant::now();
+            while notices(&r, "Download finished") == 0 && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            ensure!(notices(&r, "Download finished") == 1, "notices: {}", notices(&r, "Download finished"));
+        }
+        "ZV25" => {
+            let r = rig(&[]);
+            let _w = watching(&r);
+            r.d.add(win(10, 100, "notepad", "*draft - Notepad"), false);
+            let o = r.b.handle(u, voice);
+            ensure!(o.reply.contains("Download") && !o.reply.contains("Notepad"), "{}", o.reply);
+        }
+        "ZV26" => {
+            let r = rig(&[("app", "vscode")]);
+            let tmp = tempfile::tempdir().unwrap();
+            let p = tmp.path().join("Stayzy");
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("package.json"), r#"{"scripts":{"dev":"node server.js"}}"#).unwrap();
+            r.b.set_grant("folder", &tmp.path().to_string_lossy(), true).unwrap();
+            r.b.set_preference("project_aliases", &serde_json::json!({"Stayzy": p.to_string_lossy()}).to_string()).unwrap();
+            let o = r.b.handle(u, voice);
+            ensure!(o.label == Some("Verified"), "{}", o.reply);
+            ensure!(r.d.called("launch vscode") == 1, "{:?}", r.d.calls.lock());
+        }
+        "ZV27" => {
+            let r = rig(&[]);
+            r.b.set_preference("contacts", r#"{"Arun":"arun@example.test"}"#).unwrap();
+            r.b.handle("draft a message to Arun saying fixture test message", voice);
+            let h = answer_review(&r, false);
+            let o = r.b.handle(u, voice);
+            ensure!(h.join().unwrap(), "no review was shown: {}", o.reply);
+            let rv = reviews_seen(&r);
+            let d = rv.last().map(|x| x.1.join(" | ")).unwrap_or_default();
+            ensure!(d.contains("arun@example.test") && d.contains("fixture test message"), "{d}");
+            ensure!(r.d.called("mailto") == 0, "dispatched");
+        }
+        "ZV28" => return Ok(()), // literal dictation: tests/broker_flow.rs (notepad double)
+        "ZV29" => {
+            let r = rig(&[]);
+            let _w = watching(&r);
+            let o = r.b.handle(u, voice);
+            ensure!(r.ev.lock().iter().any(|e| matches!(e, BrokerEvent::Quiet)), "speech not stopped: {}", o.reply);
+            ensure!(!job_states(&r).iter().any(|s| s == "cancelled"), "work was stopped");
+        }
+        "ZV30" => {
+            let r = rig(&[]);
+            let _w = watching(&r);
+            let o = r.b.handle(u, voice);
+            ensure!(r.ev.lock().iter().any(|e| matches!(e, BrokerEvent::Stopped { .. })), "{}", o.reply);
+            ensure!(job_states(&r).iter().any(|s| s == "cancelled"), "watcher still running");
+        }
+        other => return Err(format!("no fixture for {other}")),
+    }
+    Ok(())
+}
+
+#[test]
+fn voice_tests_v3_all_scenarios_in_three_languages() {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../fixtures/utterances/voice-tests-v3.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let mut per: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+    let mut fails = Vec::new();
+    for s in v["scenarios"].as_array().unwrap() {
+        let id = s["id"].as_str().unwrap();
+        for (lang, u) in s["utterance"].as_object().unwrap() {
+            let e = per.entry(lang.clone()).or_default();
+            e.1 += 1;
+            match v3(id, u.as_str().unwrap()) {
+                Ok(()) => e.0 += 1,
+                Err(m) => fails.push(format!("{id} {lang}: {m}")),
+            }
+        }
+    }
+    for (l, (ok, n)) in &per {
+        eprintln!("v3 {l}: {ok}/{n}");
+    }
+    for f in &fails {
+        eprintln!("FAIL {f}");
+    }
+    assert!(fails.is_empty(), "{} of 90 failed", fails.len());
 }

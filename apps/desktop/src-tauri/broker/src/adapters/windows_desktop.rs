@@ -901,6 +901,17 @@ impl DesktopAdapter for WinDesktop {
         }
         Ok(())
     }
+    fn open_mailto(&self, uri: &str) -> Result<(), AdapterError> {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        if !uri.starts_with("mailto:") || uri.len() > 8000 || uri.chars().any(|c| c.is_control()) {
+            return Err(AdapterError::Other("not a mail draft address".into()));
+        }
+        let r = unsafe { ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        if (r.0 as isize) <= 32 {
+            return Err(AdapterError::Other(format!("no mail app accepted the draft (code {})", r.0 as isize)));
+        }
+        Ok(())
+    }
     fn session_locked(&self) -> Option<bool> {
         use windows::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION};
         unsafe {

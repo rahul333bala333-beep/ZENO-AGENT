@@ -29,7 +29,9 @@ pub fn distance(a: &str, b: &str) -> usize {
 /// spelling pairs merged (ph/f, ck/k, z/s, c/k).
 pub fn sound_key(s: &str) -> String {
     let lower: String = s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    let lower = lower.replace("ph", "f").replace("ck", "k").replace('z', "s").replace('c', "k").replace('q', "k");
+    // Tamil script does not separate voiced and unvoiced stops (ட = t/d,
+    // ப = p/b, க = k/g), so names heard in Tamil compare on unvoiced forms.
+    let lower = lower.replace("ph", "f").replace("ck", "k").replace('z', "s").replace('c', "k").replace('q', "k").replace('d', "t").replace('b', "p").replace('g', "k");
     let mut out = String::new();
     let mut last = '\0';
     for (i, ch) in lower.chars().enumerate() {

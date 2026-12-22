@@ -330,6 +330,18 @@ fn injected_instructions_in_text_are_literal_data() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn voice_v3_zv28_literal_dictation_in_three_languages_never_deletes() {
+    // ZV28: in literal mode the utterance is typed once, never executed.
+    for (i, u) in ["Delete the file.", "அந்தக் கோப்பை நீக்கு.", "Andha file-a delete pannu."].iter().enumerate() {
+        let r = rig(true);
+        r.broker.handle("start dictation", Source::Voice);
+        assert!(r.broker.dictation_active(), "case {i}");
+        let o = r.broker.dictate(u, Source::Voice);
+        assert_eq!(&*r.np.doc.lock(), *u, "case {i}: {}", o.reply);
+    }
+}
+
+#[test]
 fn dictation_types_literally_and_ends_only_on_reserved_phrase() {
     let r = rig(true);
     let o = r.broker.handle("start dictation", Source::Voice);

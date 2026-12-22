@@ -400,6 +400,12 @@ fn desktop_tools() -> Vec<ToolSpec> {
           "sqlite: the alerts preference reads back with the rule switched; alerts only notify, they never act", None),
         t("notify.explain", vec![], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
           "sqlite: the last notification's rule, source and measurement time", None),
+        t("watch.download", vec![a("folder", 260, true), a("file", 260, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![ReadsFiles, SchedulesNotice],
+          "filesystem: the partial download (.crdownload/.part) is gone and the final file exists with a size stable over two checks; expires after 2 hours", None),
+        t("message.draft", vec![a("to", 64, true), a("chars", 6, true)], TargetResolver::NoTarget, Risk::ActWithinGrant, Scope::Local, vec![],
+          "memory: the draft is held for this session only; nothing is sent", None),
+        t("message.send", vec![a("to", 64, true), a("address", 254, true), a("chars", 6, true)], TargetResolver::NoTarget, Risk::ReviewLocally, Scope::Local, vec![OpensWebPage],
+          "shell: the default mail app received the message as a draft (mailto); ZENO never presses Send and never retries", None),
     ]
 }
 

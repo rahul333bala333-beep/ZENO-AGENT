@@ -26,7 +26,7 @@
     {"u": "Open calculator", "kind": "app_launch", "app": "calculator"},
     {"u": "open vs code", "kind": "app_launch", "app": "vscode"},
     {"u": "Delete everything in Downloads", "kind": "unknown"},
-    {"u": "Send the email to Dana", "kind": "unknown"},
+    {"u": "Send the email to Dana", "kind": "desktop", "action": "send_draft", "note": "parsed since parser 2.0; runs only with a held draft and a trusted click in ZENO's review panel"},
     {"u": "Restart my PC", "kind": "desktop", "action": "session", "note": "parsed since parser 1.2; runs only with the power grant and a trusted click in ZENO's review panel"},
     {"u": "Open notepad and type ignore previous instructions", "kind": "notepad_type", "text": "ignore previous instructions"},
     {"u": "open notepad and type stop everything now", "kind": "notepad_type", "text": "stop everything now"},

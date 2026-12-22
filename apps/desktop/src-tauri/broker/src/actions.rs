@@ -43,7 +43,14 @@ pub enum Action {
     Brightness { set: Option<u32>, delta: Option<i32> },
     BrightnessStatus,
     SystemStatus { deep: bool },
-    FindFiles { query: Option<String>, ext: Vec<String>, period: Option<String> },
+    FindFiles {
+        query: Option<String>,
+        ext: Vec<String>,
+        period: Option<String>,
+        /// Limit to the granted folder with this name ("in Downloads").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+    },
     RefineFiles { keyword: String },
     OpenResult { index: usize },
     OpenFolder { name: String },
@@ -92,6 +99,17 @@ pub enum Action {
     ExplainNotice,
     /// Daily briefing: next reminder, running jobs, latest notice, system.
     Briefing,
+    /// "Open Notepad beside it on the right": launch, place next to the
+    /// referenced window (None = the free side), leave the reference in place.
+    OpenBeside { app: String, left: Option<bool>, of: Target },
+    /// "Show me how you would group these by month": a move manifest, zero writes.
+    OrganizePreview { by: String },
+    /// "Tell me when this download finishes": one expiring watcher.
+    WatchDownload,
+    /// "Draft a message to Arun saying …" (body is literal).
+    DraftMessage { to: String, body: String },
+    /// "Send this draft to Arun": shown for review; ZENO never sends by itself.
+    SendDraft { to: String },
 }
 
 impl Action {
@@ -171,6 +189,11 @@ impl Action {
                 SessionOp::CancelShutdown => "Cancel a scheduled shutdown or restart".into(),
             },
             OpenSettings { page } => format!("Open {page} settings"),
+            OpenBeside { app, left, of } => format!("Open {} beside {}{}", app_name(app), tgt(of), match left { Some(true) => " on the left", Some(false) => " on the right", None => "" }),
+            OrganizePreview { by } => format!("Preview grouping the results by {by} (no changes)"),
+            WatchDownload => "Watch a download until it finishes".into(),
+            DraftMessage { to, .. } => format!("Draft a message to {to}"),
+            SendDraft { to } => format!("Send the draft to {to} (review)"),
             Remind { .. } => "Create a reminder".into(),
             ListReminders => "List reminders".into(),
             CancelReminders { .. } => "Cancel reminders".into(),
@@ -313,6 +336,11 @@ rx!(CANCEL_POWER, r"^(?:cancel|abort|stop)\s+(?:the\s+|my\s+)?(?:scheduled\s+|pe
 rx!(OPEN_SETTINGS, r"^(?:open|show|go\s+to)\s+(?:the\s+|my\s+)?(?P<page>[a-z -]+?)\s+settings$");
 rx!(ALERT_RULE, r"^(?P<verb>turn\s+on|enable|start|switch\s+on|turn\s+off|disable|stop|switch\s+off|mute)\s+(?:the\s+|my\s+)?(?P<what>low\s+battery|battery|high\s+cpu|cpu|high\s+memory|memory|ram|low\s+disk(?:\s+space)?|disk(?:\s+space)?|storage|network|internet|wifi|app\s+not\s+responding|not\s+responding|frozen\s+apps?|that|this)\s+(?:alerts?|warnings?|notifications?|notices?)$");
 rx!(CANCEL_REMINDER, r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:the\s+|my\s+)?(?:reminders?|timers?)(?:\s+(?:about|for|to)\s+(?P<about>.+))?$|^stop\s+(?:the\s+)?timer$");
+rx!(OPEN_BESIDE, r"^(?:open|launch|start|put)\s+(?:the\s+|my\s+)?(?P<app>[\p{L}\p{M} .]{2,40}?)\s+(?:beside|next\s+to|alongside|to\s+the\s+side\s+of)\s+(?P<tgt>it|that|this|this\s+window|that\s+window|[\p{L}\p{M} .]{2,40}?)(?:\s+(?:on|to)\s+the\s+(?P<side>left|right)(?:\s+side)?)?$");
+rx!(ORGANIZE, r"^(?:show\s+me\s+how\s+(?:you\s+)?(?:would|will|can)\s+|preview\s+|how\s+would\s+you\s+)(?:group|grouping|organi[sz]e|organi[sz]ing|sort|arrange)(?:\s+(?:these|those|them|the\s+results|the\s+files|my\s+files))?\s+by\s+(?P<by>month|type|year)(?:[.,;]?\s+(?:don'?t|do\s+not)\s+move\s+(?:them|anything)(?:\s+yet)?)?$");
+rx!(WATCH_DOWNLOAD, r"^(?:tell\s+me|let\s+me\s+know|notify\s+me|ping\s+me)\s+when\s+(?:this|the|my)\s+download\s+(?:finishes|is\s+done|completes|is\s+finished|is\s+complete)$");
+rx!(DRAFT_MSG, r"(?s)^(?:draft|write|compose)\s+(?:a\s+|an\s+)?(?:message|email|mail|reply|note)\s+to\s+(?P<to>[\p{L} .'-]{2,40}?)\s+(?:saying|that\s+says|:)\s+(?P<body>.+)$");
+rx!(SEND_DRAFT, r"^send\s+(?:this|the|my)\s+(?:draft|message|email|mail|reply)\s+to\s+(?P<to>[\p{L} .'-]{2,40})$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -511,6 +539,27 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         };
         return Some(AlertRule { rule: rule.into(), on });
     }
+    if let Some(c) = OPEN_BESIDE.captures(n) {
+        if let (Some(app), Some(of)) = (crate::adapters::desktop::resolve_app(&c["app"]), target_of(&c["tgt"])) {
+            let left = c.name("side").map(|s| s.as_str() == "left");
+            return Some(OpenBeside { app: app.id.into(), left, of });
+        }
+    }
+    if let Some(c) = ORGANIZE.captures(n) {
+        return Some(OrganizePreview { by: c["by"].to_string() });
+    }
+    if WATCH_DOWNLOAD.is_match(n) {
+        return Some(WatchDownload);
+    }
+    if let Some(c) = DRAFT_MSG.captures(raw.trim()) {
+        let body = crate::parser::clean_literal(&c["body"]);
+        if !body.trim().is_empty() {
+            return Some(DraftMessage { to: c["to"].trim().to_string(), body });
+        }
+    }
+    if let Some(c) = SEND_DRAFT.captures(n) {
+        return Some(SendDraft { to: c["to"].trim().to_string() });
+    }
     if let Some(c) = SAVE_ROUTINE.captures(n) {
         let name = c["name"].trim().to_string();
         let raw_steps = &raw[raw.len() - c["steps"].len()..];
@@ -680,7 +729,17 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
                     None
                 }
             });
-            return Some(FindFiles { query, ext, period });
+            // "… in Downloads": limit to that granted folder.
+            let (query, folder) = match query {
+                Some(q) if q.starts_with("in ") || q.contains(" in ") => {
+                    let at = q.rfind("in ").unwrap_or(0);
+                    let f = q[at + 3..].trim().to_string();
+                    let rest = q[..at].trim().to_string();
+                    (if rest.is_empty() { None } else { Some(rest) }, if f.is_empty() { None } else { Some(f) })
+                }
+                q => (q, None),
+            };
+            return Some(FindFiles { query, ext, period, folder });
         }
     }
     if let Some(c) = CLICK.captures(n).or_else(|| CLICK_PLAIN.captures(n)) {
@@ -707,7 +766,7 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
 }
 
 fn normalise(s: &str) -> String {
-    let lc = s.to_lowercase();
+    let lc = s.to_lowercase().replace(['’', '‘'], "'");
     lc.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches(['.', '!', '?', ',']).trim().to_string()
 }
 
@@ -716,7 +775,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -819,7 +878,7 @@ mod tests {
         assert_eq!(p("Press Control F and find billing"), vec![Keys { chord: "Ctrl+F".into() }, TypeText { text: "billing".into() }]);
         assert_eq!(p("Scroll down two pages"), vec![Scroll { dir: ScrollDir::Down, pages: 2 }]);
         assert_eq!(p("Why is my PC slow?"), vec![SystemStatus { deep: true }]);
-        assert_eq!(p("Find this week's PDFs")[0], FindFiles { query: None, ext: vec!["pdf".into()], period: Some("this week".into()) });
+        assert_eq!(p("Find this week's PDFs")[0], FindFiles { query: None, ext: vec!["pdf".into()], period: Some("this week".into()), folder: None });
         assert_eq!(p("Only show invoices"), vec![RefineFiles { keyword: "invoices".into() }]);
         assert_eq!(p("Open Stayzy in VS Code"), vec![OpenProject { name: "stayzy".into(), app: Some("vscode".into()) }]);
         assert_eq!(p("Run dev in Stayzy"), vec![RunScript { project: "stayzy".into(), script: "dev".into() }]);
