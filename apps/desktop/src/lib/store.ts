@@ -65,6 +65,8 @@ export interface UiState {
   files: FileHit[];
   log: LogEntry[];
   lastStop: { committed: string[]; cancelled: number; us: number } | null;
+  /** A conversation reply arriving piece by piece (cleared by its final reply). */
+  streaming: { turnId: string; text: string } | null;
 }
 
 export const initialState: UiState = {
@@ -81,6 +83,7 @@ export const initialState: UiState = {
   files: [],
   log: [],
   lastStop: null,
+  streaming: null,
 };
 
 export type Action =
@@ -142,7 +145,11 @@ export function reduce(s: UiState, a: Action): UiState {
           if (!s.task || s.task.id !== e.task_id) return s;
           return { ...s, task: { ...s.task, target: { app: e.app, document: e.document } } };
         case "reply":
-          return { ...s, log: pushLog(s.log, { role: "zeno", text: e.text, kind: e.kind, at: a.now }) };
+          return { ...s, streaming: null, log: pushLog(s.log, { role: "zeno", text: e.text, kind: e.kind, at: a.now }) };
+        case "reply_chunk": {
+          const same = s.streaming && s.streaming.turnId === e.turn_id;
+          return { ...s, streaming: { turnId: e.turn_id, text: (same ? s.streaming!.text : "") + e.text } };
+        }
         case "paused":
           return { ...s, paused: e.paused };
         case "stopped":

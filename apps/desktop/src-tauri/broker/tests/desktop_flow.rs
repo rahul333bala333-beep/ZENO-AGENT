@@ -273,6 +273,7 @@ impl DesktopAdapter for Fake {
         Err(AdapterError::Unsupported)
     }
     fn system_snapshot(&self, ms: u64, _: &CancelToken) -> Result<SystemSnapshot, AdapterError> {
+        self.log("snapshot".into());
         let batt = *self.battery.lock();
         Ok(SystemSnapshot {
             sample_ms: ms,
@@ -1373,7 +1374,9 @@ fn v3(id: &str, u: &str) -> Result<(), String> {
         "ZV20" => {
             let r = rig(&[("connector", "system")]);
             let o = r.b.handle(u, voice);
-            ensure!(o.reply.contains("30 seconds"), "{}", o.reply);
+            // The measurement is announced in the language the user spoke.
+            let ok = o.reply.contains("30 seconds") || o.reply.contains("30 வினாடிகள்") || (o.reply.contains("30 second") && o.reply.contains("check panren"));
+            ensure!(ok, "{}", o.reply);
             ensure!(r.d.calls.lock().iter().all(|c| !c.starts_with("kill")), "terminated a process");
         }
         "ZV21" => {
@@ -1620,5 +1623,86 @@ fn plugins_are_declarative_off_until_enabled_and_run_with_the_users_grants() {
     assert!(p["last_result"].as_str().unwrap_or("").starts_with("Verified"), "{p}");
     // Remembered across restarts.
     drop(b);
+}
+
+#[test]
+fn conversation_streams_keeps_context_follows_language_and_never_acts() {
+    let r = rig(&[("app", "notepad"), ("connector", "system")]);
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    let seen: Arc<Mutex<Vec<zeno_broker::dialogue::ChatRequest>>> = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    let chat: zeno_broker::dialogue::ChatFn = Arc::new(move |req, on| {
+        s2.lock().push(req.clone());
+        let reply = match req.messages.last().map(|m| m.text.as_str()).unwrap_or("") {
+            t if t.contains("RAM") => "RAM holds what's running now. Storage keeps files when the PC is off.",
+            _ => "Sure. Here's an example: a browser tab lives in RAM, a saved PDF lives in storage.",
+        };
+        for piece in reply.split_inclusive(' ') {
+            if !on(piece) {
+                return Err("stopped".into());
+            }
+        }
+        Ok(reply.to_string())
+    });
+    r.b.set_chat(Some(chat));
+    let o = r.b.handle("What is the difference between RAM and storage?", Source::Voice);
+    assert!(o.conversation, "{}", o.reply);
+    assert!(o.reply.starts_with("RAM holds"), "{}", o.reply);
+    let chunks = r.ev.lock().iter().filter(|e| matches!(e, BrokerEvent::ReplyChunk { .. })).count();
+    assert!(chunks > 5, "the reply was streamed ({chunks} chunks)");
+    // A follow-up carries the earlier turns as context.
+    let o = r.b.handle("Explain that with an example", Source::Voice);
+    assert!(o.reply.contains("example"), "{}", o.reply);
+    let last = seen.lock().last().cloned().unwrap();
+    assert!(last.messages.iter().any(|m| m.role == "assistant" && m.text.starts_with("RAM holds")), "multi-turn memory");
+    // Tanglish in, Tanglish asked for in the system prompt.
+    r.b.handle("RAM-ukkum storage-ukkum enna difference?", Source::Voice);
+    let sys = seen.lock().last().unwrap().messages[0].text.clone();
+    assert!(sys.contains("Tanglish"), "{sys}");
+    // Talking never launched or changed anything.
+    assert_eq!(r.d.called("launch"), 0);
+    // Stop everything cancels a stream in progress.
+    let slow: zeno_broker::dialogue::ChatFn = Arc::new(|_, on| {
+        for _ in 0..200 {
+            if !on("word ") {
+                return Err("stopped".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok("done".into())
+    });
+    r.b.set_chat(Some(slow));
+    let b2 = r.b.clone();
+    let h = std::thread::spawn(move || b2.handle("Tell me a long story about computers", Source::Voice));
+    std::thread::sleep(Duration::from_millis(60));
+    r.b.stop_all();
+    let o = h.join().unwrap();
+    assert!(!o.reply.contains("done"), "{}", o.reply);
+}
+
+#[test]
+fn the_users_example_dialogue_without_a_model() {
+    let r = rig(&[("connector", "system")]);
+    // "Hey Zeno, enna panra?": a natural Tanglish answer from ZENO's state.
+    let o = r.b.handle("Hey Zeno, enna panra?", Source::Voice);
+    assert!(o.conversation && !o.reply.is_empty(), "{}", o.reply);
+    assert!(!o.reply.contains("Nothing is running"), "answered in Tanglish: {}", o.reply);
+    // "En laptop slow-ah irukku, check pannu": real diagnostics, in Tanglish.
+    let o = r.b.handle("En laptop slow-ah irukku, check pannu.", Source::Voice);
+    assert!(o.reply.contains("check panren"), "{}", o.reply);
+    // "Meanwhile …": the check keeps running.
+    let o = r.b.handle("Zeno, enna panra?", Source::Voice);
+    // Running, or (the test double measures instantly) just finished.
+    assert!(o.reply.contains("PC check") || o.reply.contains("Measure CPU"), "{}", o.reply);
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(5) && !r.b.notifications(5).iter().any(|n| n.title == "PC check finished") {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // "Tamil-la explain pannu": the same measurement, in Tamil, not re-run.
+    let before = r.d.called("snapshot");
+    let o = r.b.handle("Tamil-la explain pannu.", Source::Voice);
+    assert!(o.reply.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)), "{}", o.reply);
+    assert!(o.reply.contains("CPU"), "{}", o.reply);
+    assert_eq!(r.d.called("snapshot"), before, "explaining didn't measure again");
 }
 

@@ -58,6 +58,40 @@ export function speak(text: string, h: SpeakHandlers, lang = "en", voiceName?: s
   return true;
 }
 
+/** Queue more speech after what is playing (streamed replies, one sentence at a time). */
+export function speakQueued(text: string, h: SpeakHandlers, lang = "en", voiceName?: string, rate = 1.05, volume = 1): boolean {
+  const voice = pickVoice(lang, voiceName);
+  if (!voice || !text.trim()) return false;
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice;
+  u.rate = Math.min(2, Math.max(0.6, rate || 1.05));
+  u.volume = Math.min(1, Math.max(0, Number.isFinite(volume) ? volume : 1));
+  const rec = { text, endedAt: null as number | null };
+  current = rec;
+  u.onstart = () => h.onState(true);
+  const done = () => {
+    rec.endedAt = performance.now();
+    if (!speechSynthesis.pending) h.onState(false);
+  };
+  u.onend = done;
+  u.onerror = done;
+  u.onboundary = (e) => h.onBoundary?.(e.charIndex, e.charLength ?? 0);
+  speechSynthesis.speak(u);
+  return true;
+}
+
+/** Tamil script in the text means a Tamil voice (when one is installed). */
+export function langOf(text: string): "ta" | "en" {
+  return /[\u0B80-\u0BFF]/.test(text) ? "ta" : "en";
+}
+
+/** Complete sentences at the start of `text` (for speaking while it streams). */
+export function completeSentences(text: string): { done: string; rest: string } {
+  const m = text.match(/^[\s\S]*[.!?।](?:\s|$)/);
+  if (!m) return { done: "", rest: text };
+  return { done: m[0], rest: text.slice(m[0].length) };
+}
+
 /** "Quiet" stops speech only. */
 export function quiet() {
   if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();

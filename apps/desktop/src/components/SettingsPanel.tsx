@@ -72,17 +72,20 @@ function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
   const [st, setSt] = useState<AiStatus | null>(null);
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+  const [ollama, setOllama] = useState<{ running: boolean; models: string[]; error?: string } | null>(null);
   const load = () => zeno.aiStatus().then(setSt).catch((e) => setMsg(String(e)));
   useEffect(() => {
     void load();
+    zeno.ollamaStatus().then(setOllama).catch(() => setOllama(null));
   }, []);
   const p = st?.providers.find((x) => x.id === prefs.ai_provider);
   return (
     <fieldset className="mb-5 rounded-xl border border-line p-3">
-      <legend className="px-1 text-sm font-semibold">AI provider (optional)</legend>
+      <legend className="px-1 text-sm font-semibold">Conversation model (optional)</legend>
       <p className="mb-2 text-xs text-muted">
-        Only used when ZENO doesn't understand a request. Basic Windows commands always work offline without it. A model can only
-        suggest one ZENO command, which is then checked like a spoken one; text you want typed must be in your own words.
+        Answers questions and chats in English, Tamil or Tanglish, with replies streamed as they're written. Windows commands always work offline
+        without it. A model never acts by itself: it can only suggest ZENO commands, which are then checked like spoken ones; text you want typed
+        must be in your own words.
       </p>
       <select
         aria-label="AI provider"
@@ -115,7 +118,15 @@ function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
                 Ollama address (this PC only)
               </label>
               <input id="aiep" value={prefs.ai_endpoint} onChange={(e) => void set("ai_endpoint", e.target.value.slice(0, 200))} className="mb-2 h-9 w-full rounded-lg border border-line-strong bg-bg px-2 font-mono text-xs" />
-              <p className="text-xs text-muted">Requests stay on this PC. Install Ollama and pull the model yourself; ZENO doesn't download models.</p>
+              <p className="text-xs text-muted">
+                {ollama?.running
+                  ? `Ollama is running with ${ollama.models.length} model(s)${ollama.models.length ? `: ${ollama.models.slice(0, 6).join(", ")}` : ""}.`
+                  : "Ollama isn't running on this PC. Install it from ollama.com (or in ZENO's setup) and start it."}{" "}
+                Requests stay on this PC.
+              </p>
+              {ollama?.running && ollama.models.length > 0 && !ollama.models.some((m) => m.startsWith(prefs.ai_model || p.default_model)) && (
+                <p className="text-xs text-warn">The model “{prefs.ai_model || p.default_model}” isn't installed in Ollama. Choose one of the installed models above.</p>
+              )}
             </>
           ) : (
             <>

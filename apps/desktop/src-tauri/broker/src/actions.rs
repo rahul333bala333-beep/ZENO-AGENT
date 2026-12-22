@@ -430,6 +430,7 @@ rx!(OPEN_SITE, r"^(?:open|go\s+to|visit|navigate\s+to|browse\s+to)\s+(?P<site>(?
 rx!(WEB_SEARCH, r"^(?:search\s+the\s+web\s+for|web\s+search|google|search\s+online\s+for|look\s+up\s+online)\s+(?P<q>.+)$");
 rx!(OPEN_PROJECT, r"^(?:open|start|load)\s+(?:the\s+|my\s+)?(?:project\s+)?(?P<name>[\w .-]+?)(?:\s+project)?\s+in\s+(?P<app>vs\s*code|visual\s+studio\s+code|antigravity|the\s+editor|my\s+editor|code)$");
 rx!(OPEN_PROJECT2, r"^open\s+(?:the\s+|my\s+)?project\s+(?P<name>[\w .-]+?)$");
+rx!(OPEN_PROJECT3, r"^(?:open|start|load)\s+(?:up\s+)?(?:the\s+|my\s+)?(?P<name>[\w .-]{0,40}?)\s*(?:project|workspace|code\s*base|repo|repository)(?:\s+folder)?$|^(?:en\s+|my\s+)?(?P<name2>[\w .-]{0,40}?)\s*project-?a?\s+(?:open\s+pannu|thira)$");
 rx!(RUN_SCRIPT, r"^(?:run|start)\s+(?:the\s+)?(?:npm\s+)?(?:script\s+)?(?P<script>[a-z0-9:_-]+)(?:\s+script)?\s+(?:in|for|on)\s+(?:the\s+|my\s+)?(?:project\s+)?(?P<project>[\w .-]+?)(?:\s+project)?$");
 rx!(STOP_JOB, r"^(?:stop|kill|end|cancel)\s+(?:the\s+)?(?P<which>server|build|job|script|dev\s+server|download\s+alert|diagnostics|measurement)(?:\s+.*)?$");
 rx!(RUN_ROUTINE, r#"^(?:start|run|begin|do|activate)\s+["']?(?P<name>[\w .'-]{2,40}?)["']?(?:\s+routine)?$"#);
@@ -947,6 +948,10 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
     if let Some(c) = OPEN_PROJECT2.captures(n) {
         return Some(OpenProject { name: c["name"].trim().to_string(), app: None });
     }
+    if let Some(c) = OPEN_PROJECT3.captures(n) {
+        let name = c.name("name").or(c.name("name2")).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+        return Some(OpenProject { name, app: None });
+    }
     if let Some(c) = RUN_SCRIPT.captures(n) {
         return Some(RunScript { project: c["project"].trim().to_string(), script: c["script"].to_string() });
     }
@@ -1410,5 +1415,13 @@ mod tests {
         assert_eq!(p("stop watching"), vec![StopWatching { what: None }]);
         // The download watcher stays as it was.
         assert_eq!(p("tell me when this download finishes"), vec![WatchDownload]);
+    }
+
+    #[test]
+    fn generic_project_references() {
+        assert_eq!(p("open my development project"), vec![OpenProject { name: "development".into(), app: None }]);
+        assert_eq!(p("open my project"), vec![OpenProject { name: "".into(), app: None }]);
+        assert_eq!(p("open the stayzy project"), vec![OpenProject { name: "stayzy".into(), app: None }]);
+        assert_eq!(p("en project-a open pannu"), vec![OpenProject { name: "".into(), app: None }]);
     }
 }

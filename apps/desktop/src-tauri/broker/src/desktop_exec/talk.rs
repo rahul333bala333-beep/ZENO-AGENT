@@ -149,6 +149,19 @@ impl Broker {
             };
             return self.reply_out(intent, ReplyKind::Clarify, q.into(), t0);
         }
+        // Facts ZENO itself reported (a PC check, what it's doing): said again
+        // in the asked language from the same facts, no model needed.
+        if kind == ConvKind::Retell {
+            let r = self.last_render.lock().clone();
+            if let (Some((render, text)), Some(last)) = (r, last.as_ref()) {
+                if &text == last || self.dialogue.lock().turns.iter().rev().take(4).any(|t| t.text.contains(&text)) {
+                    let out = render.text(lang);
+                    *self.last_render.lock() = Some((render, out.clone()));
+                    self.remember_result(&out);
+                    return self.reply_out(intent, ReplyKind::Info, out, t0);
+                }
+            }
+        }
         let chat = self.chat.lock().clone();
         let provider = self.pref_s("ai_provider").filter(|p| p != "none" && crate::reasoning::PROVIDERS.iter().any(|x| x.0 == p));
         let (Some(chat), Some(provider)) = (chat, provider) else {

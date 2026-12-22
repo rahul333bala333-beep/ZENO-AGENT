@@ -45,6 +45,31 @@ pub struct PendingReview {
     tx: mpsc::Sender<bool>,
 }
 
+/// Facts behind a reply, so it can be said again in another language.
+#[derive(Debug, Clone)]
+pub enum Render {
+    Snapshot(crate::adapters::desktop::SystemSnapshot, bool),
+    Activity(crate::nlg::Activity),
+}
+
+impl Render {
+    pub fn text(&self, lang: crate::concepts::SpokenLang) -> String {
+        let seed = crate::nlg::seed();
+        match self {
+            Render::Snapshot(s, deep) => {
+                let mut t = crate::nlg::snapshot(s, *deep, lang, seed);
+                let sg = crate::nlg::suggestions(s, lang);
+                if !sg.is_empty() {
+                    t.push(' ');
+                    t.push_str(&sg.join(" "));
+                }
+                t
+            }
+            Render::Activity(a) => crate::nlg::activity(a, lang, seed),
+        }
+    }
+}
+
 /// Before/after of the last verified reversible changes (memory only).
 #[derive(Debug, Clone)]
 pub enum UndoEntry {
@@ -1437,11 +1462,19 @@ impl Broker {
         if !deep {
             let dd = self.desktop.clone();
             let mut say = String::new();
+            let lang = *self.reply_lang.lock();
+            let mut snap = None;
             let res = self.step(ctx, ord, "system.status", None, json!({"sample_ms": "1500"}), false, |_| {
                 let s = dd.system_snapshot(1500, ctx.cancel).map_err(Self::adapter_err)?;
-                say = describe_snapshot(&s, false);
-                Ok((StepStatus::Verified, format!("cpu {:.0}% mem {}/{} MB", s.cpu, s.memory_used_mb, s.memory_total_mb), None))
+                let obs = format!("cpu {:.0}% mem {}/{} MB", s.cpu, s.memory_used_mb, s.memory_total_mb);
+                snap = Some(s);
+                Ok((StepStatus::Verified, obs, None))
             });
+            if let Some(s) = snap {
+                let r = Render::Snapshot(s, false);
+                say = r.text(lang);
+                *self.last_render.lock() = Some((r, say.clone()));
+            }
             return Done::from(&res, say, "");
         }
         // Long measurement: a bounded background job with a notification.
@@ -1458,11 +1491,14 @@ impl Broker {
         self.set_job(&job, "running", Some("measuring CPU, memory, disk and GPU".into()));
         let me = self.self_ref.lock().upgrade();
         let dd = self.desktop.clone();
+        let lang = *self.reply_lang.lock();
         std::thread::spawn(move || {
             let Some(b) = me else { return };
             match dd.system_snapshot(DEEP_SAMPLE_MS, &job.cancel) {
                 Ok(s) => {
-                    let text = describe_snapshot(&s, true);
+                    let r = Render::Snapshot(s, true);
+                    let text = r.text(lang);
+                    *b.last_render.lock() = Some((r, text.clone()));
                     b.set_job(&job, "succeeded", Some("measurement finished".into()));
                     b.notify("PC check finished", text.clone(), Some(&job), "requested: why is my PC slow");
                     (b.sink)(BrokerEvent::Reply { task_id: None, kind: ReplyKind::Info, text });
@@ -1474,7 +1510,7 @@ impl Broker {
                 }
             }
         });
-        Done::ok("I'm measuring CPU, memory, disk and GPU for 30 seconds. I'll tell you what I find; you can keep working.")
+        Done::ok(crate::nlg::measuring(*self.reply_lang.lock(), DEEP_SAMPLE_MS / 1000))
     }
 
     fn find_files(&self, ctx: &Ctx, ord: u32, query: Option<&str>, ext: &[String], period: Option<&str>, folder: Option<&str>) -> Done {
@@ -1763,7 +1799,19 @@ impl Broker {
         let raw = self.preferences().into_iter().find(|(k, _)| k == "project_aliases").map(|(_, v)| v).unwrap_or_else(|| "{}".into());
         let map: serde_json::Map<String, Value> = serde_json::from_str(&raw).unwrap_or_default();
         let names: Vec<String> = map.keys().cloned().collect();
-        let Some(m) = crate::fuzzy::best_match(name, &names) else {
+        // "my project", "my development project", "the code project": the one
+        // project, if there is exactly one.
+        let generic = matches!(name.trim().to_lowercase().as_str(), "" | "my" | "the" | "development" | "dev" | "coding" | "code" | "work" | "current" | "main" | "software" | "app" | "web" | "programming");
+        let picked = if generic {
+            match names.as_slice() {
+                [one] => Some(one),
+                [] => return Err(Done::clarify("You haven't told me about any project yet. Add one under Settings > Projects (a name and its folder).")),
+                many => return Err(Done::clarify(format!("Which project: {}?", many.join(", ")))),
+            }
+        } else {
+            crate::fuzzy::best_match(name, &names)
+        };
+        let Some(m) = picked else {
             return Err(Done::clarify(format!("I don't know a project called \"{name}\". Add it under Settings > Projects.")));
         };
         let folder = PathBuf::from(map[m].as_str().unwrap_or(""));
@@ -2151,55 +2199,6 @@ fn job_progress(j: &Job) -> String {
     s
 }
 
-fn describe_snapshot(s: &crate::adapters::desktop::SystemSnapshot, deep: bool) -> String {
-    let gb = |mb: u64| mb as f64 / 1024.0;
-    let mem_pct = 100.0 * s.memory_used_mb as f64 / s.memory_total_mb.max(1) as f64;
-    let mut t = format!(
-        "CPU {:.0}% over {:.0} s, memory {:.1} of {:.1} GB ({:.0}%).",
-        s.cpu,
-        s.sample_ms as f64 / 1000.0,
-        gb(s.memory_used_mb),
-        gb(s.memory_total_mb),
-        mem_pct
-    );
-    let busy: Vec<String> = s.top_cpu.iter().filter(|p| p.cpu >= 1.0).take(3).map(|p| format!("{} {:.0}%", p.name.trim_end_matches(".exe"), p.cpu)).collect();
-    if !busy.is_empty() {
-        t.push_str(&format!(" Busiest: {}.", busy.join(", ")));
-    }
-    if let Some(m) = s.top_memory.first() {
-        t.push_str(&format!(" Most memory: {} ({:.1} GB).", m.name.trim_end_matches(".exe"), gb(m.memory_mb)));
-    }
-    for d in &s.disks {
-        if d.total_gb > 0.0 && d.free_gb / d.total_gb < 0.1 {
-            t.push_str(&format!(" {} is low on space: {:.0} GB free.", d.drive, d.free_gb));
-        }
-    }
-    match &s.gpu {
-        Some(g) => t.push_str(&format!(" GPU {}: {}% busy, {} of {} MB.", g.name.replace("NVIDIA GeForce ", ""), g.utilization, g.memory_used_mb, g.memory_total_mb)),
-        None => t.push_str(" No GPU telemetry on this PC."),
-    }
-    if let (Some(b), Some(on)) = (s.battery_percent, s.on_battery) {
-        t.push_str(&format!(" Battery {b}%{}.", if on { ", on battery" } else { ", plugged in" }));
-    }
-    if deep {
-        let mut cause = Vec::new();
-        if mem_pct > 85.0 {
-            cause.push("memory is nearly full".to_string());
-        }
-        if s.cpu > 70.0 {
-            cause.push("the CPU is very busy".to_string());
-        }
-        if s.disks.iter().any(|d| d.total_gb > 0.0 && d.free_gb / d.total_gb < 0.1) {
-            cause.push("a drive is almost full".to_string());
-        }
-        t = if cause.is_empty() {
-            format!("Nothing stood out in 30 seconds. {t}")
-        } else {
-            format!("Likely cause: {}. {t}", cause.join(" and "))
-        };
-    }
-    t
-}
 
 /// Start `npm run <script>` in `folder` as a tracked job (output in memory).
 fn start_script(b: &Arc<Broker>, id: &str, project: &str, script: &str, npm: &Path, folder: &Path, stop: Arc<crate::cancel::StopSwitch>) -> Result<Arc<Job>, String> {

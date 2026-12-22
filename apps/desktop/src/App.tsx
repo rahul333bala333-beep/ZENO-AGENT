@@ -10,7 +10,7 @@ import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsP
 import { FirstRun } from "@/components/FirstRun";
 import { initialState, isBusy, reduce, robotState, statusLabel } from "@/lib/store";
 import { inTauri, onBrokerEvent, onHeard, onNavigate, onOverlayMic, onSpeechStatus, zeno } from "@/lib/zeno";
-import { quiet, speak, spokenForm } from "@/lib/speech";
+import { completeSentences, langOf, quiet, speak, speakQueued, spokenForm } from "@/lib/speech";
 import { useMic } from "@/hooks/useMic";
 import { useVoiceLoop } from "@/hooks/useVoiceLoop";
 import { ReviewPanel } from "@/components/ReviewPanel";
@@ -50,6 +50,7 @@ export default function App() {
     dictation: () => uiRef.current.dictation.active,
     onError: (text) => dispatch({ type: "local_reply", text, kind: "refusal", now: Date.now() }),
   });
+  const streamRef = useRef<{ turn: string | null; pending: string; spoken: string }>({ turn: null, pending: "", spoken: "" });
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
 
@@ -80,12 +81,44 @@ export default function App() {
       onBrokerEvent((event: BrokerEvent) => {
         dispatch({ type: "broker", event, now: Date.now() });
         voiceRef.current.onBroker(event);
+        // Streamed conversation: speak each sentence as soon as it is complete.
+        if (event.type === "reply_chunk") {
+          const p = prefsRef.current;
+          const st = streamRef.current;
+          if (st.turn !== event.turn_id) streamRef.current = { turn: event.turn_id, pending: "", spoken: "" };
+          const cur = streamRef.current;
+          cur.pending += event.text;
+          const { done, rest } = completeSentences(cur.pending);
+          if (done && p.reply_style !== "silent") {
+            cur.pending = rest;
+            cur.spoken += done;
+            speakQueued(
+              done,
+              {
+                onState: (s) => {
+                  dispatch({ type: "speaking", speaking: s });
+                  voiceRef.current.onSpeaking(s);
+                },
+              },
+              p.language === "ta" ? "ta" : langOf(done),
+              p.voice_name || undefined,
+              Number(p.response_speed) || 1.05,
+              Number(p.voice_volume) || 1,
+            );
+          }
+        }
         if (event.type === "reply") {
           const p = prefsRef.current;
           const style = p.reply_style;
-          if (style !== "silent" && event.text && !event.text.startsWith("Waiting")) {
-            speak(
-              spokenForm(event.text, style, p.preferred_name),
+          // A streamed reply: only the part not spoken yet.
+          const streamed = streamRef.current.turn !== null && streamRef.current.spoken && event.text.startsWith(streamRef.current.spoken.trim());
+          const toSay = streamed ? event.text.slice(streamRef.current.spoken.trim().length) : event.text;
+          streamRef.current = { turn: null, pending: "", spoken: "" };
+          if (streamed && !toSay.trim()) {
+            // everything was spoken while it streamed
+          } else if (style !== "silent" && toSay && !toSay.startsWith("Waiting")) {
+            (streamed ? speakQueued : speak)(
+              spokenForm(toSay, style, p.preferred_name),
               {
                 onState: (s) => {
                   dispatch({ type: "speaking", speaking: s });
@@ -93,7 +126,7 @@ export default function App() {
                 },
                 onBoundary: () => setSpeechWord((w) => w + 1),
               },
-              p.language === "ta" ? "ta" : "en",
+              p.language === "ta" ? "ta" : langOf(toSay),
               p.voice_name || undefined,
               Number(p.response_speed) || 1.05,
               Number(p.voice_volume) || 1,

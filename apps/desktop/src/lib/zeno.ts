@@ -197,6 +197,7 @@ export const zeno = {
   setPluginEnabled: (id: string, on: boolean) => call<void>("set_plugin_enabled", { id, on }),
   openPluginsFolder: () => call<string>("open_plugins_folder"),
   schedules: () => call<ScheduleView[]>("list_schedules"),
+  ollamaStatus: () => call<{ running: boolean; models: string[]; error?: string }>("ollama_status"),
   everydayPlan: () => call<EverydayReport>("everyday_plan"),
   setEverydayControls: (on: boolean) => call<EverydayReport>("set_everyday_controls", { on }),
   overlayDrag: () => call<[string, number, number] | null>("overlay_drag"),

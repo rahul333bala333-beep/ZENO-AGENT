@@ -233,7 +233,7 @@ export function AssistantView(props: {
 
         <FileResults files={ui.files} onClose={props.onCloseFiles} />
 
-        {recent.length > 0 && (
+        {(recent.length > 0 || ui.streaming) && (
           <div aria-live="polite" className="space-y-1.5 text-[15px]">
             {recent.map((m) => (
               <p key={m.id} className={cn(m.role === "user" ? "text-muted" : "text-text")}>
@@ -243,6 +243,13 @@ export function AssistantView(props: {
                 {m.text}
               </p>
             ))}
+            {ui.streaming && (
+              <p className="text-text" aria-live="polite">
+                <span className="mr-2 text-xs uppercase tracking-wider text-muted">ZENO</span>
+                {ui.streaming.text}
+                <span aria-hidden className="ml-0.5 animate-pulse text-gold">▍</span>
+              </p>
+            )}
           </div>
         )}
         {!props.speechAvailable && props.speechReason && (

@@ -144,6 +144,12 @@ pub struct Broker {
     /// Loaded plugins and where they live (`<data>/plugins`).
     pub(crate) plugins: Mutex<Vec<crate::plugins::Plugin>>,
     pub(crate) plugin_dir: Option<PathBuf>,
+    /// Language to reply in for the request being handled (how the user spoke,
+    /// a session choice or the preference).
+    pub(crate) reply_lang: Mutex<crate::concepts::SpokenLang>,
+    /// The last reply built from facts, with its text: "explain that in
+    /// Tamil" re-renders the same facts instead of translating words.
+    pub(crate) last_render: Mutex<Option<(crate::desktop_exec::Render, String)>>,
     pub(crate) sink: EventSink,
     pub(crate) session_id: u32,
     pub(crate) automation_enabled: AtomicBool,
@@ -230,6 +236,8 @@ impl Broker {
             last_doc: Mutex::new(None),
             plugins: Mutex::new(Vec::new()),
             plugin_dir: cfg.db_path.as_ref().and_then(|p| p.parent()).map(|d| d.join("plugins")),
+            reply_lang: Mutex::new(crate::concepts::SpokenLang::English),
+            last_render: Mutex::new(None),
             sink,
             session_id,
             automation_enabled: AtomicBool::new(true),
@@ -755,6 +763,11 @@ impl Broker {
     /// worker thread. Controls (stop/pause) may be sent concurrently.
     pub fn handle(&self, input: &str, source: Source) -> Outcome {
         let t0 = Instant::now();
+        // "Meanwhile open my project": the work already running continues;
+        // the rest is the request.
+        let cleaned = crate::parser::strip_discourse(input);
+        let input = cleaned.as_str();
+        *self.reply_lang.lock() = self.answer_lang(input);
         // Reserved stop phrase is detected locally before any planning.
         if let Some(c) = parser::is_reserved_stop(input) {
             let mut intent = parser::parse(input, source);
@@ -819,20 +832,23 @@ impl Broker {
                 // Background jobs and watchers are ZENO's work too; open
                 // documents are not.
                 running.extend(self.jobs.lock().values().filter(|j| j.running()).map(|j| (j.id.clone(), j.title.clone())));
-                let reply = if running.is_empty() {
-                    match self.list_tasks(1).first() {
-                        Some(t) => format!(
-                            "Nothing is running. Last task: {} ({}).",
-                            t.summary,
-                            status_label(TaskState::parse(&t.state).unwrap_or(TaskState::Unverified))
-                        ),
-                        None => "Nothing is running.".into(),
-                    }
-                } else {
-                    let list = running.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("; ");
-                    format!("{} running: {list}.", running.len())
+                let off = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+                let pending = self.reminders(true);
+                let act = crate::nlg::Activity {
+                    running: running.iter().map(|(_, s)| s.clone()).collect(),
+                    last_task: self.list_tasks(1).first().map(|t| (t.summary.clone(), status_label(TaskState::parse(&t.state).unwrap_or(TaskState::Unverified)).to_string())),
+                    pending_reminders: pending.len(),
+                    next_reminder: pending.first().and_then(|r| ids::parse_rfc3339(&r.due_at).map(|d| {
+                        let l = d.to_offset(off);
+                        (format!("{:02}:{:02}", l.hour(), l.minute()), r.text.clone())
+                    })),
                 };
-                self.simple(intent, ReplyKind::Info, reply, t0)
+                let lang = *self.reply_lang.lock();
+                let reply = crate::nlg::activity(&act, lang, crate::nlg::seed());
+                *self.last_render.lock() = Some((crate::desktop_exec::Render::Activity(act), reply.clone()));
+                let mut o = self.simple(intent, ReplyKind::Info, reply, t0);
+                o.conversation = true;
+                o
             }
             IntentKind::Desktop => {
                 let actions = intent.actions.clone().unwrap_or_default();

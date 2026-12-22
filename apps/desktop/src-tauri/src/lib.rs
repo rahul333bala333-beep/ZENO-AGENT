@@ -704,6 +704,18 @@ fn ai_status(state: State<'_, AppState>) -> Value {
     })
 }
 
+/// Is Ollama running on this PC, and with which models?
+#[tauri::command]
+async fn ollama_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let ep = state.broker.preferences().into_iter().find(|(k, _)| k == "ai_endpoint").map(|(_, v)| v);
+    tauri::async_runtime::spawn_blocking(move || match zeno_broker::llm::ollama_models(ep.as_deref()) {
+        Ok(models) => json!({"running": true, "models": models}),
+        Err(e) => json!({"running": false, "models": [], "error": e}),
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn set_ai_key(window: tauri::Window, provider: String, key: String) -> Result<(), String> {
     if window.label() != "main" {
@@ -962,6 +974,10 @@ pub fn run() {
             let shortcut = register_stop(&handle, &broker, &accel);
             // Optional model fallback; unused until a provider is chosen.
             broker.set_planner(Some(sidecar_planner(handle.clone())));
+            // Conversation model (Ollama on this PC, or a cloud provider the
+            // user chose): streamed, text only. Cloud keys come from Windows
+            // Credential Manager per call.
+            broker.set_chat(Some(zeno_broker::llm::chat_fn(Arc::new(|p: &str| credentials::load(p)))));
 
             app.manage(AppState {
                 broker: broker.clone(),
@@ -1068,7 +1084,8 @@ pub fn run() {
             reload_plugins,
             set_plugin_enabled,
             open_plugins_folder,
-            list_schedules
+            list_schedules,
+            ollama_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

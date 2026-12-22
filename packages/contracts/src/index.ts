@@ -106,6 +106,7 @@ export type BrokerEvent =
   | { type: "plan"; task_id: string; revision: number; steps: PlanStep[] }
   | { type: "step"; task_id: string; ordinal: number; tool: string; result: StepResult }
   | { type: "reply"; task_id: string | null; kind: ReplyKind; text: string }
+  | { type: "reply_chunk"; turn_id: string; text: string }
   | { type: "stopped"; cancelled_tasks: number; approvals_invalidated: number; broker_cancel_us: number; committed: string[] }
   | { type: "paused"; paused: boolean }
   | { type: "quiet" }

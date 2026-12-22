@@ -337,6 +337,18 @@ fn parse_exact(input: &str, source: Source) -> Intent {
     unknown(source, GENERIC_UNKNOWN)
 }
 
+/// Drop a leading discourse marker ("meanwhile", "at the same time",
+/// "idhukkulla" …) when what follows is a request of its own.
+pub fn strip_discourse(input: &str) -> String {
+    static RX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^\s*(?:hey\s+zeno[,\s]+|zeno[,\s]+)?(?:meanwhile|in\s+the\s+meantime|at\s+the\s+same\s+time|while\s+(?:that|it)(?:'s|\s+is)?\s+(?:runs?|running|going\s+on)|and\s+also|also|plus|oh\s+and|idhukkulla|idhukulla|adhukkulla|athukulla|ithukulla|appadiye|kooda)\s*[,:]?\s+(?P<rest>.{3,})$").unwrap()
+    });
+    match RX.captures(input) {
+        Some(c) => c["rest"].to_string(),
+        None => input.to_string(),
+    }
+}
+
 /// A desktop intent for actions ZENO itself starts (schedules).
 pub fn desktop_intent(source: Source, actions: Vec<crate::actions::Action>) -> Intent {
     let mut i = base(source, IntentKind::Desktop);
