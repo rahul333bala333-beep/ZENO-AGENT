@@ -1,0 +1,19 @@
+{
+  "id": "focus-time",
+  "name": "Focus time",
+  "version": "1.0.0",
+  "zeno": ">=0.3.0 <0.4.0",
+  "description": "Quiet sound, open Notepad beside the window you're in, and a break reminder.",
+  "author": "ZENO examples",
+  "permissions": ["app:notepad", "connector:audio"],
+  "commands": [
+    {
+      "phrases": ["start focus time", "focus time start pannu", "focus mode on"],
+      "steps": ["set the volume to 20", "open notepad beside it", "remind me in 25 minutes to take a break"]
+    },
+    {
+      "phrases": ["end focus time", "focus time mudinjadhu"],
+      "steps": ["set the volume to 50", "cancel my reminders"]
+    }
+  ]
+}

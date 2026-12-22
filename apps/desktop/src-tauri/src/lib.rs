@@ -379,6 +379,39 @@ fn everyday_plan(state: State<'_, AppState>) -> Value {
     serde_json::to_value(state.broker.everyday_plan()).unwrap_or(Value::Null)
 }
 
+#[tauri::command]
+fn list_plugins(state: State<'_, AppState>) -> Value {
+    json!(state.broker.list_plugins())
+}
+
+#[tauri::command]
+fn reload_plugins(state: State<'_, AppState>) -> usize {
+    state.broker.reload_plugins()
+}
+
+#[tauri::command]
+fn set_plugin_enabled(window: tauri::Window, state: State<'_, AppState>, id: String, on: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("only the main window can change plugins".into());
+    }
+    state.broker.set_plugin_enabled(&id, on)
+}
+
+/// Open the plugins folder in File Explorer (created if missing).
+#[tauri::command]
+fn open_plugins_folder(state: State<'_, AppState>) -> Result<String, String> {
+    let dir = state.db_path.parent().map(|d| d.join("plugins")).ok_or("no data folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let explorer = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("explorer.exe");
+    std::process::Command::new(explorer).arg(&dir).spawn().map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn list_schedules(state: State<'_, AppState>) -> Value {
+    json!(state.broker.schedules())
+}
+
 /// The owner's choice in Permissions or the setup wizard.
 #[tauri::command]
 fn set_everyday_controls(window: tauri::Window, state: State<'_, AppState>, on: bool) -> Result<Value, String> {
@@ -1030,7 +1063,12 @@ pub fn run() {
             overlay_mic,
             refresh_apps,
             everyday_plan,
-            set_everyday_controls
+            set_everyday_controls,
+            list_plugins,
+            reload_plugins,
+            set_plugin_enabled,
+            open_plugins_folder,
+            list_schedules
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

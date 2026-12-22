@@ -31,6 +31,7 @@ mod assist;
 mod filesx;
 mod layout;
 mod model;
+mod plugin_host;
 mod sched;
 mod watch;
 pub(crate) mod more;

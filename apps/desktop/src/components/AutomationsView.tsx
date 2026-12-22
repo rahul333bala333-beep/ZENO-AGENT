@@ -8,7 +8,7 @@ import { SubTabs } from "@/components/ui/SubTabs";
 import { NotificationsView } from "@/components/NotificationsView";
 import { RoutineEditor } from "@/components/RoutineEditor";
 import type { JobView } from "@/lib/store";
-import { zeno } from "@/lib/zeno";
+import { zeno, type ScheduleView } from "@/lib/zeno";
 
 interface Step {
   action: string;
@@ -74,15 +74,40 @@ function RoutinesAndJobs({ liveJobs, refreshKey }: { liveJobs: Record<string, Jo
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  const [schedules, setSchedules] = useState<ScheduleView[]>([]);
   const load = () => {
     zeno.routines().then(setRoutines).catch((e) => setError(String(e)));
     zeno.jobs().then(setJobs).catch(() => setJobs([]));
+    zeno.schedules().then(setSchedules).catch(() => setSchedules([]));
   };
   useEffect(load, [refreshKey, Object.keys(liveJobs).length]);
 
   return (
     <div>
       {error && <p className="mb-3 text-sm text-bad">{error}</p>}
+
+      <h3 className="mb-2 font-semibold">Schedules</h3>
+      {schedules.length === 0 ? (
+        <Card className="mb-8 p-4 text-sm text-muted">
+          None yet. Say “Run work mode every weekday at 9 am”. You review it first; a run that is more than two minutes late (PC asleep, ZENO closed)
+          is reported as missed and never run late. Stop one with “stop the work mode schedule”.
+        </Card>
+      ) : (
+        <ul className="mb-8 space-y-2">
+          {schedules.map((s) => (
+            <li key={s.id}>
+              <Card className="p-4 text-sm">
+                <div className="font-semibold">“{s.routine}”</div>
+                <div className="text-muted">{describeRule(s.rule_json)}</div>
+                <div className="text-xs text-muted">
+                  {s.active && s.next_run ? `Next: ${new Date(s.next_run).toLocaleString()}` : "Ended"}
+                  {s.last_result ? ` · last ${s.last_result}${s.last_run ? ` (${new Date(s.last_run).toLocaleString()})` : ""}` : ""}
+                </div>
+              </Card>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <h3 className="mb-2 font-semibold">Routines</h3>
       {routines.length === 0 ? (
@@ -182,4 +207,16 @@ function RoutinesAndJobs({ liveJobs, refreshKey }: { liveJobs: Record<string, Jo
       </Card>
     </div>
   );
+}
+
+function describeRule(json: string): string {
+  try {
+    const r = JSON.parse(json) as { days: number[]; hour: number; minute: number; until?: string };
+    const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const d = r.days.length === 7 ? "Every day" : r.days.join() === "0,1,2,3,4" ? "Weekdays" : r.days.join() === "5,6" ? "Weekends" : r.days.map((x) => names[x]).join(", ");
+    const t = `${String(r.hour).padStart(2, "0")}:${String(r.minute).padStart(2, "0")}`;
+    return `${d} at ${t}${r.until ? ` until ${r.until}` : ""}`;
+  } catch {
+    return "";
+  }
 }

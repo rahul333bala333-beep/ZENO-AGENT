@@ -141,6 +141,9 @@ pub struct Broker {
     pub(crate) committed: Mutex<HashMap<String, Vec<String>>>,
     /// The document read last and the page shown (for "it" / "next page").
     pub(crate) last_doc: Mutex<Option<(PathBuf, usize)>>,
+    /// Loaded plugins and where they live (`<data>/plugins`).
+    pub(crate) plugins: Mutex<Vec<crate::plugins::Plugin>>,
+    pub(crate) plugin_dir: Option<PathBuf>,
     pub(crate) sink: EventSink,
     pub(crate) session_id: u32,
     pub(crate) automation_enabled: AtomicBool,
@@ -225,6 +228,8 @@ impl Broker {
             live: Mutex::new(HashMap::new()),
             committed: Mutex::new(HashMap::new()),
             last_doc: Mutex::new(None),
+            plugins: Mutex::new(Vec::new()),
+            plugin_dir: cfg.db_path.as_ref().and_then(|p| p.parent()).map(|d| d.join("plugins")),
             sink,
             session_id,
             automation_enabled: AtomicBool::new(true),
@@ -249,6 +254,7 @@ impl Broker {
             *b.self_ref.lock() = Arc::downgrade(&b);
             // Apps found on this PC's Start menu last time (instant, cached).
             b.load_discovered_apps();
+            b.reload_plugins();
             if let Some(from) = &open_report.restored_from {
                 b.record_notice(
                     "database",
@@ -755,6 +761,10 @@ impl Broker {
             intent.kind = IntentKind::Control;
             intent.control = Some(c);
             return self.control(intent, t0);
+        }
+        // An enabled plugin's own phrase (never one ZENO already understands).
+        if let Some(o) = self.try_plugin(input, source, t0) {
+            return o;
         }
         if let Some(o) = self.route_first(input, source, t0) {
             return o;

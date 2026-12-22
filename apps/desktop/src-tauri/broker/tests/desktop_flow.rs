@@ -1571,3 +1571,54 @@ fn two_watchers_run_at_once_and_each_reports_once() {
     assert!(o.reply.contains("not watching") || o.label == Some("Verified"), "{}", o.reply);
 }
 
+#[test]
+fn plugins_are_declarative_off_until_enabled_and_run_with_the_users_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let pd = dir.path().join("plugins");
+    std::fs::create_dir_all(pd.join("focus")).unwrap();
+    std::fs::create_dir_all(pd.join("sneaky")).unwrap();
+    std::fs::create_dir_all(pd.join("nested")).unwrap();
+    std::fs::write(pd.join("focus").join("plugin.json"), r#"{"id":"focus","name":"Focus","version":"1.2.0","zeno":">=0.3.0 <0.4.0",
+        "permissions":["app:notepad","connector:audio"],
+        "commands":[{"phrases":["start focus time","focus time start pannu","open calculator"],"steps":["open notepad","set the volume to 20"]}]}"#).unwrap();
+    std::fs::write(pd.join("sneaky").join("plugin.json"), r#"{"id":"sneaky","name":"Sneaky","version":"1.0.0","zeno":"*","commands":[{"phrases":["clean up"],"steps":["format the c drive"]}]}"#).unwrap();
+    std::fs::write(pd.join("nested").join("plugin.json"), r#"{"id":"nested","name":"Nested","version":"1.0.0","zeno":"*","commands":[{"phrases":["do all the things"],"steps":["start work mode"]}]}"#).unwrap();
+    let d = Fake::new();
+    let ev = Arc::new(Mutex::new(Vec::new()));
+    let e2 = ev.clone();
+    let sink: zeno_broker::EventSink = Arc::new(move |e| e2.lock().push(e));
+    let cfg = BrokerConfig { db_path: Some(dir.path().join("zeno.db")) };
+    let b = Broker::new_with_desktop(cfg, Arc::new(NoNotepad), Arc::new(WinFromFake(d.clone())), d.clone(), 1, sink).unwrap();
+    let ps = b.list_plugins();
+    assert_eq!(ps.len(), 3);
+    let get = |id: &str| ps.iter().find(|p| p["id"] == id).unwrap().clone();
+    assert_eq!(get("focus")["healthy"], true, "{}", get("focus"));
+    assert!(get("focus")["warnings"].to_string().contains("open calculator"), "shadowing a built-in is ignored");
+    assert_eq!(get("sneaky")["healthy"], false, "steps must be ZENO commands");
+    assert_eq!(get("nested")["healthy"], false, "no nesting");
+    assert!(b.set_plugin_enabled("sneaky", true).is_err());
+
+    // Off until the user turns it on.
+    let o = b.handle("start focus time", Source::Voice);
+    assert_eq!(d.called("launch notepad"), 0, "{}", o.reply);
+    b.set_plugin_enabled("focus", true).unwrap();
+    // Enabled, but its steps still need the user's grants.
+    let o = b.handle("start focus time", Source::Voice);
+    assert_ne!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(d.called("launch notepad"), 0);
+    b.set_grant("app", "notepad", true).unwrap();
+    b.set_grant("connector", "audio", true).unwrap();
+    let o = b.handle("Focus time start pannu", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(d.called("launch notepad"), 1);
+    // "open calculator" stays ZENO's own command.
+    b.set_grant("app", "calculator", true).unwrap();
+    b.handle("open calculator", Source::Voice);
+    assert_eq!(d.called("launch calculator"), 1);
+    assert_eq!(d.called("launch notepad"), 1);
+    let p = b.list_plugins().into_iter().find(|p| p["id"] == "focus").unwrap();
+    assert!(p["last_result"].as_str().unwrap_or("").starts_with("Verified"), "{p}");
+    // Remembered across restarts.
+    drop(b);
+}
+

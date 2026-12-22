@@ -29,6 +29,7 @@ pub mod marks;
 pub mod nlu;
 pub mod ids;
 pub mod parser;
+pub mod plugins;
 pub mod policy;
 pub mod proactive;
 pub mod reasoning;

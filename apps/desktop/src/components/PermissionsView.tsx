@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Catalog, Grant } from "@zeno/contracts";
 import { Trash2 } from "lucide-react";
 import { Badge, Button, Card, SectionTitle, Switch } from "@/components/ui/primitives";
-import { zeno, type EverydayReport } from "@/lib/zeno";
+import { zeno, type EverydayReport, type PluginView } from "@/lib/zeno";
 
 const APP_NOTES: Record<string, string> = {
   notepad: "New notes, typing with exact read-back, dictation, window arrangement.",
@@ -126,6 +126,8 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
         ))}
       </ul>
 
+      <PluginsSection onChanged={onChanged} />
+
       <h3 className="mb-2 font-semibold">Capabilities</h3>
       <ul className="mb-8 grid grid-cols-2 gap-2">
         {(catalog?.connectors ?? []).map((c) => (
@@ -234,5 +236,93 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
         {memory && <pre className="mt-3 max-h-72 overflow-auto rounded-lg bg-bg p-3 text-xs text-muted">{memory}</pre>}
       </Card>
     </div>
+  );
+}
+
+function PluginsSection({ onChanged }: { onChanged: () => void }) {
+  const [plugins, setPlugins] = useState<PluginView[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => zeno.plugins().then(setPlugins).catch((e) => setError(String(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  return (
+    <section className="mb-8">
+      <div className="mb-2 flex items-center gap-3">
+        <h3 className="font-semibold">Plugins</h3>
+        <button className="text-xs text-muted underline" onClick={() => void zeno.openPluginsFolder().catch((e) => setError(String(e)))}>
+          Open plugins folder
+        </button>
+        <button className="text-xs text-muted underline" onClick={() => void zeno.reloadPlugins().then(load).catch((e) => setError(String(e)))}>
+          Reload
+        </button>
+      </div>
+      <p className="mb-2 text-xs text-muted">
+        Plugins add spoken commands made of ZENO&apos;s own steps. They contain no code, can&apos;t grant themselves anything, and every step still needs your
+        permissions and reviews. They stay off until you turn them on.
+      </p>
+      {error && <p className="mb-2 text-sm text-bad">{error}</p>}
+      {plugins.length === 0 && <p className="text-sm text-muted">No plugins installed. Put a folder with a plugin.json in the plugins folder.</p>}
+      <ul className="grid grid-cols-2 gap-2">
+        {plugins.map((p) => (
+          <li key={p.id}>
+            <Card className="h-full p-4 text-sm">
+              <div className="flex items-center gap-3">
+                <div className="flex-1">
+                  <div className="font-semibold">
+                    {p.name} <span className="font-normal text-muted">{p.version}</span>
+                  </div>
+                  {p.description && <div className="text-muted">{p.description}</div>}
+                </div>
+                {!p.healthy && <Badge tone="bad">Problem</Badge>}
+                <Switch
+                  label={`Enable ${p.name}`}
+                  checked={p.enabled}
+                  disabled={!p.healthy}
+                  onCheckedChange={(v) =>
+                    void zeno
+                      .setPluginEnabled(p.id, v)
+                      .then(() => {
+                        void load();
+                        onChanged();
+                      })
+                      .catch((e) => setError(String(e)))
+                  }
+                />
+              </div>
+              <ul className="mt-2 space-y-1 text-xs text-muted">
+                {p.commands.map((c, i) => (
+                  <li key={i}>
+                    “{c.phrases[0]}” → {c.steps.join(" · ")}
+                  </li>
+                ))}
+              </ul>
+              {p.permissions.length > 0 && (
+                <p className="mt-2 text-xs">
+                  Needs:{" "}
+                  {p.permissions.map((x) => (
+                    <span key={x.scope} className={x.granted ? "mr-2 text-ok" : "mr-2 text-warn"}>
+                      {x.scope}
+                      {x.granted ? " ✓" : " (not allowed)"}
+                    </span>
+                  ))}
+                </p>
+              )}
+              {p.errors.map((e) => (
+                <p key={e} className="mt-1 text-xs text-bad">
+                  {e}
+                </p>
+              ))}
+              {p.warnings.map((w) => (
+                <p key={w} className="mt-1 text-xs text-warn">
+                  {w}
+                </p>
+              ))}
+              {p.last_result && <p className="mt-1 text-xs text-muted">Last run: {p.last_result}</p>}
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

@@ -133,6 +133,11 @@ fn main() {
                 .unwrap()
             );
         }
+        // Plugins from <db folder>/plugins with their health.
+        "plugins" => {
+            let b = make_broker(&a);
+            println!("{}", serde_json::to_string_pretty(&b.list_plugins()).unwrap());
+        }
         "parse" => {
             let t = a.text.clone().unwrap_or_else(|| usage());
             let i = zeno_broker::parser::parse(&t, source);

@@ -192,6 +192,11 @@ export const zeno = {
   deleteAiKey: (provider: string) => call<boolean>("delete_ai_key", { provider }),
   dbHealth: () => call<DbHealth>("db_health"),
   refreshApps: () => call<number>("refresh_apps"),
+  plugins: () => call<PluginView[]>("list_plugins"),
+  reloadPlugins: () => call<number>("reload_plugins"),
+  setPluginEnabled: (id: string, on: boolean) => call<void>("set_plugin_enabled", { id, on }),
+  openPluginsFolder: () => call<string>("open_plugins_folder"),
+  schedules: () => call<ScheduleView[]>("list_schedules"),
   everydayPlan: () => call<EverydayReport>("everyday_plan"),
   setEverydayControls: (on: boolean) => call<EverydayReport>("set_everyday_controls", { on }),
   overlayDrag: () => call<[string, number, number] | null>("overlay_drag"),
@@ -199,6 +204,34 @@ export const zeno = {
   overlayMic: () => call<void>("overlay_mic"),
   dbBackupNow: () => call<DbBackup>("db_backup_now"),
 };
+
+export interface PluginView {
+  id: string;
+  name: string;
+  version: string;
+  zeno: string;
+  description: string | null;
+  author: string | null;
+  folder: string;
+  enabled: boolean;
+  healthy: boolean;
+  errors: string[];
+  warnings: string[];
+  permissions: { scope: string; granted: boolean }[];
+  commands: { phrases: string[]; steps: string[] }[];
+  last_run: string | null;
+  last_result: string | null;
+}
+
+export interface ScheduleView {
+  id: string;
+  routine: string;
+  rule_json: string;
+  next_run: string | null;
+  last_run: string | null;
+  last_result: string | null;
+  active: boolean;
+}
 
 export interface EverydayReport {
   enabled: boolean;
