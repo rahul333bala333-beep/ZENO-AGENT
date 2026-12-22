@@ -150,6 +150,8 @@ pub struct Broker {
     /// The last reply built from facts, with its text: "explain that in
     /// Tamil" re-renders the same facts instead of translating words.
     pub(crate) last_render: Mutex<Option<(crate::desktop_exec::Render, String)>>,
+    /// ZENO's automation browser worker, if available on this PC.
+    pub(crate) browser_fn: Mutex<Option<crate::browser::BrowserFn>>,
     pub(crate) sink: EventSink,
     pub(crate) session_id: u32,
     pub(crate) automation_enabled: AtomicBool,
@@ -238,6 +240,7 @@ impl Broker {
             plugin_dir: cfg.db_path.as_ref().and_then(|p| p.parent()).map(|d| d.join("plugins")),
             reply_lang: Mutex::new(crate::concepts::SpokenLang::English),
             last_render: Mutex::new(None),
+            browser_fn: Mutex::new(None),
             sink,
             session_id,
             automation_enabled: AtomicBool::new(true),

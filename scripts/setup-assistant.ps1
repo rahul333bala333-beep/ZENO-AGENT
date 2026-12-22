@@ -34,7 +34,7 @@ if (-not $ver -or [version]$ver -lt [version]"3.11") {
 & $Python -m venv (Join-Path $worker ".venv")
 $py = Join-Path $worker ".venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip
-$extras = if ($Gpu) { "speech,dev,gpu" } else { "speech,dev" }
+$extras = if ($Gpu) { "speech,dev,browser,gpu" } else { "speech,dev,browser" }
 & $py -m pip install -e "$worker[$extras]"
 
 if ($DownloadModel) {

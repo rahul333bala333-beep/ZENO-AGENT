@@ -989,6 +989,15 @@ pub fn run() {
                 db_path,
             });
 
+            // ZENO's automation browser: Playwright from the assistant engine,
+            // driving the installed Edge with its own profile (started on first use).
+            if let Some((program, args, cwd)) = sidecar::locate(handle.path().resource_dir().ok().as_deref()) {
+                if args.iter().any(|a| a == "zeno_assistant") {
+                    let args: Vec<String> = args.into_iter().map(|a| if a == "zeno_assistant" { "zeno_assistant.browser".into() } else { a }).collect();
+                    let w = zeno_broker::browser::Worker::new(program, args, cwd, data_dir.join("browser-profile"));
+                    broker.set_browser(Some(w.as_fn()));
+                }
+            }
             // Start the speech sidecar off the UI thread; typed commands work meanwhile.
             start_sidecar(handle.clone());
             // Re-list this PC's Start-menu apps in the background (the cached

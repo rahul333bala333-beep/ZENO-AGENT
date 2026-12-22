@@ -34,6 +34,7 @@ mod model;
 mod plugin_host;
 mod sched;
 mod watch;
+mod web;
 pub(crate) mod more;
 mod talk;
 
@@ -1304,6 +1305,7 @@ impl Broker {
             }
             ScheduleRoutine { .. } | ListSchedules | StopSchedule { .. } => self.exec_schedule(ctx, ord, a),
             WatchFolder { .. } | WatchApp { .. } | StopWatching { .. } => self.exec_watch(ctx, ord, a),
+            BrowseAuto { .. } | PageSummary | PageRead | BrowserTabs | SwitchTab { .. } | CloseTab { .. } | FillField { .. } | PageDownload { .. } => self.exec_web(ctx, ord, a),
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
                 let kw = kw.trim_end_matches('s');
@@ -1344,6 +1346,10 @@ impl Broker {
             MoveResults { indexes, folder } => self.move_files(ctx, ord, indexes, folder),
             OpenSite { site } => {
                 let Some((host, url)) = host_of(site) else { return Done::clarify("Which website? Say its address, like github.com.") };
+                // Preference: open sites in ZENO's automation browser.
+                if self.preferences().iter().any(|(k, v)| k == "browser" && v == "automation") && self.browser_fn.lock().is_some() {
+                    return self.exec_web(ctx, ord, &Action::BrowseAuto { site: host });
+                }
                 self.open_web(ctx, ord, &host, &url, sess, None)
             }
             WebSearch { query } => {
@@ -2129,6 +2135,13 @@ fn tool_of(a: &Action) -> &'static str {
         WatchFolder { .. } => "watch.folder",
         WatchApp { .. } => "watch.app",
         StopWatching { .. } => "job.stop",
+        BrowseAuto { .. } => "browser.open",
+        PageSummary | PageRead => "browser.read",
+        BrowserTabs => "browser.tabs",
+        SwitchTab { .. } => "browser.switch_tab",
+        CloseTab { .. } => "browser.close_tab",
+        FillField { .. } => "browser.fill",
+        PageDownload { .. } => "browser.download",
         SetPowerPlan { .. } => "power.plan",
         Session { op: crate::adapters::desktop::SessionOp::CancelShutdown } => "session.cancel",
         Session { .. } => "session.power",

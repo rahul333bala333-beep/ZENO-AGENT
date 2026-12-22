@@ -283,7 +283,7 @@ impl Broker {
     /// Ask the configured model about document text. Local models always;
     /// a cloud model only with the standing "always" consent (documents are
     /// private). None = use the offline method.
-    fn doc_model(&self, instruction: &str, text: &str) -> Option<String> {
+    pub(super) fn doc_model(&self, instruction: &str, text: &str) -> Option<String> {
         let chat = self.chat.lock().clone()?;
         let provider = self.store.lock().get_pref("ai_provider").ok().flatten().filter(|p| p != "none" && crate::reasoning::PROVIDERS.iter().any(|x| x.0 == p))?;
         let cloud = crate::reasoning::is_cloud(&provider);

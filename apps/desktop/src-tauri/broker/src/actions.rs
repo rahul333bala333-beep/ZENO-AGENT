@@ -182,6 +182,22 @@ pub enum Action {
     WatchApp { app: String },
     /// "Stop watching Downloads" (None = every watcher).
     StopWatching { what: Option<String> },
+    /// "Open github.com in ZENO's browser" (automation browser).
+    BrowseAuto { site: String },
+    /// "Summarize this page" (automation browser).
+    PageSummary,
+    /// "Read the web page" (automation browser).
+    PageRead,
+    /// "List my tabs".
+    BrowserTabs,
+    /// "Switch to tab 2".
+    SwitchTab { n: u32 },
+    /// "Close tab 2".
+    CloseTab { n: u32 },
+    /// "Fill the search box with rust tutorials" (literal; never submits).
+    FillField { field: String, value: String },
+    /// "Download the annual report" (reviewed; into Downloads).
+    PageDownload { name: String },
 }
 
 impl Action {
@@ -295,6 +311,14 @@ impl Action {
             BackupFolder { folder, dest } => format!("Back up {folder} to {dest} (review)"),
             ScheduleRoutine { name, when } => format!("Schedule \"{name}\" {when} (review)"),
             ListSchedules => "List the schedules".into(),
+            BrowseAuto { site } => format!("Open {site} in ZENO's browser"),
+            PageSummary => "Summarize the page".into(),
+            PageRead => "Read the page".into(),
+            BrowserTabs => "List the browser tabs".into(),
+            SwitchTab { n } => format!("Switch to tab {n}"),
+            CloseTab { n } => format!("Close tab {n}"),
+            FillField { field, value } => format!("Fill \"{field}\" ({} characters)", value.chars().count()),
+            PageDownload { name } => format!("Download \"{name}\" (review)"),
             WatchFolder { folder, kind } => format!("Watch {folder} for a new {kind}"),
             WatchApp { app } => format!("Watch {} for freezes or crashes", app_name(app)),
             StopWatching { what } => format!("Stop watching {}", what.as_deref().unwrap_or("everything")),
@@ -476,6 +500,11 @@ rx!(STOP_SCHEDULE, r#"^(?:stop|cancel|delete|remove|turn\s+off|clear)\s+(?:all\s
 rx!(WATCH_FOLDER, r"^(?:tell\s+me|let\s+me\s+know|notify\s+me|alert\s+me|ping\s+me)\s+(?:when|if|once)\s+(?:a|an|any|the)?\s*(?:new\s+)?(?P<what>files?|pdfs?|photos?|images?|pictures?|screenshots?|videos?|documents?|zips?|archives?|songs?|downloads?)\s+(?:appears?|arrives?|comes?(?:\s+in)?|lands?|shows?\s+up|is\s+added|gets?\s+added|is\s+saved|gets?\s+saved|are\s+added)\s+(?:in|into|to)\s+(?:my\s+|the\s+)?(?P<folder>[\w .-]+?)(?:\s+folder)?$");
 rx!(WATCH_APP, r"^(?:tell\s+me|let\s+me\s+know|notify\s+me|alert\s+me|warn\s+me|watch)\s+(?:if|when|whether)?\s*(?:the\s+|my\s+)?(?P<app>[\p{L}\p{M} .]{2,40}?)\s+(?:crashes|freezes|stops\s+responding|hangs|closes|quits|is\s+not\s+responding|goes\s+unresponsive|for\s+crashes|for\s+freezes)(?:\s+or\s+(?:crashes|freezes|closes|hangs|stops\s+responding))?$");
 rx!(STOP_WATCH, r"^(?:stop|cancel|quit)\s+watching(?:\s+(?:the\s+|my\s+)?(?P<what>[\w .-]+?))?$");
+rx!(BROWSE_AUTO, r"^(?:open|go\s+to|visit|browse(?:\s+to)?|load)\s+(?P<site>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)\s+(?:in|with|using|on)\s+(?:the\s+)?(?:zeno(?:'s)?\s+browser|automation(?:\s+browser)?|automated\s+browser|your\s+browser)$");
+rx!(SWITCH_TAB, r"^(?:switch\s+to|go\s+to|show(?:\s+me)?|open)\s+(?:the\s+)?(?:tab\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|fifth|sixth|last)\s+tab)$");
+rx!(CLOSE_TAB, r"^close\s+(?:the\s+)?(?:tab\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|fifth|sixth|last)\s+tab)$");
+rx!(FILL_FIELD, r"(?is)^fill\s+(?:in\s+|out\s+)?(?:the\s+)?(?P<field>[\p{L}\p{N} .'-]{2,40}?)(?:\s+(?:field|box|input|bar))?\s+with\s+(?P<value>.+)$|^(?:enter|put)\s+(?P<value2>.+?)\s+in(?:to)?\s+the\s+(?P<field2>[\p{L}\p{N} .'-]{2,40}?)\s+(?:field|box|input|bar)$");
+rx!(PAGE_DOWNLOAD, r"^download\s+(?:the\s+)?(?P<name>[\p{L}\p{N} .'()-]{2,80}?)(?:\s+(?:link|file|pdf|button))?(?:\s+(?:from\s+this\s+page|on\s+this\s+page))?$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -614,6 +643,9 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["what's the brightness", "what is the brightness", "what's my brightness", "screen brightness", "current brightness"], BrightnessStatus),
         (&["why is my pc slow", "why is my computer slow", "why is the pc slow", "why is my laptop slow", "what's slowing down my pc", "what is slowing my computer", "my pc is slow", "pc slow-a irukku", "en pc slow", "computer slow-a irukku"], SystemStatus { deep: true }),
         (&["system status", "how is my pc", "how's my pc doing", "pc status", "show system status", "check my system", "cpu usage", "memory usage", "ram usage", "gpu usage", "disk space", "how much disk space do i have", "how much free space", "battery level", "how much battery"], SystemStatus { deep: false }),
+        (&["summarize this page", "summarise this page", "summarize the page", "summarise the page", "what's this page about", "what is this page about", "page summary", "summarize this website", "indha page summary sollu", "intha page-a summarize pannu"], PageSummary),
+        (&["read the web page", "read this web page", "read the page text", "read the website"], PageRead),
+        (&["list my tabs", "list tabs", "what tabs are open", "show my tabs", "which tabs are open", "list the tabs", "tabs list"], BrowserTabs),
         (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
@@ -1102,6 +1134,42 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
             return Some(TypeText { text });
         }
     }
+    if let Some(c) = BROWSE_AUTO.captures(n) {
+        return Some(BrowseAuto { site: c["site"].to_string() });
+    }
+    if let Some(c) = SWITCH_TAB.captures(n).or_else(|| CLOSE_TAB.captures(n)) {
+        let idx = match (c.name("n"), c.name("ord").map(|m| m.as_str())) {
+            (Some(m), _) => number(m.as_str()),
+            (None, Some(o)) => Some(match o {
+                "first" => 1,
+                "second" => 2,
+                "third" => 3,
+                "fourth" => 4,
+                "fifth" => 5,
+                "sixth" => 6,
+                _ => 99,
+            }),
+            _ => None,
+        };
+        if let Some(i) = idx.filter(|i| *i >= 1) {
+            return Some(if n.starts_with("close") { CloseTab { n: i } } else { SwitchTab { n: i } });
+        }
+    }
+    if let Some(c) = FILL_FIELD.captures(raw.trim().trim_end_matches(['.', '!'])) {
+        let field = c.name("field").or(c.name("field2")).map(|m| m.as_str().trim().to_string());
+        let value = c.name("value").or(c.name("value2")).map(|m| crate::parser::clean_literal(m.as_str()));
+        if let (Some(field), Some(value)) = (field, value) {
+            if !value.trim().is_empty() {
+                return Some(FillField { field, value });
+            }
+        }
+    }
+    if let Some(c) = PAGE_DOWNLOAD.captures(n) {
+        let name = c["name"].trim().to_string();
+        if !matches!(name.as_str(), "it" | "this" | "that") {
+            return Some(PageDownload { name });
+        }
+    }
     if let Some(c) = WATCH_FOLDER.captures(n) {
         let w = c["what"].trim_end_matches('s').to_string();
         let kind = if w == "download" { "file".to_string() } else { w };
@@ -1139,7 +1207,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -1423,5 +1491,20 @@ mod tests {
         assert_eq!(p("open my project"), vec![OpenProject { name: "".into(), app: None }]);
         assert_eq!(p("open the stayzy project"), vec![OpenProject { name: "stayzy".into(), app: None }]);
         assert_eq!(p("en project-a open pannu"), vec![OpenProject { name: "".into(), app: None }]);
+    }
+
+    #[test]
+    fn browser_commands() {
+        assert_eq!(p("open github.com in zeno's browser"), vec![BrowseAuto { site: "github.com".into() }]);
+        assert_eq!(p("summarize this page"), vec![PageSummary]);
+        assert_eq!(p("list my tabs"), vec![BrowserTabs]);
+        assert_eq!(p("switch to tab 2"), vec![SwitchTab { n: 2 }]);
+        assert_eq!(p("go to the third tab"), vec![SwitchTab { n: 3 }]);
+        assert_eq!(p("close tab two"), vec![CloseTab { n: 2 }]);
+        assert_eq!(p("Fill the search box with Rust tutorials"), vec![FillField { field: "search".into(), value: "Rust tutorials".into() }]);
+        assert_eq!(p("fill in the city field with Chennai"), vec![FillField { field: "city".into(), value: "Chennai".into() }]);
+        assert_eq!(p("download the annual report"), vec![PageDownload { name: "annual report".into() }]);
+        // Plain site opens stay as they were.
+        assert_eq!(p("open github.com"), vec![OpenSite { site: "github.com".into() }]);
     }
 }

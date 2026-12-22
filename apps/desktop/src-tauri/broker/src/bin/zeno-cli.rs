@@ -94,6 +94,14 @@ fn make_broker(a: &Args) -> Arc<Broker> {
     let cfg = BrokerConfig { db_path: a.db.clone().map(Into::into) };
     let b = Broker::new_with_desktop(cfg, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink).expect("broker");
     let _ = me.set(Arc::downgrade(&b));
+    // ZENO's automation browser (the assistant venv's Playwright on Edge).
+    let py = std::env::var_os("ZENO_ASSISTANT_PYTHON").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../workers/assistant/.venv/Scripts/python.exe"));
+    if py.exists() {
+        let cwd = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../workers/assistant");
+        let profile = a.db.as_ref().and_then(|d| std::path::Path::new(d).parent().map(|p| p.join("browser-profile"))).unwrap_or_else(|| std::env::temp_dir().join("zeno-cli-browser-profile"));
+        let w = zeno_broker::browser::Worker::new(py, vec!["-m".into(), "zeno_assistant.browser".into()], cwd, profile);
+        b.set_browser(Some(w.as_fn()));
+    }
     // Apps on this PC's Start menu (so discovered apps can be granted/run).
     b.refresh_apps();
     for g in &a.grants {

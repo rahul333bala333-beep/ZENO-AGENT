@@ -13,6 +13,7 @@
 pub mod actions;
 pub mod adapters;
 pub mod broker;
+pub mod browser;
 pub mod cancel;
 pub mod clip;
 pub mod concepts;

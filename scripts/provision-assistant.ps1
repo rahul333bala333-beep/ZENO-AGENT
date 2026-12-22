@@ -71,7 +71,7 @@ New-Item -ItemType Directory -Force (Join-Path $src "zeno_assistant") | Out-Null
 Copy-Item (Join-Path $Source "pyproject.toml") $src
 Copy-Item (Join-Path $Source "zeno_assistant\*.py") (Join-Path $src "zeno_assistant")
 & $vpy -m pip install --disable-pip-version-check --upgrade pip | Out-Null
-$extras = if ($Gpu) { "speech,gpu" } else { "speech" }
+$extras = if ($Gpu) { "speech,browser,gpu" } else { "speech,browser" }
 & $vpy -m pip install --disable-pip-version-check --upgrade "$src[$extras]"
 if ($LASTEXITCODE) { throw "Installing the speech engine failed (check the network and run Set up again to resume)." }
 
