@@ -160,6 +160,16 @@ pub fn resolve_app(spoken: &str) -> Option<AppSpec> {
     if let Some(a) = cat.iter().find(|a| a.aliases.contains(&s) || a.id == s) {
         return Some(a.clone());
     }
+    // Speech splits names ("whats app", "you tube music"): compare without spaces,
+    // also before " app" was taken off.
+    let full = spoken.trim().trim_start_matches("the ").trim().to_lowercase();
+    for cand in [full.replace(' ', ""), s.replace(' ', "")] {
+        if cand.chars().count() >= 4 {
+            if let Some(a) = cat.iter().find(|a| a.aliases.iter().any(|al| al.replace(' ', "") == cand)) {
+                return Some(a.clone());
+            }
+        }
+    }
     // Near spellings from speech recognition ("calculater", "note pat").
     let mut best: Option<(usize, &AppSpec)> = None;
     for a in &cat {
