@@ -19,6 +19,8 @@ pub mod windows_desktop;
 #[cfg(windows)]
 pub mod spawn;
 #[cfg(windows)]
+pub mod win_diag;
+#[cfg(windows)]
 pub mod windows_notepad;
 #[cfg(windows)]
 pub mod windows_window;
@@ -105,6 +107,10 @@ pub trait NotepadAdapter: Send + Sync {
     /// Dictation: append `text` once, only if the document still holds exactly
     /// `expected_before` (what ZENO last verified). Any other content means
     /// the user edited it, so nothing is written (`Stale`).
+    /// Replace the whole document, only if it still equals `expected_before`.
+    fn replace_document(&self, _id: &Identity, _expected_before: &str, _text: &str, _cancel: &CancelToken) -> Result<InsertMethod, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
     fn append_literal_text(&self, _id: &Identity, _expected_before: &str, _text: &str, _cancel: &CancelToken) -> Result<InsertMethod, AdapterError> {
         Err(AdapterError::Unsupported)
     }

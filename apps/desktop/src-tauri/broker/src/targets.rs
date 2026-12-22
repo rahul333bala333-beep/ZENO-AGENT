@@ -96,6 +96,15 @@ impl TargetRegistry {
         self.last_window = None;
     }
 
+    /// The newest live editor reference (a note ZENO opened in this session).
+    pub fn latest_editor(&self) -> Option<(String, crate::adapters::Identity)> {
+        self.map
+            .iter()
+            .filter(|(_, b)| b.kind == TargetKind::Editor && b.identity.session_id == self.session_id)
+            .max_by_key(|(_, b)| b.minted_at)
+            .map(|(r, b)| (r.clone(), b.identity.clone()))
+    }
+
     pub fn len(&self) -> usize {
         self.map.len()
     }

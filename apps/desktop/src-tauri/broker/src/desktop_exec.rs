@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod assist;
+mod diag;
 mod filesx;
 mod layout;
 mod model;
@@ -1305,6 +1306,8 @@ impl Broker {
             }
             ScheduleRoutine { .. } | ListSchedules | StopSchedule { .. } => self.exec_schedule(ctx, ord, a),
             WatchFolder { .. } | WatchApp { .. } | StopWatching { .. } => self.exec_watch(ctx, ord, a),
+            NetworkTest | NetworkActivity | DiskActivity | StartupApps | TempFiles { .. } | BackgroundApps | GitStatus { .. } | ProjectInfo { .. } | CheckErrors { .. } | ExplainBuild
+            | ReplaceText { .. } | ContextMenu => self.exec_diag(ctx, ord, a, sess),
             BrowseAuto { .. } | PageSummary | PageRead | BrowserTabs | SwitchTab { .. } | CloseTab { .. } | FillField { .. } | PageDownload { .. } => self.exec_web(ctx, ord, a),
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
@@ -2136,6 +2139,19 @@ fn tool_of(a: &Action) -> &'static str {
         WatchApp { .. } => "watch.app",
         StopWatching { .. } => "job.stop",
         BrowseAuto { .. } => "browser.open",
+        NetworkTest => "net.test",
+        NetworkActivity => "net.activity",
+        DiskActivity => "disk.activity",
+        StartupApps => "startup.list",
+        TempFiles { clean: false } => "temp.preview",
+        TempFiles { clean: true } => "temp.clean",
+        BackgroundApps => "apps.background",
+        GitStatus { .. } => "git.status",
+        ProjectInfo { .. } => "project.info",
+        CheckErrors { .. } => "project.run_script",
+        ExplainBuild => "jobs.list",
+        ReplaceText { .. } => "notepad.replace_text",
+        ContextMenu => "input.keys",
         PageSummary | PageRead => "browser.read",
         BrowserTabs => "browser.tabs",
         SwitchTab { .. } => "browser.switch_tab",
@@ -2268,7 +2284,16 @@ fn start_script(b: &Arc<Broker>, id: &str, project: &str, script: &str, npm: &Pa
             let state = if j.cancel.is_cancelled() { "cancelled" } else if ok { "succeeded" } else { "failed" };
             b.set_job(&j, state, Some(format!("exited with code {}", status.code().unwrap_or(-1))));
             if state != "cancelled" {
-                let body = if ok { format!("{} finished.", j.title) } else { format!("{} stopped with an error. Last output: {last}", j.title) };
+                // A failed build/test: say which errors, where.
+                let lines: Vec<String> = j.output.lock().iter().cloned().collect();
+                let errs = crate::devtools::build_errors(&lines);
+                let body = if ok {
+                    format!("{} finished.", j.title)
+                } else if !errs.is_empty() {
+                    format!("{} failed. {}", j.title, crate::devtools::describe_errors(&errs))
+                } else {
+                    format!("{} stopped with an error. Last output: {last}", j.title)
+                };
                 b.notify(if ok { "Script finished" } else { "Script failed" }, body, Some(&j), "tracked script exit");
             }
             return;

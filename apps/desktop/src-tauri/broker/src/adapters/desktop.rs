@@ -490,6 +490,25 @@ pub trait DesktopAdapter: Send + Sync {
     fn discover_apps(&self) -> Vec<Discovered> {
         vec![]
     }
+    fn network_test(&self) -> Result<NetTest, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn network_activity(&self) -> Result<NetActivity, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn disk_activity(&self) -> Result<DiskActivity, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn startup_items(&self) -> Result<Vec<StartupItem>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn temp_files(&self, _min_age_days: u64) -> Result<TempFiles, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Process ids that own a visible top-level window.
+    fn windowed_pids(&self) -> Vec<u32> {
+        vec![]
+    }
     /// Catalog apps with visible windows: (app id, name, window count),
     /// in Z order (front first). Unknown apps are not listed.
     fn running_apps(&self) -> Vec<(String, String, usize)> {
@@ -512,6 +531,46 @@ pub trait DesktopAdapter: Send + Sync {
     fn hung_windows(&self) -> Vec<(String, String)> {
         vec![]
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NetTest {
+    /// Name lookup time (None = failed).
+    pub dns_ms: Option<u64>,
+    /// Connection to the Windows connectivity test site.
+    pub web_ms: Option<u64>,
+    /// TCP connect times to well-known addresses (None = failed).
+    pub connect: Vec<(String, Option<u64>)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NetActivity {
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+    pub busiest: Vec<(String, u64)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DiskActivity {
+    pub read_bps: u64,
+    pub write_bps: u64,
+    pub busy_percent: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StartupItem {
+    pub name: String,
+    pub command: String,
+    pub location: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct TempFiles {
+    pub folder: String,
+    pub count: usize,
+    pub bytes: u64,
+    pub paths: Vec<PathBuf>,
+    pub partial: bool,
 }
 
 /// What happened after asking a window to close.

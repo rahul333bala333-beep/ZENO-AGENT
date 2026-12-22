@@ -930,6 +930,27 @@ impl DesktopAdapter for WinDesktop {
     fn discover_apps(&self) -> Vec<Discovered> {
         discover_start_apps()
     }
+    fn network_test(&self) -> Result<NetTest, AdapterError> {
+        Ok(super::win_diag::network_test())
+    }
+    fn network_activity(&self) -> Result<NetActivity, AdapterError> {
+        super::win_diag::network_activity()
+    }
+    fn disk_activity(&self) -> Result<DiskActivity, AdapterError> {
+        super::win_diag::disk_activity()
+    }
+    fn startup_items(&self) -> Result<Vec<StartupItem>, AdapterError> {
+        super::win_diag::startup_items()
+    }
+    fn temp_files(&self, min_age_days: u64) -> Result<TempFiles, AdapterError> {
+        Ok(super::win_diag::temp_files(min_age_days))
+    }
+    fn windowed_pids(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = uia::top_level_windows().into_iter().filter(|h| uia::is_visible(*h)).map(uia::window_pid).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
     fn running_apps(&self) -> Vec<(String, String, usize)> {
         let zp = zeno_pids(std::process::id());
         let mut out: Vec<(String, String, usize)> = Vec::new();

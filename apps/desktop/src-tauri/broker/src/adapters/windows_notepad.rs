@@ -363,6 +363,25 @@ impl NotepadAdapter for WinNotepad {
         Ok(InsertMethod::UiaValuePattern)
     }
 
+    fn replace_document(&self, id: &Identity, expected_before: &str, text: &str, cancel: &CancelToken) -> Result<InsertMethod, AdapterError> {
+        let u = Uia::new().map_err(AdapterError::Inaccessible)?;
+        let l = self.reacquire(&u, id)?;
+        let top = uia::hwnd_from(id.top_hwnd);
+        if cancel.is_cancelled() {
+            return Err(AdapterError::Cancelled);
+        }
+        ensure_foreground_and_focus(&u, top, &l)?;
+        let current = read_located(&l)?;
+        if current.replace("\r\n", "\n").replace('\r', "\n") != expected_before.replace("\r\n", "\n") {
+            return Err(AdapterError::Stale);
+        }
+        if cancel.is_cancelled() {
+            return Err(AdapterError::Cancelled);
+        }
+        uia::set_value(&l.editor, text).map_err(|e| AdapterError::Other(format!("could not replace: {e}")))?;
+        Ok(InsertMethod::UiaValuePattern)
+    }
+
     fn document_state(&self, id: &Identity) -> Result<DocumentState, AdapterError> {
         let u = Uia::new().map_err(AdapterError::Inaccessible)?;
         let l = self.reacquire(&u, id)?;

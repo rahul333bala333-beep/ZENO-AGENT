@@ -43,6 +43,7 @@ pub fn allowed() -> Vec<(Vec<&'static str>, Chord)> {
         (vec!["control z", "ctrl z"], c("Ctrl+Z", true, false, false, letter('z'))),
         (vec!["f5", "f 5", "refresh", "reload"], c("F5", false, false, false, VK_F5)),
         (vec!["f11", "f 11", "exit full screen", "leave full screen"], c("F11", false, false, false, VK_F11)),
+        (vec!["shift f10", "context menu key"], c("Shift+F10", false, false, true, 0x79)),
         (vec!["alt left", "go back", "back"], c("Alt+Left", false, true, false, VK_LEFT)),
         (vec!["alt right", "go forward", "forward"], c("Alt+Right", false, true, false, VK_RIGHT)),
         (vec!["page down"], c("Page Down", false, false, false, VK_NEXT)),

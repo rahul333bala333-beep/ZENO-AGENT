@@ -198,6 +198,30 @@ pub enum Action {
     FillField { field: String, value: String },
     /// "Download the annual report" (reviewed; into Downloads).
     PageDownload { name: String },
+    /// "Test my internet": DNS and connection timing.
+    NetworkTest,
+    /// "What's using my network?"
+    NetworkActivity,
+    /// "Is my disk busy?"
+    DiskActivity,
+    /// "What starts with Windows?"
+    StartupApps,
+    /// "How much temp junk do I have?" / "clean up temp files" (reviewed).
+    TempFiles { clean: bool },
+    /// "Which background apps use the most memory?"
+    BackgroundApps,
+    /// "Git status of stayzy" (read-only).
+    GitStatus { project: String },
+    /// "What's in the stayzy project?"
+    ProjectInfo { project: String },
+    /// "Check stayzy for errors": reviewed build, then the errors explained.
+    CheckErrors { project: String },
+    /// "Why did the build fail?": the last script's output, explained.
+    ExplainBuild,
+    /// "Replace 'cat' with 'dog'" in the note ZENO opened (literal).
+    ReplaceText { find: String, with: String },
+    /// "Open the context menu" (Shift+F10 in the window in front).
+    ContextMenu,
 }
 
 impl Action {
@@ -312,6 +336,18 @@ impl Action {
             ScheduleRoutine { name, when } => format!("Schedule \"{name}\" {when} (review)"),
             ListSchedules => "List the schedules".into(),
             BrowseAuto { site } => format!("Open {site} in ZENO's browser"),
+            NetworkTest => "Test the internet connection".into(),
+            NetworkActivity => "Measure network activity".into(),
+            DiskActivity => "Measure disk activity".into(),
+            StartupApps => "List startup apps".into(),
+            TempFiles { clean } => if *clean { "Clean temporary files (review)".into() } else { "Measure temporary files".into() },
+            BackgroundApps => "Find background apps using resources".into(),
+            GitStatus { project } => format!("Git status of {}", if project.is_empty() { "the project" } else { project }),
+            ProjectInfo { project } => format!("Describe {}", if project.is_empty() { "the project" } else { project }),
+            CheckErrors { project } => format!("Build {} and explain errors (review)", if project.is_empty() { "the project" } else { project }),
+            ExplainBuild => "Explain the last build output".into(),
+            ReplaceText { find, .. } => format!("Replace \"{find}\" in the note"),
+            ContextMenu => "Open the context menu".into(),
             PageSummary => "Summarize the page".into(),
             PageRead => "Read the page".into(),
             BrowserTabs => "List the browser tabs".into(),
@@ -505,6 +541,10 @@ rx!(SWITCH_TAB, r"^(?:switch\s+to|go\s+to|show(?:\s+me)?|open)\s+(?:the\s+)?(?:t
 rx!(CLOSE_TAB, r"^close\s+(?:the\s+)?(?:tab\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|fifth|sixth|last)\s+tab)$");
 rx!(FILL_FIELD, r"(?is)^fill\s+(?:in\s+|out\s+)?(?:the\s+)?(?P<field>[\p{L}\p{N} .'-]{2,40}?)(?:\s+(?:field|box|input|bar))?\s+with\s+(?P<value>.+)$|^(?:enter|put)\s+(?P<value2>.+?)\s+in(?:to)?\s+the\s+(?P<field2>[\p{L}\p{N} .'-]{2,40}?)\s+(?:field|box|input|bar)$");
 rx!(PAGE_DOWNLOAD, r"^download\s+(?:the\s+)?(?P<name>[\p{L}\p{N} .'()-]{2,80}?)(?:\s+(?:link|file|pdf|button))?(?:\s+(?:from\s+this\s+page|on\s+this\s+page))?$");
+rx!(GIT_STATUS, r"^(?:git\s+status|show\s+(?:the\s+)?git\s+status|what(?:'s|\s+has|\s+have\s+i)?\s+changed)(?:\s+(?:of|for|in|on)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?)(?:\s+project)?)?$");
+rx!(PROJECT_INFO, r"^(?:what(?:'s|\s+is)\s+in|describe|analy[sz]e|tell\s+me\s+about)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]*?)\s*(?:project|code\s*base|repo|repository)(?:\s+structure)?$");
+rx!(CHECK_ERRORS, r"^(?:check|build|compile|test)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]*?)\s*(?:project\s+)?(?:for\s+errors|and\s+(?:check|show|find|explain)\s+(?:the\s+)?errors|errors)$|^(?:check|find|show)\s+(?:the\s+)?errors\s+in\s+(?:the\s+|my\s+)?(?P<p2>[\w .-]+?)(?:\s+project)?$");
+rx!(REPLACE_TEXT, r#"(?is)^(?:in\s+(?:the\s+)?(?:note|notepad)\s*,?\s+)?(?:replace|change)\s+["'“”]?(?P<find>.+?)["'“”]?\s+(?:with|to|into)\s+["'“”]?(?P<with>.+?)["'“”]?(?:\s+in\s+(?:the\s+)?(?:note|notepad|document))?$"#);
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -646,6 +686,15 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["summarize this page", "summarise this page", "summarize the page", "summarise the page", "what's this page about", "what is this page about", "page summary", "summarize this website", "indha page summary sollu", "intha page-a summarize pannu"], PageSummary),
         (&["read the web page", "read this web page", "read the page text", "read the website"], PageRead),
         (&["list my tabs", "list tabs", "what tabs are open", "show my tabs", "which tabs are open", "list the tabs", "tabs list"], BrowserTabs),
+        (&["test my internet", "test the internet", "run a network test", "network test", "check my connection", "test my connection", "is my internet slow", "why is my internet slow", "internet slow-a irukku", "net slow-a irukku check pannu", "internet speed test", "check internet speed"], NetworkTest),
+        (&["what's using my network", "what is using my network", "network activity", "network usage", "how much bandwidth am i using", "what's using my internet"], NetworkActivity),
+        (&["disk activity", "is my disk busy", "disk usage right now", "how busy is my disk", "what's my disk doing"], DiskActivity),
+        (&["what starts with windows", "startup apps", "list startup apps", "list startup programs", "what runs at startup", "which apps start automatically", "startup programs"], StartupApps),
+        (&["how much temp junk do i have", "how much space do temp files use", "temp files", "check temp files", "show temp files", "how big are my temp files"], TempFiles { clean: false }),
+        (&["clean up temp files", "clean temp files", "delete temp files", "clear temp files", "remove temporary files", "clean my temp folder", "temp files clean pannu"], TempFiles { clean: true }),
+        (&["which background apps use the most memory", "background apps", "what's running in the background", "which apps are using my memory", "what is eating my ram", "what's eating my ram", "which apps use the most memory"], BackgroundApps),
+        (&["why did the build fail", "why did it fail", "explain the build errors", "explain the errors", "what went wrong with the build", "show the build errors"], ExplainBuild),
+        (&["open the context menu", "context menu", "right click menu", "show the right click menu", "open context menu"], ContextMenu),
         (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
@@ -1134,6 +1183,23 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
             return Some(TypeText { text });
         }
     }
+    if let Some(c) = CHECK_ERRORS.captures(n) {
+        let p = c.name("p").or(c.name("p2")).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+        return Some(CheckErrors { project: p });
+    }
+    if let Some(c) = GIT_STATUS.captures(n) {
+        return Some(GitStatus { project: c.name("p").map(|m| m.as_str().trim().to_string()).unwrap_or_default() });
+    }
+    if let Some(c) = PROJECT_INFO.captures(n) {
+        return Some(ProjectInfo { project: c["p"].trim().to_string() });
+    }
+    if let Some(c) = REPLACE_TEXT.captures(raw.trim().trim_end_matches(['.', '!'])) {
+        let find = c["find"].to_string();
+        let with = crate::parser::clean_literal(&c["with"]);
+        if !find.trim().is_empty() && find.chars().count() <= 200 && with.chars().count() <= 2000 {
+            return Some(ReplaceText { find, with });
+        }
+    }
     if let Some(c) = BROWSE_AUTO.captures(n) {
         return Some(BrowseAuto { site: c["site"].to_string() });
     }
@@ -1207,7 +1273,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -1506,5 +1572,23 @@ mod tests {
         assert_eq!(p("download the annual report"), vec![PageDownload { name: "annual report".into() }]);
         // Plain site opens stay as they were.
         assert_eq!(p("open github.com"), vec![OpenSite { site: "github.com".into() }]);
+    }
+
+    #[test]
+    fn diagnostics_developer_and_text_commands() {
+        assert_eq!(p("test my internet"), vec![NetworkTest]);
+        assert_eq!(p("what's using my network"), vec![NetworkActivity]);
+        assert_eq!(p("is my disk busy"), vec![DiskActivity]);
+        assert_eq!(p("what starts with windows"), vec![StartupApps]);
+        assert_eq!(p("clean up temp files"), vec![TempFiles { clean: true }]);
+        assert_eq!(p("what's eating my ram"), vec![BackgroundApps]);
+        assert_eq!(p("git status of stayzy"), vec![GitStatus { project: "stayzy".into() }]);
+        assert_eq!(p("git status"), vec![GitStatus { project: "".into() }]);
+        assert_eq!(p("what's in the stayzy project"), vec![ProjectInfo { project: "stayzy".into() }]);
+        assert_eq!(p("check stayzy for errors"), vec![CheckErrors { project: "stayzy".into() }]);
+        assert!(matches!(p("check errors in my project").as_slice(), [CheckErrors { .. }]));
+        assert_eq!(p("why did the build fail"), vec![ExplainBuild]);
+        assert_eq!(p("Replace 'Monday' with 'Tuesday'"), vec![ReplaceText { find: "Monday".into(), with: "Tuesday".into() }]);
+        assert_eq!(p("open the context menu"), vec![ContextMenu]);
     }
 }
