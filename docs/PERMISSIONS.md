@@ -46,3 +46,27 @@ Off until you turn a rule on. Alerts only notify; they never act and never count
 ## Emergency stop
 
 Esc (ZENO in focus), the Stop button, the overlay Stop, the tray, the global shortcut (default Ctrl+Alt+Q, configurable), "Zeno, stop". If the global shortcut can't be registered, automation is disabled until it is fixed. Stop cancels tasks, jobs and pending reviews and reports anything already committed; it never claims to reverse it. A Windows shutdown that you approved is cancelled with "cancel the shutdown", not by Stop.
+
+## Everyday PC Controls (0.3.0)
+
+One switch, chosen by the computer's owner (Permissions, or the setup wizard), that grants what routine use needs so ordinary requests don't stop for a permission per app:
+
+* every built-in or discovered app that is **not sensitive** (admin consoles, security, remote access, password managers, automation tools stay manual; shells, terminals, interpreters, the Run box and the registry editor are never launchable),
+* the connectors audio, media, display, devices, system, screen reading and power,
+* your Desktop, Documents, Downloads, Pictures, Music and Videos.
+
+Nothing about risk changes: moving, deleting, renaming, extracting, running code, sending, settings, schedules and power still need a trusted review every time; passwords and payments are handed back to you. The clipboard, websites, calendar and email stay manual. Turning it off removes exactly the grants it added; grants you made yourself stay.
+
+## Connectors (0.3.0)
+
+* **calendar**: an iCalendar feed (its private address is kept in Windows Credential Manager) or an `.ics` file in a granted folder. Read-only.
+* **email**: IMAP over TLS with an app password kept in Windows Credential Manager. The mailbox is opened read-only and nothing is marked read; replies are reviewed drafts handed to your mail app.
+
+## Plugins (0.3.0)
+
+Declarative command packs (`docs/PLUGINS.md`). Off until enabled; a declared permission grants nothing; every step runs with your grants and reviews.
+
+## Automation browser (0.3.0)
+
+ZENO's own Edge profile (not yours). Pages only on granted sites (other navigations are aborted). Password, code and payment fields are never filled; downloads are reviewed and saved to Downloads only.
+

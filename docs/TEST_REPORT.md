@@ -1,6 +1,44 @@
 # Test report: build 0.2.0 (unsigned, not released)
 
-## Run of 2026-12-21, build 0.2.0 (this session)
+## Run of 2026-12-22, build 0.3.0 (this session)
+
+Host: Windows 11 Home 22631, i5-12500H (16 threads), 7.7 GB RAM, RTX 3050 Laptop 4 GB, one 1920×1080 display at 125 %. Live checks use the real Windows adapters through `zeno-cli` (and real Edge through Playwright), on disposable folders and copies; the live database was only ever copied.
+
+### Automated (`scripts\test-all.ps1` + `cargo test -p zeno-desktop`)
+
+| Suite | Result |
+|---|---|
+| Rust broker: unit 186, broker flow 18, contract fixtures 3, desktop flow 47, everyday preset 2, utterance sets 7, voice v3 (90 scenarios) 1 | **264 pass** |
+| Desktop shell unit (overlay placement, saved positions) | **5 pass** |
+| Contracts (JSON Schema fixtures) | **15 pass** |
+| Desktop UI (reducer, VAD, latency, marks, streaming) + typecheck | **23 pass**, typecheck clean |
+| Assistant sidecar (incl. a real headless Edge session) | **49 pass** |
+| **Total** | **356 pass** (0.2.0: 269) |
+
+All 90 multilingual fixtures (`fixtures/utterances/voice-tests-v3.json`, 30 scenarios × English / Tamil / Tanglish) pass in both harnesses; the earlier English/Tamil/Tanglish utterance sets still meet ≥ 90 %.
+
+### Live on this PC
+
+| Check | Result |
+|---|---|
+| Database: copies of the real files analysed (read-only) | `zeno.db` 4 KB with **all data only in the WAL** (root cause of the empty-database incident) |
+| Upgrade test on a disposable copy, schema 2 → 5 | ok, **53/53 records kept**, verified backup, WAL folded in (main file alone holds the data) |
+| Same copy without its WAL | v2 backup restored automatically, upgraded to 5, 53/53 kept, empty file kept aside |
+| Start-menu discovery | 87 apps in 0.53 s; Clock (Store app), WordPad, Notepad launched **Verified** |
+| Window layouts | side by side, center, bigger, undo, "what apps are open", close Calculator / WordPad **Verified**; Calculator top-right **Unverified** (its size limits), reported honestly |
+| Documents (disposable Word, Excel, PowerPoint, PDF, text) | summaries with page refs, due-date answer, emails/phones extracted, search, page read, compare, sheet totals (12 000 + 6 500 = 18 500), save summary — all **Verified** |
+| Files | create, copy, zip, unzip (reviewed), organize by type (reviewed, 11 files) + undo, backup (reviewed), duplicates, space use — all **Verified** |
+| Watchers | PDF arrival reported; two watchers at once; ZENO's own close not reported as a crash (after a fix found live) |
+| Example dialogue (no model) | "Hey Zeno, enna panra?" → Tanglish; "En laptop slow-ah irukku, check pannu" → 30 s check in Tanglish; "Meanwhile open my development project" → opened while the check ran; "Tamil-la explain pannu" → the measured results in Tamil, not re-measured |
+| Automation browser (Playwright on Edge) | example.com opened (6.2 s first start), page read and summarized, tabs listed; iana.org refused (not granted); real headless Edge test: fill with read-back, password refused, "Pay now" held for review, blocked navigation returns to the page, download saved |
+| Diagnostics | network test (DNS 1119 ms, Cloudflare 658 ms, Google 679 ms → "works but slow"), network 588 KB/s down, disk 1 % busy, 7 startup items, 293 MB of old temp files (preview only), background apps, git status of this repository, project overview |
+| Hardware profile | i5-12500H / 16 threads / 7.7 GB / RTX 3050 4 GB (VRAM via nvidia-smi) → CUDA "small" speech, qwen2.5:3b; detection 1.9 s |
+
+### Not run (needs you, hardware or accounts)
+
+Real-microphone latency and false-trigger sessions (Scripts A–D in `PENDING_TASKS.md`), Tamil/Tanglish speech accuracy with a bilingual speaker, a second display, a clean Windows account or VM for install/upgrade/uninstall, a real mailbox and calendar feed, Ollama or a cloud key for live model answers, overlay drag in the desktop app.
+
+## Run of 2026-12-21, build 0.2.0
 
 Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM, RTX 3050 Laptop 4 GB, one 1920×1080 display at 125 %. The developer's own account; Edge (playing video), Chrome and Claude were open throughout.
 

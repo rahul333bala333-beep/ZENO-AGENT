@@ -49,6 +49,32 @@ Each entry: symptom, root cause as verified, fix, evidence. Earlier fixes (false
 * A new test double locked the same mutex twice in one expression (`parking_lot` is not reentrant) and hung the desktop workflow suite. Fixed in the double; no product code was affected.
 * The English T03 fixture expected "Restart my PC" to be unknown. Since parser 1.2 it is a session request that still needs the `power` grant and a click in ZENO's review panel; the fixture now asserts that.
 
+## 0.3.0 fixes (2026-12-22)
+
+### 9. The live database depended on its WAL alone
+* **Found** on copies of `%LOCALAPPDATA%\ai.zeno.desktop` (never the live files): `zeno.db` was a single empty page (4 KB); all data (schema 2, 11 grants, 5 preferences, 37 tasks) was only in a 2.8 MB WAL that had never been checkpointed. A lost or separated WAL looks like an empty database — the earlier "empty replacement database" incident.
+* **Fix.** Checkpoint (TRUNCATE) after open, every 60 s and on close; `synchronous=FULL`; daily verified auto backups (3 kept) and a manual "Back up now"; a missing/empty database or an orphan WAL is kept aside and the newest verified backup restored (never one from a newer schema); the System page shows what happened.
+* **Verified** on disposable copies: upgrade 2 → 5 keeps all 53 records; with the WAL removed, the v2 backup is restored and upgraded with all 53 records; 7 new store tests.
+
+### 10. Launched apps held ZENO's handles
+* **Found** live: `zeno-cli run "open wordpad" | …` never finished: WordPad had inherited the CLI's output pipe (std::process always inherits inheritable handles on Windows).
+* **Fix.** Apps and Notepad start with `CreateProcessW(bInheritHandles = FALSE)`. Verified live (WordPad, Notepad, Store apps).
+
+### 11. Excel cells without attributes crashed the reader
+* **Found** live on a real `.xlsx`: an optional regex group was indexed directly. **Fix** + test case.
+
+### 12. Browser worker hung after a download
+* **Found** with real Edge: the download left an uncommitted helper tab whose title never resolves. **Fix:** helper tabs are closed and uncommitted tabs ignored. Verified on real Edge (pytest).
+
+### 13. Duplicate files were missed
+* **Found** live: the file search refuses to "list everything", which also hid files from the duplicate scan. **Fix:** a bounded internal walker for analysis.
+
+### 14. "whats app" didn't resolve
+* Speech splits names; the resolver now also compares without spaces.
+
+### 15. A blocked navigation left an error page in the automation browser
+* The tab now returns to the allowed page and the click is reported as blocked.
+
 ## Remaining known issues
 
 See `PENDING_TASKS.md` ("Known issues").

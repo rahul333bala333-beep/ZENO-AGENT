@@ -83,3 +83,28 @@ Say "Hey Zeno" first in hands-free mode; with push-to-talk just speak. Every com
 ## When ZENO doesn't understand
 
 With an AI provider chosen in Settings (off by default), ZENO may ask it to rewrite the request as one of the commands above. Cloud providers first show you the exact text in a review ("Send this request to OpenAI?"). The suggestion is announced ("I understood: …") and checked like a spoken command; text you want typed must be in your own words.
+
+## New in 0.3.0
+
+| Say | What happens |
+|---|---|
+| "Put Notepad and Calculator side by side", "tile my windows" | Arranged, read back, undoable |
+| "Put this in the top-left corner", "center it", "make it bigger" | Placed / resized inside the display's work area |
+| "Make this full screen", "close Calculator", "what apps are open?" | F11 or maximize; the app's own close (asks about unsaved work); open apps listed |
+| "Open WhatsApp", "open Clock" | Any Start-menu app on this PC (after it is allowed) |
+| "Summarize report.pdf", "read page 2 of it", "search result 1 for refund" | Document reading with page / sheet / slide references |
+| "Find the emails in it", "compare result 1 and result 2", "what's the due date in contract.docx?" | Extraction, comparison, answers |
+| "Copy them to Documents", "zip them as reports", "unzip result 1" | Files (unzip is reviewed) |
+| "Organize my Downloads by type", "find duplicate files in Downloads", "what's taking space in Downloads" | Reviewed manifest; duplicates by content; sizes |
+| "Back up my Documents to Backups" | Reviewed copy into a dated folder |
+| "Run work mode every weekday at 9 am", "what's scheduled?", "stop the work mode schedule" | Reviewed schedule; missed runs reported |
+| "Tell me when a PDF lands in Downloads", "tell me if Chrome crashes", "stop watching" | Watchers that only notify |
+| "Open github.com in ZENO's browser", "summarize this page", "list my tabs", "fill the search box with …" | Automation browser (granted sites only) |
+| "Test my internet", "what's using my network", "is my disk busy", "what starts with Windows" | Diagnostics |
+| "How much temp junk do I have?", "clean up temp files" | Preview; clean-up is reviewed (Recycle Bin) |
+| "Git status of stayzy", "what's in the stayzy project", "check stayzy for errors", "why did the build fail?" | Developer helpers (builds are reviewed) |
+| "What does this error mean?", "explain my screen" | Reads the window in front and explains |
+| "What's on my calendar today?", "what's my next meeting?", "prepare a calendar entry for the dentist tomorrow at 10 am" | Connected calendar (read-only) |
+| "Check my email", "any important emails?", "emails from Arun", "reply to email 2 saying …" | Connected mailbox (read-only); replies are reviewed drafts |
+| "Hey Zeno, enna panra?", "En laptop slow-ah irukku, check pannu", "Meanwhile open my project", "Tamil-la explain pannu" | Conversation in your language; work continues in the background |
+

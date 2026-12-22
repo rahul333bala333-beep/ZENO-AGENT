@@ -1,61 +1,58 @@
 # Pending tasks (resume here)
 
-Last session: 2026-12-21, branch `phase3/live-mic-fixes`, build 0.2.0. Start a new session by reading this file, `SOP_PROGRESS.md` and `git log --oneline -10`.
+Last session: 2026-12-22, branch `phase3/live-mic-fixes`, build **0.3.0**. Start a new session by reading this file, `SOP_PROGRESS.md` (85 % implemented, 45 % verified live) and `git log --oneline -15`.
 
-## 1. Needs you (one sitting, about 30 minutes)
+## 1. Needs you (about 45 minutes)
 
-Run the installed or dev build (`npm run dev`) with the speech engine ready (System shows "On device · cuda/float16").
+Run the installed build (or `npm run dev`) with the speech engine ready (System shows "On device · cuda/float16").
 
-**Script A — latency and false triggers (T02, ack target)**
+**Script A — latency and false triggers (P2.02, T02, ack target)**
 1. System › Voice latency → Reset.
-2. Push-to-talk, say each line once, wait for the reply: "open notepad and type latency test one", "what's my volume", "snap this left", "undo that", "what wifi am I on", "remind me in two minutes to stretch", "system status", "Zeno, stop". Repeat the set 4 times (32 utterances).
+2. Push-to-talk, say each line once and wait for the reply: "open notepad and type latency test one", "what's my volume", "snap this left", "undo that", "what wifi am I on", "remind me in two minutes to stretch", "system status", "Zeno, stop". Repeat the set 4 times (32 utterances).
 3. System › Voice latency → **Copy report**; paste it into `TEST_REPORT.md` (ack p95 must be < 1.5 s).
-4. Turn on Hands-free. Leave a video or conversation playing near the mic for 10 minutes without saying "Hey Zeno". Then check Task history (expected: no new tasks) and "Ignored without acting" counts.
-5. Mute (mic button off) and confirm the waveform is flat and typed commands still work.
+4. Hands-free on; leave a video or conversation playing near the mic for 10 minutes without saying "Hey Zeno"; Task history must show no new tasks.
+5. Mute (mic off): the waveform is flat and typed commands still work.
 
-**Script B — stop and barge-in (T05)**
-1. Say "why is my PC slow" then press **Ctrl+Alt+Q** within 5 s → Automations shows the job cancelled.
-2. Ask a question with a long reply and say "quiet" while ZENO speaks → speech stops, nothing else changes.
+**Script B — stop and barge-in (T05)**: "why is my PC slow" then Ctrl+Alt+Q within 5 s (job cancelled); ask a question with a long reply and say "quiet" while ZENO speaks.
 
-**Script C — languages (T03, needs a Tamil speaker)**
-Say the 30 lines of `fixtures/utterances/ta-en.json` / `tanglish.json` / `ta.json` (at least 30 per set) and record per set how many ZENO understood correctly (Task history shows the plan). Target ≥ 90 % per set.
+**Script C — languages (P2.19, P2.20, T03; a Tamil speaker)**: say the 30 lines of each set in `fixtures/utterances/` (`ta-en.json`, `tanglish.json`, `ta.json`) and the 90 lines of `voice-tests-v3.json`; record per set how many ZENO understood (Task history shows the plan). Target ≥ 90 % per set.
 
-**Script D — this window and devices (B05, DV11, PS01)**
-1. Click into Notepad, then click ZENO's window, type "snap this left" → Notepad moves (not Razer, not ZENO).
-2. Minimize Notepad, with Calculator open, type "snap this left" → ZENO asks which window.
-3. "switch to the power saver plan" → approve in the panel → "undo that".
-4. "lock my pc" → approve → sign in again → Task history shows the step verified.
+**Script D — this window, overlay and devices (B05, U26, DV11, PS01)**
+1. Click into Notepad, then ZENO, type "snap this left" → Notepad moves.
+2. Settings › Floating assistant → "Always"; switch to another app; **drag the overlay** to the top-left, restart ZENO: it comes back there; press its mic button (listening toggles).
+3. "switch to the power saver plan" → approve → "undo that". "lock my pc" → approve → sign in → Task history shows the step verified.
 
-## 2. Next development steps (in order)
+**Script E — optional pieces you can enable**
+1. Conversation model: install Ollama (ollama.com), run `ollama pull qwen2.5:3b` (ZENO's recommendation for this PC), choose Ollama in Settings › Conversation model. Ask "What is the difference between RAM and storage?", "Explain that with an example", "Tamil-la sollu": answers stream and are spoken sentence by sentence.
+2. Connectors: Settings › Connectors → paste your calendar's private iCal address; allow "calendar" in Permissions; "what's my next meeting?". Add IMAP server, address and an **app password**; allow "email"; "check my email" (nothing is marked read).
+3. Everyday PC Controls: Permissions → on; "open whatsapp" (or any app) works without a separate grant; "move these files …" still asks for review.
 
-1. **Overlay**: drag to move, remember the position per display, mic button in the overlay.
-2. **"Open Notepad beside it"**: place a new window next to the referenced one (split the work area, verify both rectangles).
-3. **Recurring schedules** for routines ("every weekday at nine"): time zone, end date, skip missed runs and report them (SOP p. 8). Reuse the reminders ticker.
-4. **Watchers**: download/file finished (size stable → "unconfirmed"), bounded expiry, cancel control (SOP p. 8).
-5. **Plugin system**: manifest with declared tools mapped onto existing registry entries only, declared permissions, version range, enable/disable, health; no arbitrary code.
-6. **Files**: copy, organize Downloads by type with a move manifest preview, duplicate detection by content hash.
-7. **Documents**: text and PDF reading with page references (choose a vetted parser; needs approval for the dependency).
-8. **Developer**: read `npm run build` output from a reviewed job, git status (read-only).
-9. **Browser**: Playwright with a dedicated profile and allowed origins (needs approval: ~300 MB browser download).
-10. **Updates**: generate a minisign key pair, configure the Tauri updater with an update endpoint, add the progress UI and rollback (needs a signing key and a server: BL).
-11. Text selection and replacement in editable fields with a preview of the change.
+## 2. Next development steps
+
+1. **Text selection** (K09) in editable fields beyond ZENO's note (UIA TextPattern ranges, preview before replacing).
+2. **Audio output device switching** (M06): needs the undocumented `IPolicyConfig` COM interface or a Settings route; decide which.
+3. **Code corrections with diff preview** (DA06) and **dependency installation** (DA08, reviewed `npm install` with the lockfile).
+4. **Restore from a folder backup** (F13): reviewed copy back into a new folder.
+5. **Drag and drop** (K07): deliberately not implemented (blind input); revisit only with UIA patterns that verify.
+6. Task priorities and per-task cancel controls in the UI (I10, I13), a live "Recovering" state (P1.22).
+7. Updates: signing key, Tauri updater, progress UI and rollback (R14–R17; blocked on a certificate and an update server).
 
 ## 3. Blocked (external)
 
 | Item | Needs |
 |---|---|
-| Code signing, signed updates | A code-signing certificate and an update server |
-| Clean install / upgrade / uninstall tests | A clean Windows 11 test account or VM |
-| Multi-monitor, mixed DPI | A second display |
-| VS Code workflows | VS Code installed (Antigravity was used) |
-| Email / calendar | An authorized account connector |
-| Live AI provider calls | Ollama installed, or API keys you choose to add |
-| Tamil / Tanglish speech accuracy | A bilingual reviewer (Script C) |
+| Code signing, signed updates (R15–R17) | A code-signing certificate and an update server |
+| Clean install / upgrade / reinstall / uninstall / interrupted update tests (R24–R28) | A clean Windows 11 test account or VM |
+| Multi-monitor, mixed DPI, overlay on a second display (B18, W07, U29) | A second display |
+| VS Code workflows (DA01) | VS Code installed (Antigravity was used; any discovered editor works) |
+| Live email and calendar | Your mailbox app password and calendar feed (connectors are implemented and tested with mock servers) |
+| Live model answers | Ollama with a model, or a cloud key you choose to add |
+| Real-microphone accuracy for Indian English, Tamil, Tanglish (P2.02, P2.19–P2.21, T02, T03) | Scripts A and C |
 
 ## 4. Known issues
 
-* The compact overlay can't be dragged; its position isn't saved.
-* "Recovering" is not a live task state; recovery is reported after restart instead.
-* Python itself is not bundled: the setup wizard needs Python 3.11+ installed.
-* Desktop shortcut and start-at-sign-in were not exercised on a clean account.
-* `zeno-cli windows` and the foreground tracker were verified with the CLI in front; with the desktop app in front it still needs Script D.
+* Calculator can't take every layout (its minimum size): ZENO reports "moved, but not exactly there".
+* A window that is being moved can briefly be missing from "what apps are open".
+* The first automation-browser request takes about 6 s (Edge start); later ones are fast.
+* Startup entries are listed but not changed by ZENO (it routes you to Settings).
+* Overlay drag and the mic button need the live check in Script D.
