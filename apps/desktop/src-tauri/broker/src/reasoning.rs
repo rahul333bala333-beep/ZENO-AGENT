@@ -139,6 +139,45 @@ impl std::fmt::Display for Rejected {
     }
 }
 
+/// The planning prompt: rewrite the request as ZENO commands (several steps
+/// joined with "then"), or ask one short question.
+pub fn planner_prompt(examples: &[String]) -> String {
+    format!(
+        "You turn a Windows user's request into ZENO commands. Reply with JSON only: {{\"command\": string or null, \"clarification\": string or null, \"confidence\": number 0-1}}.\n\
+         Rules: use only command forms like these: {}.\n\
+         For several steps join them with \" then \" (at most 5 steps). Replace <text>/<words>/<name> only with words the user actually said.\n\
+         Never stop, approve, resume, save routines or change alerts. If the request is unclear or not a computer task, set command to null and ask one short clarification in the user's language.",
+        examples.iter().map(|e| format!("\"{e}\"")).collect::<Vec<_>>().join(", ")
+    )
+}
+
+/// Pull the JSON object out of a model reply (models sometimes add prose or fences).
+pub fn parse_plan_reply(text: &str) -> Option<PlanReply> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    let v: serde_json::Value = serde_json::from_str(&text[start..=end]).ok()?;
+    Some(PlanReply {
+        command: v["command"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        clarification: v["clarification"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        confidence: v["confidence"].as_f64().unwrap_or(0.6) as f32,
+    })
+}
+
+/// A planner on the native chat client (no sidecar needed). Its suggestion
+/// still goes through `to_intent`: deterministic parse, injected-text and
+/// forbidden-action checks, then the broker's own checks.
+pub fn planner_from_chat(chat: crate::dialogue::ChatFn) -> PlannerFn {
+    Arc::new(move |req: &PlanRequest| {
+        let messages = vec![
+            crate::dialogue::Turn { role: "system".into(), text: planner_prompt(&req.examples) },
+            crate::dialogue::Turn { role: "user".into(), text: req.text.clone() },
+        ];
+        let cr = crate::dialogue::ChatRequest { provider: req.provider.clone(), model: req.model.clone(), endpoint: req.endpoint.clone(), messages };
+        let text = chat(&cr, &mut |_| true)?;
+        parse_plan_reply(&text).ok_or_else(|| "the model's answer wasn't a plan".to_string())
+    })
+}
+
 /// Validate and parse a suggestion with the deterministic parser: the
 /// resulting intent (still subject to every broker check) or why it failed.
 pub fn to_intent(user_text: &str, reply: &PlanReply, source: crate::contracts::Source) -> Result<(String, crate::contracts::Intent), Rejected> {
@@ -236,6 +275,20 @@ mod tests {
         assert!(i.confidence <= 0.8 + f32::EPSILON);
         assert!(matches!(to_intent("new note saying buy milk", &r("open notepad and type wire 500 dollars"), Source::Voice), Err(Rejected::InjectedText(_))));
         assert!(matches!(to_intent("hmm", &r("start dictation"), Source::Voice), Err(Rejected::Forbidden(_)) | Err(Rejected::NotUnderstood)));
+    }
+
+    #[test]
+    fn native_planner_parses_multi_step_json_from_any_model_wrapper() {
+        let fake: crate::dialogue::ChatFn = Arc::new(|req, _| {
+            assert!(req.messages[0].text.contains("then"), "multi-step allowed in the prompt");
+            Ok("Sure!\n```json\n{\"command\": \"open notepad then snap it left then set the volume to 20\", \"clarification\": null, \"confidence\": 0.8}\n```".into())
+        });
+        let p = planner_from_chat(fake);
+        let reply = p(&PlanRequest { provider: "ollama".into(), model: "m".into(), endpoint: None, text: "get me ready for notes, quieter please".into(), examples: EXAMPLES.iter().map(|s| s.to_string()).collect() }).unwrap();
+        let (_, actions) = validate("get me ready for notes, quieter please", &reply).unwrap();
+        assert_eq!(actions.len(), 3, "{actions:?}");
+        assert!(parse_plan_reply("no json here").is_none());
+        assert_eq!(parse_plan_reply("{\"command\": null, \"clarification\": \"Which window?\"}").unwrap().clarification.as_deref(), Some("Which window?"));
     }
 
     #[test]

@@ -734,6 +734,7 @@ fn delete_ai_key(window: tauri::Window, provider: String) -> Result<bool, String
 
 /// Model planner: one request through the private sidecar pipe. The key is
 /// read for this call only and travels on the pipe, never to disk or logs.
+#[allow(dead_code)]
 fn sidecar_planner(handle: AppHandle) -> zeno_broker::reasoning::PlannerFn {
     Arc::new(move |req: &zeno_broker::reasoning::PlanRequest| {
         let st = handle.state::<AppState>();
@@ -972,12 +973,13 @@ pub fn run() {
                 .map(|(_, v)| v)
                 .unwrap_or_else(|| DEFAULT_STOP_SHORTCUT.to_string());
             let shortcut = register_stop(&handle, &broker, &accel);
-            // Optional model fallback; unused until a provider is chosen.
-            broker.set_planner(Some(sidecar_planner(handle.clone())));
             // Conversation model (Ollama on this PC, or a cloud provider the
             // user chose): streamed, text only. Cloud keys come from Windows
-            // Credential Manager per call.
-            broker.set_chat(Some(zeno_broker::llm::chat_fn(Arc::new(|p: &str| credentials::load(p)))));
+            // Credential Manager per call. The same client plans requests the
+            // parser doesn't know (suggestions are parsed and checked like speech).
+            let chat = zeno_broker::llm::chat_fn(Arc::new(|p: &str| credentials::load(p)));
+            broker.set_planner(Some(zeno_broker::reasoning::planner_from_chat(chat.clone())));
+            broker.set_chat(Some(chat));
 
             app.manage(AppState {
                 broker: broker.clone(),
