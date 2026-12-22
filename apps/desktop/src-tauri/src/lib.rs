@@ -434,6 +434,16 @@ fn get_status(state: State<'_, AppState>) -> AppStatus {
 }
 
 #[tauri::command]
+fn db_health(state: State<'_, AppState>) -> Value {
+    state.broker.db_health()
+}
+
+#[tauri::command]
+fn db_backup_now(state: State<'_, AppState>) -> Result<Value, String> {
+    state.broker.db_backup_now().map(|b| serde_json::to_value(b).unwrap_or(Value::Null))
+}
+
+#[tauri::command]
 fn list_tasks(state: State<'_, AppState>, limit: Option<usize>) -> Vec<TaskRow> {
     state.broker.list_tasks(limit.unwrap_or(100).min(500))
 }
@@ -970,7 +980,9 @@ pub fn run() {
             setup_info,
             provision_assistant,
             restart_assistant,
-            set_autostart
+            set_autostart,
+            db_health,
+            db_backup_now
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

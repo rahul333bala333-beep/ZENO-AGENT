@@ -3,7 +3,7 @@ import type { AppStatus, ToolSpecView } from "@zeno/contracts";
 import { Badge, Card, SectionTitle } from "@/components/ui/primitives";
 import { SubTabs } from "@/components/ui/SubTabs";
 import { DevicesView, PerformanceView } from "@/components/PerformanceView";
-import { zeno } from "@/lib/zeno";
+import { zeno, type DbHealth } from "@/lib/zeno";
 import { localVoices } from "@/lib/speech";
 import { all as allLatency, clear as clearLatency, ignoredCounts, onLatency, reportText, summarize } from "@/lib/latency";
 
@@ -99,6 +99,58 @@ export function SystemView({ status, refreshKey }: { status: AppStatus | null; r
   );
 }
 
+function DatabaseCard({ refreshKey }: { refreshKey: number }) {
+  const [h, setH] = useState<DbHealth | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => zeno.dbHealth().then(setH).catch(() => setH(null));
+  useEffect(() => {
+    void load();
+  }, [refreshKey]);
+  if (!h) return null;
+  const kb = (n: number) => `${Math.round(n / 1024)} KB`;
+  const r = h.open_report;
+  return (
+    <Card className="mb-6 p-4 text-sm">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="font-semibold">Saved data</h3>
+        <button
+          className="rounded-lg border border-line-strong px-2 py-1 hover:bg-surface-2"
+          onClick={() =>
+            zeno
+              .dbBackupNow()
+              .then((b) => {
+                setMsg(`Backup written and checked (${b.user_rows} records).`);
+                void load();
+              })
+              .catch((e) => setMsg(String(e)))
+          }
+        >
+          Back up now
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone={h.integrity === "ok" ? "ok" : "bad"}>{h.integrity === "ok" ? "Integrity ok" : h.integrity}</Badge>
+        <span>
+          Schema {h.schema} · {h.user_rows} records · file {kb(h.main_bytes)} · pending log {kb(h.wal_bytes)}
+        </span>
+      </div>
+      {r.restored_from && <p className="mt-2 text-warn">At start the database was missing or empty; restored from {r.restored_from}.</p>}
+      {r.migrated && <p className="mt-2 text-muted">Upgraded from schema {r.migrated[0]} to {r.migrated[1]} after a verified backup.</p>}
+      {r.moved_aside.length > 0 && <p className="mt-2 text-muted">Kept aside (not deleted): {r.moved_aside.join(", ")}</p>}
+      <p className="mt-2 text-xs text-muted">
+        Backups ({h.backups.length}):{" "}
+        {h.backups.length
+          ? h.backups
+              .slice(0, 4)
+              .map((b) => `${new Date(b.modified_unix * 1000).toLocaleString()} (${b.ok ? `${b.user_rows} records` : "failed check"})`)
+              .join(" · ")
+          : "none yet"}
+      </p>
+      {msg && <p className="mt-2 text-xs">{msg}</p>}
+    </Card>
+  );
+}
+
 function SystemOverview({ status, refreshKey }: { status: AppStatus | null; refreshKey: number }) {
   const [tools, setTools] = useState<ToolSpecView[]>([]);
   useEffect(() => {
@@ -144,6 +196,7 @@ function SystemOverview({ status, refreshKey }: { status: AppStatus | null; refr
       </div>
 
       <LatencyCard />
+      <DatabaseCard refreshKey={refreshKey} />
 
       {status && (status.recovery.interrupted_tasks > 0 || status.recovery.unknown_intents > 0) && (
         <Card className="mb-6 border-warn/50 p-4 text-sm">

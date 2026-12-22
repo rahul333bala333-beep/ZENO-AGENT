@@ -17,7 +17,7 @@ use zeno_broker::{Broker, BrokerConfig, BrokerEvent};
 
 fn usage() -> ! {
     eprintln!(
-        "zeno-cli <parse|run|session|t01|inspect|windows|probe|stop-latency> [--grant APP]... [--voice] [--db PATH] [--runs N] [--report PATH] [TEXT]"
+        "zeno-cli <parse|run|session|t01|inspect|windows|probe|stop-latency|db-check|db-restore|db-upgrade-test> [--grant APP]... [--voice] [--db PATH] [--runs N] [--report PATH] [TEXT]"
     );
     std::process::exit(2)
 }
@@ -192,6 +192,36 @@ fn main() {
             samples.sort();
             let p = |q: f64| samples[((samples.len() as f64 * q).ceil() as usize).clamp(1, samples.len()) - 1];
             println!("{{\"runs\":{},\"median_us\":{},\"p95_us\":{},\"max_us\":{}}}", samples.len(), p(0.5), p(0.95), samples[samples.len() - 1]);
+        }
+        // Read-only: integrity, schema and rows of a database or backup file.
+        "db-check" => {
+            let p = a.text.clone().unwrap_or_else(|| usage());
+            let path = std::path::Path::new(&p);
+            let info = zeno_broker::store::inspect_backup(path);
+            let wal = std::fs::metadata(format!("{p}-wal")).map(|m| m.len()).unwrap_or(0);
+            let main = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "file": info, "main_bytes": main, "wal_bytes": wal,
+                    "risk": if main <= 4096 && wal > 0 { "all data is only in the WAL; keep zeno.db and zeno.db-wal together" } else { "none" },
+                    "backups": zeno_broker::store::list_backups(path),
+                }))
+                .unwrap()
+            );
+        }
+        // Restore a backup in place of --db (ZENO must be closed). The current
+        // files are moved aside, never deleted.
+        "db-restore" => {
+            let from = a.text.clone().unwrap_or_else(|| usage());
+            let db = a.db.clone().unwrap_or_else(|| usage());
+            match zeno_broker::store::restore_backup(std::path::Path::new(&db), std::path::Path::new(&from)) {
+                Ok(moved) => println!("{}", serde_json::json!({"ok": true, "restored": from, "moved_aside": moved})),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1)
+                }
+            }
         }
         "db-upgrade-test" => {
             let p = a.text.clone().unwrap_or_else(|| usage());

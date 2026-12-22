@@ -131,6 +131,15 @@ pub fn upgrade_copy_report(src: &Path) -> Result<serde_json::Value, String> {
             copied.push(format!("{name}{sfx}"));
         }
     }
+    // Backups next to it too: opening may need them (lost WAL, empty file).
+    for b in list_backups(src) {
+        let bp = Path::new(&b.path);
+        if let Some(f) = bp.file_name().map(|n| n.to_string_lossy().to_string()) {
+            let to = dir.join(f.replacen(&name, "zeno.db", 1));
+            std::fs::copy(bp, &to).map_err(|e| e.to_string())?;
+            copied.push(f);
+        }
+    }
     let copy = dir.join("zeno.db");
     let (v0, r0) = {
         let c = Connection::open(&copy).map_err(|e| e.to_string())?;
@@ -144,6 +153,7 @@ pub fn upgrade_copy_report(src: &Path) -> Result<serde_json::Value, String> {
             "after": {"schema": s.schema_version().unwrap_or(-1), "user_rows": user_rows(&s.conn),
                       "integrity": s.conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap_or_default()},
             "backup": backup_path(&copy, v0).exists(),
+            "open_report": s.open_report(),
         }),
         Err(e) => serde_json::json!({"ok": false, "copied": copied, "folder": dir, "before": {"schema": v0, "user_rows": r0}, "error": e.to_string()}),
     };
@@ -166,6 +176,112 @@ pub fn backup_path(path: &Path, version: i64) -> std::path::PathBuf {
 
 pub struct Store {
     conn: Connection,
+    report: OpenReport,
+}
+
+/// What `Store::open` had to do, for the UI and the log.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct OpenReport {
+    /// A backup that was put in place because the database was missing or empty.
+    pub restored_from: Option<String>,
+    /// Files moved aside (never deleted): empty databases, WALs without a database.
+    pub moved_aside: Vec<String>,
+    /// Schema upgrade (from, to), if one ran.
+    pub migrated: Option<(i64, i64)>,
+    /// The WAL was folded into the main file after opening.
+    pub checkpointed: bool,
+}
+
+/// A backup file found next to the database.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupInfo {
+    pub path: String,
+    pub schema: i64,
+    pub user_rows: i64,
+    pub ok: bool,
+    pub modified_unix: i64,
+}
+
+const AUTO_BACKUP_KEEP: usize = 3;
+
+fn mtime(p: &Path) -> i64 {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Inspect one backup read-only.
+pub fn inspect_backup(p: &Path) -> BackupInfo {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let (ok, schema, rows) = match Connection::open_with_flags(p, flags) {
+        Ok(c) => {
+            let q: String = c.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_default();
+            let ok = q == "ok" && table_count(&c) > 0;
+            (ok, schema_of(&c), user_rows(&c))
+        }
+        Err(_) => (false, 0, 0),
+    };
+    BackupInfo { path: p.to_string_lossy().to_string(), schema, user_rows: rows, ok, modified_unix: mtime(p) }
+}
+
+/// Every `<name>.v<N>.bak` / `<name>.auto-<time>.bak` / `<name>.manual-<time>.bak`
+/// next to `db`, newest first.
+pub fn list_backups(db: &Path) -> Vec<BackupInfo> {
+    let name = db.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
+    let dir = db.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut out: Vec<BackupInfo> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    let f = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    f.starts_with(&format!("{name}.")) && f.ends_with(".bak")
+                })
+                .map(|p| inspect_backup(&p))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.modified_unix.cmp(&a.modified_unix).then(b.path.cmp(&a.path)));
+    out
+}
+
+/// Newest backup that passes its check and is not from a newer schema.
+fn best_backup(db: &Path) -> Option<BackupInfo> {
+    list_backups(db).into_iter().find(|b| b.ok && b.schema <= LATEST_SCHEMA && b.schema > 0)
+}
+
+/// Put `backup` in place of `db` (the store must not be open). The current
+/// files are moved aside to `<name>.before-restore-<time>`, never deleted.
+pub fn restore_backup(db: &Path, backup: &Path) -> Result<Vec<String>, StoreError> {
+    let info = inspect_backup(backup);
+    if !info.ok {
+        return Err(StoreError::Backup(format!("{} failed its check; nothing was changed", backup.display())));
+    }
+    if info.schema > LATEST_SCHEMA {
+        return Err(StoreError::Backup(format!("{} is from a newer ZENO (schema {}); nothing was changed", backup.display(), info.schema)));
+    }
+    let name = db.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
+    let stamp = ids::now().unix_timestamp();
+    let mut moved = Vec::new();
+    for sfx in ["", "-wal", "-shm"] {
+        let from = db.with_file_name(format!("{name}{sfx}"));
+        if from.exists() {
+            let to = db.with_file_name(format!("{name}.before-restore-{stamp}{sfx}"));
+            std::fs::rename(&from, &to).map_err(|e| StoreError::Backup(e.to_string()))?;
+            moved.push(to.to_string_lossy().to_string());
+        }
+    }
+    let tmp = db.with_file_name(format!("{name}.restoring"));
+    std::fs::copy(backup, &tmp).map_err(|e| StoreError::Backup(e.to_string()))?;
+    std::fs::rename(&tmp, db).map_err(|e| StoreError::Backup(e.to_string()))?;
+    let after = inspect_backup(db);
+    if !after.ok || after.user_rows != info.user_rows {
+        return Err(StoreError::Backup("the restored copy did not match the backup".into()));
+    }
+    Ok(moved)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -218,7 +334,50 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
         let side = |suffix: &str| path.with_file_name(format!("{name}{suffix}"));
-        let existed = std::fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false);
+        let mut report = OpenReport::default();
+        let stamp = ids::now().unix_timestamp();
+        let move_aside = |report: &mut OpenReport, tag: &str| {
+            for sfx in ["", "-wal", "-shm"] {
+                let from = side(sfx);
+                if from.exists() {
+                    let to = side(&format!(".{tag}-{stamp}{sfx}"));
+                    if std::fs::rename(&from, &to).is_ok() {
+                        report.moved_aside.push(to.to_string_lossy().to_string());
+                    }
+                }
+            }
+        };
+        let main_len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let wal_len = std::fs::metadata(side("-wal")).map(|m| m.len()).unwrap_or(0);
+        if main_len == 0 && wal_len > 0 {
+            // A WAL without its database can't be replayed safely: keep it aside.
+            move_aside(&mut report, "orphan");
+        }
+        let mut existed = main_len > 0;
+        if existed {
+            let conn = Connection::open(path)?;
+            let ok: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_else(|e| e.to_string());
+            if ok != "ok" {
+                return Err(StoreError::Corrupt(ok));
+            }
+            if table_count(&conn) == 0 {
+                // Existing file without a schema (for example its WAL was
+                // lost): keep it aside, never reuse it in place.
+                drop(conn);
+                move_aside(&mut report, "orphan");
+                existed = false;
+            }
+        }
+        if !existed {
+            // Never start empty when a verified backup is there.
+            if let Some(b) = best_backup(path) {
+                std::fs::copy(&b.path, path).map_err(|e| StoreError::Backup(e.to_string()))?;
+                let _ = std::fs::remove_file(side("-wal"));
+                let _ = std::fs::remove_file(side("-shm"));
+                report.restored_from = Some(b.path.clone());
+                existed = true;
+            }
+        }
         let mut backup: Option<std::path::PathBuf> = None;
         let mut before: Option<(i64, i64)> = None; // (schema version, user rows)
         if existed {
@@ -227,17 +386,7 @@ impl Store {
             if ok != "ok" {
                 return Err(StoreError::Corrupt(ok));
             }
-            if table_count(&conn) == 0 {
-                // Existing file without a schema: keep it aside, never reuse it in place.
-                drop(conn);
-                let stamp = ids::now().unix_timestamp();
-                for sfx in ["", "-wal", "-shm"] {
-                    let from = side(sfx);
-                    if from.exists() {
-                        let _ = std::fs::rename(&from, side(&format!(".orphan-{stamp}{sfx}")));
-                    }
-                }
-            } else {
+            {
                 let v = schema_of(&conn);
                 let rows = user_rows(&conn);
                 before = Some((v, rows));
@@ -273,7 +422,18 @@ impl Store {
             _ => Ok(s),
         });
         match opened {
-            Ok(s) => Ok(s),
+            Ok(mut s) => {
+                if let Some((v, _)) = before {
+                    if v < LATEST_SCHEMA {
+                        report.migrated = Some((v, LATEST_SCHEMA));
+                    }
+                }
+                // Fold the WAL into the main file now, so the database never
+                // depends on a WAL that could be lost or separated from it.
+                report.checkpointed = s.checkpoint();
+                s.report = report;
+                Ok(s)
+            }
             Err(e) => {
                 if let Some(b) = &backup {
                     // Drop the half-migrated WAL so it can't be replayed onto the restored copy.
@@ -293,12 +453,82 @@ impl Store {
     fn init(conn: Connection) -> Result<Self, StoreError> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL").ok();
+        // FULL: a committed task or grant survives a power loss.
+        conn.pragma_update(None, "synchronous", "FULL").ok();
+        // Checkpoint often (pages): the main file stays close to current.
+        conn.pragma_update(None, "wal_autocheckpoint", 200).ok();
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
         )?;
-        let mut s = Store { conn };
+        let mut s = Store { conn, report: OpenReport::default() };
         s.migrate_up()?;
         Ok(s)
+    }
+
+    /// What opening the database involved (restore, files moved aside, upgrade).
+    pub fn open_report(&self) -> &OpenReport {
+        &self.report
+    }
+
+    /// Copy every WAL page into the main file and truncate the WAL.
+    /// Returns whether the checkpoint completed (not busy).
+    pub fn checkpoint(&self) -> bool {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0))
+            .map(|busy| busy == 0)
+            .unwrap_or(false)
+    }
+
+    /// Integrity and size facts for diagnostics (read-only).
+    pub fn health(&self) -> serde_json::Value {
+        let integrity: String = self.conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_else(|e| e.to_string());
+        let path = self.conn.path().map(|p| p.to_string()).unwrap_or_default();
+        let wal = if path.is_empty() { 0 } else { std::fs::metadata(format!("{path}-wal")).map(|m| m.len()).unwrap_or(0) };
+        let main = if path.is_empty() { 0 } else { std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) };
+        serde_json::json!({
+            "path": path, "integrity": integrity, "schema": self.schema_version().unwrap_or(-1),
+            "user_rows": user_rows(&self.conn), "main_bytes": main, "wal_bytes": wal,
+            "backups": if path.is_empty() { vec![] } else { list_backups(Path::new(&path)) },
+            "open_report": self.report,
+        })
+    }
+
+    /// Write a verified copy next to the database: `<name>.<kind>-<time>.bak`
+    /// (`kind` = auto or manual). Auto copies beyond the newest 3 are removed.
+    pub fn backup_now(&self, kind: &str) -> Result<BackupInfo, StoreError> {
+        let path = self.conn.path().map(|p| p.to_string()).filter(|p| !p.is_empty()).ok_or_else(|| StoreError::Backup("in-memory database".into()))?;
+        let db = Path::new(&path);
+        let name = db.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "zeno.db".into());
+        let stamp = ids::now().unix_timestamp();
+        let b = db.with_file_name(format!("{name}.{kind}-{stamp}.bak"));
+        let _ = std::fs::remove_file(&b);
+        self.conn.execute("VACUUM INTO ?1", params![b.to_string_lossy()]).map_err(|e| StoreError::Backup(e.to_string()))?;
+        let info = inspect_backup(&b);
+        if !info.ok || info.user_rows != user_rows(&self.conn) {
+            let _ = std::fs::remove_file(&b);
+            return Err(StoreError::Backup("the backup copy did not match the database".into()));
+        }
+        if kind == "auto" {
+            // Keep the copy just made plus the newest others, up to 3 in all.
+            let autos: Vec<BackupInfo> = list_backups(db).into_iter().filter(|x| x.path.contains(&format!("{name}.auto-")) && x.path != info.path).collect();
+            for old in autos.iter().skip(AUTO_BACKUP_KEEP - 1) {
+                let _ = std::fs::remove_file(&old.path);
+            }
+        }
+        Ok(info)
+    }
+
+    /// Auto backup when the newest auto copy is older than `max_age_s`.
+    pub fn auto_backup_if_due(&self, max_age_s: i64) -> Option<BackupInfo> {
+        let path = self.conn.path().map(|p| p.to_string()).filter(|p| !p.is_empty())?;
+        let name = Path::new(&path).file_name()?.to_string_lossy().to_string();
+        let newest = list_backups(Path::new(&path)).into_iter().find(|b| b.path.contains(&format!("{name}.auto-")) && b.ok);
+        let due = newest.map(|b| ids::now().unix_timestamp() - b.modified_unix >= max_age_s).unwrap_or(true);
+        if due && user_rows(&self.conn) > 0 {
+            self.backup_now("auto").ok()
+        } else {
+            None
+        }
     }
 
     pub fn schema_version(&self) -> Result<i64, StoreError> {
@@ -748,9 +978,171 @@ impl Store {
     }
 }
 
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = self.checkpoint();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tmpdir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("zeno-{tag}-{}", ids::new_id("t")));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn rows_of(db: &Path) -> (i64, Option<String>) {
+        let c = Connection::open(db).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM grants", [], |r| r.get(0)).unwrap_or(-1);
+        let name = c.query_row("SELECT value FROM preferences WHERE key='preferred_name'", [], |r| r.get(0)).ok();
+        (n, name)
+    }
+
+    fn seeded(db: &Path) {
+        let s = Store::open(db).unwrap();
+        s.set_pref("preferred_name", "Rahul").unwrap();
+        s.upsert_grant(&Grant::app("notepad")).unwrap();
+    }
+
+    /// The bug seen on the owner's PC: all data only in the WAL. Opening
+    /// folds it into the main file, so the main file alone is enough later.
+    #[test]
+    fn open_checkpoints_so_the_main_file_alone_holds_the_data() {
+        let d = tmpdir("ckpt");
+        let db = d.join("zeno.db");
+        {
+            let s = Store::open(&db).unwrap();
+            s.conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+            s.set_pref("preferred_name", "Rahul").unwrap();
+            std::mem::forget(s); // crash: never closed, never checkpointed
+        }
+        assert!(std::fs::metadata(d.join("zeno.db-wal")).unwrap().len() > 0);
+        let s = Store::open(&db).unwrap();
+        assert!(s.open_report().checkpointed);
+        let only_main = tmpdir("ckpt-main");
+        std::fs::copy(&db, only_main.join("zeno.db")).unwrap();
+        assert_eq!(rows_of(&only_main.join("zeno.db")).1.as_deref(), Some("Rahul"), "main file holds the data without its WAL");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&only_main);
+    }
+
+    /// WAL lost: the main file is an empty page. ZENO must restore the newest
+    /// verified backup, not start empty, and keep the empty file aside.
+    #[test]
+    fn lost_wal_restores_the_newest_backup_instead_of_starting_empty() {
+        let d = tmpdir("lostwal");
+        let db = d.join("zeno.db");
+        seeded(&db);
+        {
+            let s = Store::open(&db).unwrap();
+            s.backup_now("auto").unwrap();
+        }
+        // Replace the database with an empty one-page file (what the PC had without its WAL).
+        for f in ["zeno.db", "zeno.db-wal", "zeno.db-shm"] {
+            let _ = std::fs::remove_file(d.join(f));
+        }
+        {
+            let c = Connection::open(&db).unwrap();
+            c.execute_batch("PRAGMA user_version=0; VACUUM;").unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        let r = s.open_report().clone();
+        assert!(r.restored_from.as_deref().unwrap_or("").contains(".auto-"), "{r:?}");
+        assert!(r.moved_aside.iter().any(|m| m.contains(".orphan-")), "{r:?}");
+        assert_eq!(s.get_pref("preferred_name").unwrap().as_deref(), Some("Rahul"));
+        assert_eq!(s.load_grants().unwrap().len(), 1);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_wal_without_its_database_is_kept_aside_and_a_backup_restored() {
+        let d = tmpdir("walonly");
+        let db = d.join("zeno.db");
+        seeded(&db);
+        Store::open(&db).unwrap().backup_now("manual").unwrap();
+        std::fs::remove_file(&db).unwrap();
+        std::fs::write(d.join("zeno.db-wal"), vec![7u8; 4096]).unwrap();
+        let s = Store::open(&db).unwrap();
+        let r = s.open_report().clone();
+        assert!(r.moved_aside.iter().any(|m| m.ends_with("-wal")), "{r:?}");
+        assert!(r.restored_from.is_some(), "{r:?}");
+        assert_eq!(s.get_pref("preferred_name").unwrap().as_deref(), Some("Rahul"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_first_start_without_backups_creates_a_new_database() {
+        let d = tmpdir("fresh");
+        let s = Store::open(&d.join("zeno.db")).unwrap();
+        assert!(s.open_report().restored_from.is_none());
+        assert_eq!(s.schema_version().unwrap(), LATEST_SCHEMA);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn auto_backups_are_verified_and_only_three_are_kept() {
+        let d = tmpdir("autobak");
+        let db = d.join("zeno.db");
+        seeded(&db);
+        let s = Store::open(&db).unwrap();
+        let b = s.backup_now("auto").unwrap();
+        assert!(b.ok && b.user_rows >= 2);
+        for i in 0..5 {
+            std::fs::copy(&b.path, d.join(format!("zeno.db.auto-{}.bak", 1000 + i))).unwrap();
+        }
+        let newest = s.backup_now("auto").unwrap();
+        assert!(Path::new(&newest.path).exists(), "the new copy is never pruned");
+        let autos = list_backups(&db).into_iter().filter(|b| b.path.contains(".auto-")).count();
+        assert_eq!(autos, AUTO_BACKUP_KEEP);
+        assert!(s.auto_backup_if_due(3600).is_none(), "a fresh auto copy exists");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restore_moves_current_files_aside_and_keeps_the_backup_rows() {
+        let d = tmpdir("restore");
+        let db = d.join("zeno.db");
+        seeded(&db);
+        let b = Store::open(&db).unwrap().backup_now("manual").unwrap();
+        {
+            let s = Store::open(&db).unwrap();
+            s.set_pref("preferred_name", "Changed").unwrap();
+        }
+        let moved = restore_backup(&db, Path::new(&b.path)).unwrap();
+        assert!(moved.iter().any(|m| m.contains(".before-restore-")));
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.get_pref("preferred_name").unwrap().as_deref(), Some("Rahul"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_backup_from_a_newer_schema_is_never_used() {
+        let d = tmpdir("newer");
+        let db = d.join("zeno.db");
+        seeded(&db);
+        let b = Store::open(&db).unwrap().backup_now("manual").unwrap();
+        {
+            let c = Connection::open(&b.path).unwrap();
+            c.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (99, 'x')", []).unwrap();
+        }
+        assert!(restore_backup(&db, Path::new(&b.path)).is_err());
+        for f in ["zeno.db", "zeno.db-wal", "zeno.db-shm"] {
+            let _ = std::fs::remove_file(d.join(f));
+        }
+        let s = Store::open(&db).unwrap();
+        assert!(s.open_report().restored_from.is_none(), "newer-schema copy skipped");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn migrations_apply_and_reverse() {

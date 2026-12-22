@@ -205,6 +205,9 @@ impl Broker {
         }
         .map_err(|e| e.to_string())?;
         let recovery = store.recover_on_start().map_err(|e| e.to_string())?;
+        // A verified copy at most a day old, next to the database.
+        let _ = store.auto_backup_if_due(24 * 3600);
+        let open_report = store.open_report().clone();
         let grants = store.load_grants().map_err(|e| e.to_string())?;
         Ok(Arc::new(Broker {
             registry: Registry::v1(),
@@ -241,6 +244,19 @@ impl Broker {
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
+            if let Some(from) = &open_report.restored_from {
+                b.record_notice(
+                    "database",
+                    None,
+                    "Saved settings restored",
+                    &format!("ZENO's database was missing or empty, so the newest verified backup was restored ({from}). Nothing was deleted; replaced files were kept beside it."),
+                    "database check at start",
+                    false,
+                    None,
+                );
+            } else if !open_report.moved_aside.is_empty() {
+                b.record_notice("database", None, "Database files kept aside", "An empty or unmatched database file was found and kept aside; ZENO started with a new database.", "database check at start", false, None);
+            }
             if cfg.db_path.is_some() {
                 Self::start_proactive(Arc::downgrade(&b));
             }
@@ -253,10 +269,21 @@ impl Broker {
     fn start_proactive(me: std::sync::Weak<Broker>) {
         let _ = std::thread::Builder::new().name("zeno-proactive".into()).spawn(move || {
             let mut last_sample: Option<Instant> = None;
+            let mut last_ckpt = Instant::now();
+            let mut last_backup = Instant::now();
             loop {
                 std::thread::sleep(Duration::from_secs(2));
                 let Some(b) = me.upgrade() else { return };
                 b.proactive_tick(&mut last_sample);
+                // Keep the main file current and a daily verified copy.
+                if last_ckpt.elapsed() >= Duration::from_secs(60) {
+                    last_ckpt = Instant::now();
+                    b.store.lock().checkpoint();
+                }
+                if last_backup.elapsed() >= Duration::from_secs(3600) {
+                    last_backup = Instant::now();
+                    let _ = b.store.lock().auto_backup_if_due(24 * 3600);
+                }
             }
         });
     }
@@ -323,6 +350,18 @@ impl Broker {
 
     pub fn recovery_report(&self) -> RecoveryReport {
         self.recovery.clone()
+    }
+
+    /// Database integrity, sizes, backups and what opening it involved.
+    pub fn db_health(&self) -> serde_json::Value {
+        self.store.lock().health()
+    }
+
+    /// Write a verified manual backup now.
+    pub fn db_backup_now(&self) -> Result<crate::store::BackupInfo, String> {
+        let s = self.store.lock();
+        s.checkpoint();
+        s.backup_now("manual").map_err(|e| e.to_string())
     }
 
     pub fn registry(&self) -> &Registry {

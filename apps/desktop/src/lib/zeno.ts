@@ -190,7 +190,28 @@ export const zeno = {
   aiStatus: () => call<{ providers: { id: string; name: string; cloud: boolean; default_model: string }[]; keys: Record<string, boolean>; sidecar: boolean }>("ai_status"),
   setAiKey: (provider: string, key: string) => call<void>("set_ai_key", { provider, key }),
   deleteAiKey: (provider: string) => call<boolean>("delete_ai_key", { provider }),
+  dbHealth: () => call<DbHealth>("db_health"),
+  dbBackupNow: () => call<DbBackup>("db_backup_now"),
 };
+
+export interface DbBackup {
+  path: string;
+  schema: number;
+  user_rows: number;
+  ok: boolean;
+  modified_unix: number;
+}
+
+export interface DbHealth {
+  path: string;
+  integrity: string;
+  schema: number;
+  user_rows: number;
+  main_bytes: number;
+  wal_bytes: number;
+  backups: DbBackup[];
+  open_report: { restored_from: string | null; moved_aside: string[]; migrated: [number, number] | null; checkpointed: boolean };
+}
 
 export async function onBrokerEvent(cb: (e: BrokerEvent) => void): Promise<() => void> {
   if (!inTauri) return () => {};
