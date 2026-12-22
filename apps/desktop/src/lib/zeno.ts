@@ -191,11 +191,23 @@ export const zeno = {
   setAiKey: (provider: string, key: string) => call<void>("set_ai_key", { provider, key }),
   deleteAiKey: (provider: string) => call<boolean>("delete_ai_key", { provider }),
   dbHealth: () => call<DbHealth>("db_health"),
+  refreshApps: () => call<number>("refresh_apps"),
+  everydayPlan: () => call<EverydayReport>("everyday_plan"),
+  setEverydayControls: (on: boolean) => call<EverydayReport>("set_everyday_controls", { on }),
   overlayDrag: () => call<[string, number, number] | null>("overlay_drag"),
   overlayResetPosition: () => call<void>("overlay_reset_position"),
   overlayMic: () => call<void>("overlay_mic"),
   dbBackupNow: () => call<DbBackup>("db_backup_now"),
 };
+
+export interface EverydayReport {
+  enabled: boolean;
+  apps: string[];
+  connectors: string[];
+  folders: string[];
+  sensitive_skipped: string[];
+  excluded: string[];
+}
 
 export interface DbBackup {
   path: string;

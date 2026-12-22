@@ -6,8 +6,11 @@
 
 use super::{AdapterError, Identity, Rect};
 use crate::cancel::CancelToken;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 /// How ZENO recognises an approved app's top-level windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +22,21 @@ pub enum Matcher {
     ClassTitle(&'static str, &'static str),
     /// Window class only.
     Class(&'static str),
+    /// Title contains this (case-insensitive): discovered Store apps whose
+    /// process isn't known in advance.
+    Title(&'static str),
+}
+
+/// Where an app's program is.
+#[derive(Debug, Clone, Copy)]
+pub enum Exe {
+    /// Fixed candidate paths (built-in apps).
+    Known(fn() -> Vec<PathBuf>),
+    /// One absolute path found by discovery (Start menu entry).
+    Path(&'static str),
+    /// A Start-menu app ID (Store apps, shortcuts): started through the
+    /// shell's Apps folder, never through a command line.
+    Shell(&'static str),
 }
 
 #[derive(Debug, Clone)]
@@ -28,13 +46,34 @@ pub struct AppSpec {
     pub name: &'static str,
     /// Spoken names (lower case), English and Tanglish spellings.
     pub aliases: &'static [&'static str],
-    /// Fixed executable candidates (never a PATH lookup or a shell string).
-    pub exe: fn() -> Vec<PathBuf>,
+    /// Fixed executable candidates or a Start-menu app ID (never a PATH
+    /// lookup or a shell string).
+    pub exe: Exe,
     pub matcher: Matcher,
     /// The app is a web browser (URLs may be opened in it for granted sites).
     pub browser: bool,
     /// The app accepts a folder argument (editors, File Explorer).
     pub opens_folders: bool,
+    /// Found on this PC's Start menu (not one of the built-in apps).
+    pub discovered: bool,
+}
+
+impl AppSpec {
+    /// Candidate executable paths (empty for Start-menu app IDs).
+    pub fn exe_paths(&self) -> Vec<PathBuf> {
+        match self.exe {
+            Exe::Known(f) => f(),
+            Exe::Path(p) => vec![PathBuf::from(p)],
+            Exe::Shell(_) => vec![],
+        }
+    }
+    /// The Start-menu app ID, for apps started through the shell.
+    pub fn shell_id(&self) -> Option<&'static str> {
+        match self.exe {
+            Exe::Shell(id) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 fn env_path(var: &str, rest: &str) -> Option<PathBuf> {
@@ -90,15 +129,22 @@ fn exe_paint() -> Vec<PathBuf> {
 /// The approved-app catalog: the only apps ZENO can launch or drive. Each
 /// still needs an explicit grant in Permissions.
 pub fn catalog() -> Vec<AppSpec> {
+    let mut v = builtin_catalog();
+    v.extend(DISCOVERED.read().iter().cloned());
+    v
+}
+
+/// The built-in apps (known on every Windows PC or common editors/browsers).
+pub fn builtin_catalog() -> Vec<AppSpec> {
     vec![
-        AppSpec { id: "notepad", name: "Notepad", aliases: &["notepad", "note pad", "notes app", "நோட்பேட்"], exe: exe_notepad, matcher: Matcher::Class("Notepad"), browser: false, opens_folders: false },
-        AppSpec { id: "calculator", name: "Calculator", aliases: &["calculator", "calc", "கால்குலேட்டர்"], exe: exe_calc, matcher: Matcher::ClassTitle("ApplicationFrameWindow", "Calculator"), browser: false, opens_folders: false },
-        AppSpec { id: "explorer", name: "File Explorer", aliases: &["file explorer", "explorer", "files", "my files"], exe: exe_explorer, matcher: Matcher::Class("CabinetWClass"), browser: false, opens_folders: true },
-        AppSpec { id: "vscode", name: "VS Code", aliases: &["vs code", "vscode", "visual studio code", "code editor"], exe: exe_vscode, matcher: Matcher::Exe("code.exe"), browser: false, opens_folders: true },
-        AppSpec { id: "antigravity", name: "Antigravity", aliases: &["antigravity", "antigravity ide", "anti gravity"], exe: exe_antigravity, matcher: Matcher::Exe("antigravity ide.exe"), browser: false, opens_folders: true },
-        AppSpec { id: "edge", name: "Microsoft Edge", aliases: &["edge", "microsoft edge"], exe: exe_edge, matcher: Matcher::Exe("msedge.exe"), browser: true, opens_folders: false },
-        AppSpec { id: "chrome", name: "Google Chrome", aliases: &["chrome", "google chrome"], exe: exe_chrome, matcher: Matcher::Exe("chrome.exe"), browser: true, opens_folders: false },
-        AppSpec { id: "paint", name: "Paint", aliases: &["paint", "ms paint"], exe: exe_paint, matcher: Matcher::ClassTitle("MSPaintApp", "Paint"), browser: false, opens_folders: false },
+        AppSpec { id: "notepad", name: "Notepad", aliases: &["notepad", "note pad", "notes app", "நோட்பேட்"], exe: Exe::Known(exe_notepad), matcher: Matcher::Class("Notepad"), browser: false, opens_folders: false, discovered: false },
+        AppSpec { id: "calculator", name: "Calculator", aliases: &["calculator", "calc", "கால்குலேட்டர்"], exe: Exe::Known(exe_calc), matcher: Matcher::ClassTitle("ApplicationFrameWindow", "Calculator"), browser: false, opens_folders: false, discovered: false },
+        AppSpec { id: "explorer", name: "File Explorer", aliases: &["file explorer", "explorer", "files", "my files"], exe: Exe::Known(exe_explorer), matcher: Matcher::Class("CabinetWClass"), browser: false, opens_folders: true, discovered: false },
+        AppSpec { id: "vscode", name: "VS Code", aliases: &["vs code", "vscode", "visual studio code", "code editor"], exe: Exe::Known(exe_vscode), matcher: Matcher::Exe("code.exe"), browser: false, opens_folders: true, discovered: false },
+        AppSpec { id: "antigravity", name: "Antigravity", aliases: &["antigravity", "antigravity ide", "anti gravity"], exe: Exe::Known(exe_antigravity), matcher: Matcher::Exe("antigravity ide.exe"), browser: false, opens_folders: true, discovered: false },
+        AppSpec { id: "edge", name: "Microsoft Edge", aliases: &["edge", "microsoft edge"], exe: Exe::Known(exe_edge), matcher: Matcher::Exe("msedge.exe"), browser: true, opens_folders: false, discovered: false },
+        AppSpec { id: "chrome", name: "Google Chrome", aliases: &["chrome", "google chrome"], exe: Exe::Known(exe_chrome), matcher: Matcher::Exe("chrome.exe"), browser: true, opens_folders: false, discovered: false },
+        AppSpec { id: "paint", name: "Paint", aliases: &["paint", "ms paint"], exe: Exe::Known(exe_paint), matcher: Matcher::ClassTitle("MSPaintApp", "Paint"), browser: false, opens_folders: false, discovered: false },
     ]
 }
 
@@ -428,7 +474,11 @@ pub trait DesktopAdapter: Send + Sync {
     }
     /// Whether the app's executable is present on this PC.
     fn is_installed(&self, app: &AppSpec) -> bool {
-        (app.exe)().iter().any(|p| p.is_file())
+        app.shell_id().is_some() || app.exe_paths().iter().any(|p| p.is_file())
+    }
+    /// Apps on this PC's Start menu (desktop and Store apps).
+    fn discover_apps(&self) -> Vec<Discovered> {
+        vec![]
     }
     /// Hand a message to the default mail app as a draft (mailto:). Never sends.
     fn open_mailto(&self, _uri: &str) -> Result<(), AdapterError> {
@@ -540,6 +590,171 @@ impl DesktopAdapter for NoDesktop {
     }
 }
 
+// ---------- discovered apps (Start menu of this PC) ----------
+
+/// One Start-menu entry as Windows lists it (Get-StartApps): its display
+/// name and app ID (a Store AUMID, a known-folder path or a full path).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Discovered {
+    pub name: String,
+    pub app_id: String,
+    /// Absolute program path when the app ID resolves to an existing .exe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe: Option<String>,
+}
+
+static DISCOVERED: LazyLock<RwLock<Vec<AppSpec>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+/// Specs already built, by app ID: re-discovery never leaks the same app twice.
+static LEAKED: LazyLock<Mutex<HashMap<String, AppSpec>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// Shells, terminals and the registry editor are never launchable by ZENO
+/// (code execution / system-wide changes outside any review).
+pub fn hard_blocked(name: &str, app_id: &str) -> bool {
+    let n = name.to_lowercase();
+    let id = app_id.to_lowercase();
+    // Interpreters and the Run box execute arbitrary code too.
+    if n == "run" || n.starts_with("python 3") && !n.contains("docs") || n.starts_with("node.js") && !n.contains("docs") {
+        return true;
+    }
+    const NAMES: &[&str] = &["command prompt", "powershell", "terminal", "registry editor", "regedit", "wsl", "bash", "git cmd", "developer command prompt", "developer powershell", "x64 native tools", "x86 native tools", "cross tools command prompt", "node.js command prompt", "anaconda prompt", "windows subsystem for linux", "ubuntu", "debian", "kali"];
+    const EXES: &[&str] = &["cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe", "wt.exe", "regedit.exe", "wsl.exe", "bash.exe", "mshta.exe", "wscript.exe", "cscript.exe", "python.exe", "pythonw.exe", "py.exe", "node.exe", "java.exe", "javaw.exe"];
+    NAMES.iter().any(|x| n.contains(x)) || EXES.iter().any(|x| id.ends_with(x)) || id.contains("windowsterminal") || id.contains("microsoft.powershell")
+}
+
+/// Not an app: documentation, uninstallers, web links, help files.
+fn not_an_app(name: &str, app_id: &str) -> bool {
+    let n = name.to_lowercase();
+    let id = app_id.to_lowercase();
+    const WORDS: &[&str] = &["uninstall", "readme", "read me", "documentation", "release notes", "license", "website", "help", "manual", "what's new", "setup", "installer", "repair", "sdk"];
+    WORDS.iter().any(|w| n.contains(w)) || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf", ".lnk"].iter().any(|e| id.ends_with(e)) || n.trim().is_empty()
+}
+
+/// Admin consoles, security and remote-access tools, password managers and
+/// system configuration: usable with an explicit grant, never part of the
+/// Everyday PC Controls preset.
+pub fn sensitive_app(name: &str, app_id: &str) -> bool {
+    let n = name.to_lowercase();
+    let id = app_id.to_lowercase();
+    const WORDS: &[&str] = &[
+        "control panel", "computer management", "event viewer", "task scheduler", "services", "disk management", "device manager", "group policy",
+        "local security", "security", "defender", "firewall", "system configuration", "system information", "resource monitor", "performance monitor",
+        "registry", "recovery", "backup", "remote desktop", "anydesk", "teamviewer", "vpn", "password", "1password", "bitwarden", "keepass", "lastpass",
+        "dashlane", "authenticator", "wallet", "bank", "odbc", "iscsi", "component services", "print management", "hyper-v", "virtual machine", "virtualbox",
+        "vmware", "windows tools", "administrative", "administrator", "disk cleanup", "defragment", "memory diagnostic", "verifier", "debug", "family",
+        "quick assist", "steps recorder", "character map", "magnifier", "on-screen keyboard", "narrator", "windows media player legacy", "sandbox",
+        "ultraviewer", "rustdesk", "parsec", "splashtop", "chrome remote desktop", "power automate", "voice access", "speech recognition", "cert kit",
+        "task manager", "idle", "package manager",
+    ];
+    WORDS.iter().any(|w| n.contains(w)) || id.ends_with(".msc") || id.starts_with("microsoft.autogenerated")
+}
+
+/// "Microsoft To Do" -> "microsoft-to-do".
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').chars().take(48).collect()
+}
+
+/// Spoken names for a discovered app: its name, without a vendor prefix or
+/// a bracketed edition ("Spotify (Beta)" -> "spotify").
+fn aliases_for(name: &str) -> Vec<String> {
+    let base = name.to_lowercase();
+    let mut v = vec![base.clone()];
+    let no_paren = base.split(" (").next().unwrap_or(&base).trim().to_string();
+    v.push(no_paren.clone());
+    for p in ["microsoft ", "google ", "adobe ", "nvidia ", "intel® ", "intel ", "dell ", "hp ", "lenovo ", "asus "] {
+        if let Some(rest) = no_paren.strip_prefix(p) {
+            if rest.chars().count() >= 4 {
+                v.push(rest.to_string());
+            }
+        }
+    }
+    v.retain(|a| !a.is_empty());
+    v.dedup();
+    v
+}
+
+/// Built-in names win: a Start entry that is a built-in app (Calculator,
+/// Edge, Chrome, File Explorer, Notepad …) is not added twice.
+fn is_builtin(name: &str, exe: Option<&str>) -> bool {
+    let n = name.to_lowercase();
+    let exe_name = exe.and_then(|e| std::path::Path::new(e).file_name().map(|f| f.to_string_lossy().to_lowercase()));
+    builtin_catalog().iter().any(|b| {
+        b.aliases.contains(&n.as_str())
+            || b.name.to_lowercase() == n
+            || match (b.matcher, &exe_name) {
+                (Matcher::Exe(x), Some(e)) => x == e,
+                _ => false,
+            }
+    })
+}
+
+/// Words ZENO uses for its own commands: an app with one of these names
+/// would shadow a command ("settings", "files").
+const RESERVED: &[&str] = &["settings", "files", "this", "it", "that", "zeno", "screen", "window", "music", "media", "volume", "brightness", "wifi", "bluetooth", "battery", "network", "power", "reminder", "reminders", "downloads", "documents", "desktop"];
+
+/// Turn Start-menu entries into launchable app specs (pure; no I/O).
+pub fn specs_from(items: &[Discovered]) -> Vec<AppSpec> {
+    let mut seen: std::collections::HashSet<String> = Default::default();
+    let mut out = Vec::new();
+    let mut leaked = LEAKED.lock();
+    for it in items {
+        let name = it.name.trim();
+        if hard_blocked(name, &it.app_id) || not_an_app(name, &it.app_id) || is_builtin(name, it.exe.as_deref()) || RESERVED.contains(&name.to_lowercase().as_str()) {
+            continue;
+        }
+        let id = slug(name);
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let key = format!("{}|{}|{}", it.app_id, name, it.exe.clone().unwrap_or_default());
+        if let Some(sp) = leaked.get(&key) {
+            out.push(sp.clone());
+            continue;
+        }
+        let aliases: Vec<&'static str> = aliases_for(name).into_iter().map(leak).collect();
+        let (exe, matcher) = match &it.exe {
+            Some(p) => {
+                let file = std::path::Path::new(p).file_name().map(|f| f.to_string_lossy().to_lowercase()).unwrap_or_default();
+                (Exe::Path(leak(p.clone())), Matcher::Exe(leak(file)))
+            }
+            None => (Exe::Shell(leak(it.app_id.clone())), Matcher::Title(leak(name.split(" (").next().unwrap_or(name).trim().to_lowercase()))),
+        };
+        let lname = name.to_lowercase();
+        let browser = ["firefox", "brave", "opera", "vivaldi", "arc browser", "tor browser"].iter().any(|b| lname.contains(b));
+        let opens_folders = ["visual studio code", "cursor", "zed", "sublime", "notepad++", "intellij", "pycharm", "webstorm", "android studio", "rider", "clion", "goland", "fleet"].iter().any(|e| lname.contains(e));
+        let sp = AppSpec { id: leak(id), name: leak(name.to_string()), aliases: Box::leak(aliases.into_boxed_slice()), exe, matcher, browser, opens_folders, discovered: true };
+        leaked.insert(key, sp.clone());
+        out.push(sp);
+    }
+    out
+}
+
+/// Replace the discovered part of the catalog. Returns how many apps it has.
+pub fn set_discovered(items: &[Discovered]) -> usize {
+    let mut specs = specs_from(items);
+    // Program-matched apps are checked before title-matched ones.
+    specs.sort_by_key(|s| matches!(s.matcher, Matcher::Title(_)));
+    let n = specs.len();
+    *DISCOVERED.write() = specs;
+    n
+}
+
+/// The discovered apps now in the catalog.
+pub fn discovered_apps() -> Vec<AppSpec> {
+    DISCOVERED.read().clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,9 +775,53 @@ mod tests {
     #[test]
     fn catalog_uses_fixed_paths_only() {
         for a in catalog() {
-            for p in (a.exe)() {
+            for p in a.exe_paths() {
                 assert!(p.is_absolute(), "{} -> {:?}", a.id, p);
             }
         }
+    }
+
+    #[test]
+    fn discovery_keeps_apps_and_drops_shells_docs_and_builtins() {
+        let d = |n: &str, id: &str, exe: Option<&str>| Discovered { name: n.into(), app_id: id.into(), exe: exe.map(String::from) };
+        let items = vec![
+            d("Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", None),
+            d("Discord", "com.squirrel.Discord.Discord", None),
+            d("Command Prompt", "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe", Some("C:\\Windows\\System32\\cmd.exe")),
+            d("Windows PowerShell", "{1AC14E77}\\WindowsPowerShell\\v1.0\\powershell.exe", None),
+            d("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", None),
+            d("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", None),
+            d("Google Chrome", "Chrome", None),
+            d("Documentation for UWP Apps", "{7C5A}\\Windows Kits\\10\\Shortcuts\\UWPAppsDocumentation.url", None),
+            d("Uninstall Foo", "C:\\foo\\unins000.exe", None),
+            d("GeForce Experience", "{6D80}\\NVIDIA GeForce Experience.exe", Some("C:\\Program Files\\NVIDIA Corporation\\NVIDIA GeForce Experience\\NVIDIA GeForce Experience.exe")),
+            d("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", None),
+            d("Spotify", "duplicate", None),
+        ];
+        let specs = specs_from(&items);
+        let ids: Vec<&str> = specs.iter().map(|s| s.id).collect();
+        assert_eq!(ids, vec!["spotify", "discord", "geforce-experience"], "{ids:?}");
+        let sp = &specs[0];
+        assert_eq!(sp.shell_id(), Some("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
+        assert!(sp.exe_paths().is_empty() && sp.discovered);
+        assert!(matches!(sp.matcher, Matcher::Title("spotify")));
+        let gf = &specs[2];
+        assert!(matches!(gf.matcher, Matcher::Exe("nvidia geforce experience.exe")));
+        assert!(gf.aliases.contains(&"geforce experience"), "vendor prefix dropped: {:?}", gf.aliases);
+    }
+
+    #[test]
+    fn discovered_apps_resolve_by_spoken_name_and_sensitive_ones_are_marked() {
+        set_discovered(&[Discovered { name: "WhatsApp".into(), app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(), exe: None }]);
+        assert_eq!(resolve_app("whatsapp").unwrap().id, "whatsapp");
+        assert_eq!(resolve_app("whats app").unwrap().id, "whatsapp", "near spelling");
+        assert!(resolve_app("cmd").is_none());
+        assert!(sensitive_app("Computer Management", "Microsoft.AutoGenerated.{8ABD94FB}"));
+        assert!(sensitive_app("Bitwarden", "x"));
+        assert!(sensitive_app("UltraViewer", "x") && sensitive_app("Power Automate", "x"));
+        assert!(hard_blocked("Python 3.12 (64-bit)", "x") && hard_blocked("Run", "x") && !hard_blocked("Python 3.12 Module Docs (64-bit)", "x"));
+        assert!(!sensitive_app("WhatsApp", "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"));
+        assert_eq!(slug("Microsoft To Do"), "microsoft-to-do");
+        set_discovered(&[]);
     }
 }

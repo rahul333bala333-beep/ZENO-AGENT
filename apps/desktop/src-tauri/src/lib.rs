@@ -363,12 +363,29 @@ fn file_results(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
-fn catalog() -> Value {
-    let apps: Vec<Value> = zeno_broker::adapters::desktop::catalog()
-        .into_iter()
-        .map(|a| json!({"id": a.id, "name": a.name, "installed": (a.exe)().iter().any(|p| p.is_file()), "browser": a.browser}))
-        .collect();
-    json!({"apps": apps, "connectors": Broker::CONNECTORS})
+fn catalog(state: State<'_, AppState>) -> Value {
+    json!({"apps": state.broker.app_catalog(), "connectors": Broker::CONNECTORS})
+}
+
+/// Re-list the Start-menu apps of this PC (about half a second).
+#[tauri::command]
+async fn refresh_apps(state: State<'_, AppState>) -> Result<usize, String> {
+    let b = state.broker.clone();
+    tauri::async_runtime::spawn_blocking(move || b.refresh_apps()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn everyday_plan(state: State<'_, AppState>) -> Value {
+    serde_json::to_value(state.broker.everyday_plan()).unwrap_or(Value::Null)
+}
+
+/// The owner's choice in Permissions or the setup wizard.
+#[tauri::command]
+fn set_everyday_controls(window: tauri::Window, state: State<'_, AppState>, on: bool) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("only the main window can change permissions".into());
+    }
+    state.broker.set_everyday_controls(on).map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
 }
 
 #[tauri::command]
@@ -923,6 +940,14 @@ pub fn run() {
 
             // Start the speech sidecar off the UI thread; typed commands work meanwhile.
             start_sidecar(handle.clone());
+            // Re-list this PC's Start-menu apps in the background (the cached
+            // list from last time is already loaded).
+            {
+                let b = broker.clone();
+                std::thread::spawn(move || {
+                    b.refresh_apps();
+                });
+            }
             // Launched at sign-in: stay in the tray until the user opens ZENO.
             if std::env::args().any(|a| a == "--minimized") {
                 if let Some(w) = app.get_webview_window("main") {
@@ -1002,7 +1027,10 @@ pub fn run() {
             db_backup_now,
             overlay_drag,
             overlay_reset_position,
-            overlay_mic
+            overlay_mic,
+            refresh_apps,
+            everyday_plan,
+            set_everyday_controls
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

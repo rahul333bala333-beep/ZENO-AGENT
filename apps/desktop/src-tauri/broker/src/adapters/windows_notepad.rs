@@ -201,9 +201,7 @@ impl NotepadAdapter for WinNotepad {
             return Err(AdapterError::Cancelled);
         }
         // Fixed system path; never a PATH lookup or a shell string.
-        std::process::Command::new(system_notepad())
-            .spawn()
-            .map_err(|e| AdapterError::Other(format!("could not start Notepad: {e}")))?;
+        super::spawn::spawn_detached(&system_notepad(), &[]).map_err(|e| AdapterError::Other(format!("could not start Notepad: {e}")))?;
 
         let mut new_top: Option<HWND> = None;
         while Instant::now() < deadline {

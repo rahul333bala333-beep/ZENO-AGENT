@@ -162,7 +162,7 @@ export interface JobRow {
 }
 
 export interface Catalog {
-  apps: { id: string; name: string; installed: boolean; browser: boolean }[];
+  apps: { id: string; name: string; installed: boolean; browser: boolean; discovered?: boolean; sensitive?: boolean }[];
   connectors: string[];
 }
 

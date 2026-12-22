@@ -314,9 +314,10 @@ fn desktop_tools() -> Vec<ToolSpec> {
     let e = |name: &'static str, values: Vec<&'static str>| ArgSpec { name, kind: ArgKind::Enum { values }, required: true };
     let app = || Scope::App(SCOPE_ARG.into());
     let tgt = || Scope::App(SCOPE_TARGET.into());
-    let apps = vec!["notepad", "calculator", "explorer", "vscode", "antigravity", "edge", "chrome", "paint"];
     vec![
-        t("app.open", vec![e("app", apps.clone()), a("arg", 1024, false)], TargetResolver::CreatesTarget, Risk::ActWithinGrant, app(), vec![LaunchesProcess, CreatesWindow],
+        // Any catalog app (built-in or discovered on this PC); the broker
+        // checks the id against the catalog and the app grant.
+        t("app.open", vec![a("app", 64, true), a("arg", 1024, false)], TargetResolver::CreatesTarget, Risk::ActWithinGrant, app(), vec![LaunchesProcess, CreatesWindow],
           "win32: a new top-level window of the approved app appears (or a browser window comes forward with a changed title) and is the foreground window", None),
         t("app.focus", vec![], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![],
           "win32: GetForegroundWindow equals the target window after the switch", None),
@@ -364,7 +365,7 @@ fn desktop_tools() -> Vec<ToolSpec> {
           "filesystem: new name exists with the same size, old name is gone; collisions are refused", Some("rename back if unchanged since")),
         t("web.open", vec![a("site", 253, true), a("url", 2048, true), e("app", vec!["edge", "chrome"])], TargetResolver::CreatesTarget, Risk::ActWithinGrant, Scope::Site(SCOPE_ARG.into()), vec![OpensWebPage, LaunchesProcess],
           "win32: an approved browser window comes forward with a changed title; the address itself is not read", None),
-        t("project.open", vec![a("project", 64, true), a("folder", 260, true), e("app", vec!["vscode", "antigravity", "explorer"])], TargetResolver::CreatesTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![LaunchesProcess, CreatesWindow],
+        t("project.open", vec![a("project", 64, true), a("folder", 260, true), a("app", 64, true)], TargetResolver::CreatesTarget, Risk::ActWithinGrant, Scope::Folder(SCOPE_ARG.into()), vec![LaunchesProcess, CreatesWindow],
           "win32: a new editor window appears whose title names the project folder", None),
         t("ui.number", vec![], TargetResolver::WindowRef, Risk::ActWithinGrant, tgt(), vec![ReadsScreen],
           "uia: enabled, on-screen interactive controls of the approved window with their runtime ids and bounds; numbers expire when the layout changes", None),

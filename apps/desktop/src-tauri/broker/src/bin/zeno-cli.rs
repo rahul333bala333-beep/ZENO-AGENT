@@ -76,6 +76,8 @@ fn make_broker(a: &Args) -> Arc<Broker> {
     let (np, win) = adapters::platform_adapters();
     let cfg = BrokerConfig { db_path: a.db.clone().map(Into::into) };
     let b = Broker::new_with_desktop(cfg, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink).expect("broker");
+    // Apps on this PC's Start menu (so discovered apps can be granted/run).
+    b.refresh_apps();
     for g in &a.grants {
         b.set_grant("app", g, true).expect("grant");
     }
@@ -95,6 +97,24 @@ fn main() {
     let a = parse_args();
     let source = if a.voice { Source::Voice } else { Source::Typed };
     match a.cmd.as_str() {
+        // Start-menu apps on this PC as ZENO sees them, with the Everyday plan.
+        "apps" => {
+            let b = make_broker(&a);
+            let t0 = Instant::now();
+            let n = b.refresh_apps();
+            let ms = t0.elapsed().as_millis();
+            let cat = b.app_catalog();
+            let plan = b.everyday_plan();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "discovered": n, "refresh_ms": ms, "catalog_size": cat.len(),
+                    "everyday_apps": plan.apps.len(), "sensitive_skipped": plan.sensitive_skipped, "folders": plan.folders,
+                    "catalog": cat,
+                }))
+                .unwrap()
+            );
+        }
         "parse" => {
             let t = a.text.clone().unwrap_or_else(|| usage());
             let i = zeno_broker::parser::parse(&t, source);
@@ -366,7 +386,7 @@ fn probe(what: &str) {
     }
     if all || what == "apps" {
         for app in adapters::desktop::catalog() {
-            let installed = (app.exe)().iter().any(|p| p.is_file());
+            let installed = app.shell_id().is_some() || app.exe_paths().iter().any(|p| p.is_file());
             let wins: Vec<String> = d.windows_of(&app).into_iter().map(|w| w.title).collect();
             println!("app {:<12} installed={installed} windows={wins:?}", app.id);
         }

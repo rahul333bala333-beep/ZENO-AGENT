@@ -109,7 +109,25 @@ fn matches(h: HWND, m: Matcher) -> bool {
         Matcher::Exe(name) => file_name_lower(&exe_of(uia::window_pid(h))) == name,
         Matcher::Class(c) => uia::class_name(h) == c,
         Matcher::ClassTitle(c, t) => uia::class_name(h) == c && uia::window_title(h).contains(t),
+        Matcher::Title(t) => title_names(&uia::window_title(h), t),
     }
+}
+
+/// The title names the app as a whole word ("Spotify Premium", "Chat - WhatsApp").
+pub fn title_names(title: &str, name: &str) -> bool {
+    let t = title.to_lowercase();
+    let mut from = 0;
+    while let Some(i) = t[from..].find(name) {
+        let s = from + i;
+        let e = s + name.len();
+        let before = t[..s].chars().next_back().map(|c| !c.is_alphanumeric()).unwrap_or(true);
+        let after = t[e..].chars().next().map(|c| !c.is_alphanumeric()).unwrap_or(true);
+        if before && after {
+            return true;
+        }
+        from = e;
+    }
+    false
 }
 
 /// Which catalog app (if any) owns a window.
@@ -447,23 +465,31 @@ impl DesktopAdapter for WinDesktop {
     }
 
     fn launch(&self, app: &AppSpec, arg: Option<&str>, cancel: &CancelToken, timeout_ms: u64) -> Result<WinInfo, AdapterError> {
-        let exe = (app.exe)()
-            .into_iter()
-            .find(|p| p.is_file())
-            .ok_or_else(|| AdapterError::Other(format!("{} is not installed in its usual location", app.name)))?;
+        // Start-menu apps (Store apps, shortcuts) start through the shell's
+        // Apps folder: no command line, no arguments.
+        let shell = app.shell_id();
+        let exe = match shell {
+            Some(_) => explorer_exe(),
+            None => app
+                .exe_paths()
+                .into_iter()
+                .find(|p| p.is_file())
+                .ok_or_else(|| AdapterError::Other(format!("{} is not installed in its usual location", app.name)))?,
+        };
+        if shell.is_some() && arg.is_some() {
+            return Err(AdapterError::Other(format!("{} can't be opened with a file or address", app.name)));
+        }
         let before: HashSet<isize> = self.windows_of(app).iter().map(|w| w.identity.top_hwnd).collect();
+        let all_before: HashSet<isize> = uia::top_level_windows().into_iter().map(uia::hwnd_val).collect();
         let fg_before = uia::foreground();
         let title_before = uia::window_title(fg_before);
         if cancel.is_cancelled() {
             return Err(AdapterError::Cancelled);
         }
-        let mut cmd = std::process::Command::new(&exe);
-        if let Some(a) = arg {
-            cmd.arg(a);
-        }
-        // The app gets no handles of ZENO's (its logs never mix with ZENO's pipes).
-        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        cmd.spawn().map_err(|e| AdapterError::Other(format!("could not start {}: {e}", app.name)))?;
+        // The app gets no handles of ZENO's (no inherited pipes or files).
+        let shell_arg = shell.map(|id| format!("shell:AppsFolder\\{id}"));
+        let args: Vec<&str> = shell_arg.as_deref().or(arg).into_iter().collect();
+        super::spawn::spawn_detached(&exe, &args).map_err(|e| AdapterError::Other(format!("could not start {}: {e}", app.name)))?;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
             if cancel.is_cancelled() {
@@ -483,6 +509,18 @@ impl DesktopAdapter for WinDesktop {
             }
             if fresh.len() > 1 {
                 return Err(AdapterError::Other(format!("more than one new {} window appeared; not guessing", app.name)));
+            }
+            // A Start-menu app whose title doesn't name it: accept the one new
+            // window that took the foreground (not ZENO's, not one from before).
+            if shell.is_some() && fresh.is_empty() {
+                let fg = uia::foreground();
+                let v = uia::hwnd_val(fg);
+                if !fg.0.is_null() && !all_before.contains(&v) && uia::is_visible(fg) && !zeno_pids(std::process::id()).contains(&uia::window_pid(fg)) {
+                    std::thread::sleep(Duration::from_millis(300));
+                    if uia::is_window(fg) {
+                        return Ok(info_of(fg, app.id));
+                    }
+                }
             }
             // Browsers open a URL as a tab in an existing window: accept the
             // existing window only if it came forward with a changed title.
@@ -889,6 +927,9 @@ impl DesktopAdapter for WinDesktop {
     fn session(&self, op: SessionOp) -> Result<String, AdapterError> {
         super::win_devices::session(op)
     }
+    fn discover_apps(&self) -> Vec<Discovered> {
+        discover_start_apps()
+    }
     fn open_uri(&self, uri: &str) -> Result<(), AdapterError> {
         use windows::Win32::UI::Shell::ShellExecuteW;
         // Only ms-settings: pages from the allow-list reach this point.
@@ -1033,3 +1074,90 @@ fn read_clipboard() -> Result<crate::clip::Clip, AdapterError> {
 // Silence an unused-import warning on builds where BOOL isn't otherwise used.
 #[allow(dead_code)]
 fn _unused(_: BOOL) {}
+
+
+// ------------------------------------------------------------------ discovery
+
+fn explorer_exe() -> PathBuf {
+    std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows")).join("explorer.exe")
+}
+
+/// "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\charmap.exe" -> C:\\Windows\\System32\\charmap.exe
+pub fn resolve_known_folder_path(app_id: &str) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+    let rest = app_id.strip_prefix('{')?;
+    let (guid, tail) = rest.split_once("}\\")?;
+    let hex: String = guid.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    if hex.len() != 32 {
+        return None;
+    }
+    let g = windows::core::GUID::from_u128(u128::from_str_radix(&hex, 16).ok()?);
+    unsafe {
+        let p = SHGetKnownFolderPath(&g, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let base = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const core::ffi::c_void));
+        Some(PathBuf::from(base?).join(tail))
+    }
+}
+
+/// Every Start-menu app (Get-StartApps): desktop programs with their
+/// resolved .exe where Windows gives a path, Store apps by app ID.
+pub fn discover_start_apps() -> Vec<Discovered> {
+    use std::os::windows::process::CommandExt;
+    let ps = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows")).join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    let out = std::process::Command::new(ps)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output();
+    let Ok(out) = out else { return vec![] };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let v: serde_json::Value = serde_json::from_str(text.trim().trim_start_matches('\u{feff}')).unwrap_or(serde_json::Value::Null);
+    let rows: Vec<serde_json::Value> = match v {
+        serde_json::Value::Array(a) => a,
+        o @ serde_json::Value::Object(_) => vec![o],
+        _ => vec![],
+    };
+    rows.into_iter()
+        .filter_map(|r| {
+            let name = r.get("Name")?.as_str()?.trim().to_string();
+            let app_id = r.get("AppID")?.as_str()?.trim().to_string();
+            let path = if app_id.starts_with('{') {
+                resolve_known_folder_path(&app_id)
+            } else if app_id.len() > 3 && app_id.as_bytes().get(1) == Some(&b':') && app_id.contains('\\') {
+                Some(PathBuf::from(&app_id))
+            } else {
+                None
+            };
+            let exe = path.filter(|p| p.extension().map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false) && p.is_file()).map(|p| p.to_string_lossy().to_string());
+            Some(Discovered { name, app_id, exe })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn title_must_name_the_app_as_a_word() {
+        assert!(title_names("Spotify Premium", "spotify"));
+        assert!(title_names("Chat - WhatsApp", "whatsapp"));
+        assert!(!title_names("Gmail - Inbox", "mail"));
+        assert!(!title_names("spotifyx", "spotify"));
+    }
+
+    #[test]
+    fn known_folder_app_ids_resolve() {
+        let p = resolve_known_folder_path("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\charmap.exe").unwrap();
+        assert!(p.to_string_lossy().to_lowercase().ends_with("system32\\charmap.exe"), "{p:?}");
+        assert!(resolve_known_folder_path("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App").is_none());
+    }
+}

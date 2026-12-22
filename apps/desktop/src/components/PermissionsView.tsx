@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Catalog, Grant } from "@zeno/contracts";
 import { Trash2 } from "lucide-react";
 import { Badge, Button, Card, SectionTitle, Switch } from "@/components/ui/primitives";
-import { zeno } from "@/lib/zeno";
+import { zeno, type EverydayReport } from "@/lib/zeno";
 
 const APP_NOTES: Record<string, string> = {
   notepad: "New notes, typing with exact read-back, dictation, window arrangement.",
@@ -34,11 +34,26 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
   const [folder, setFolder] = useState("");
   const [site, setSite] = useState("");
 
+  const [everyday, setEveryday] = useState<EverydayReport | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const load = () => zeno.grants().then(setGrants).catch((e) => setError(String(e)));
+  const loadCatalog = () => zeno.catalog().then(setCatalog).catch((e) => setError(String(e)));
   useEffect(() => {
     load();
-    zeno.catalog().then(setCatalog).catch((e) => setError(String(e)));
+    loadCatalog();
+    zeno.everydayPlan().then(setEveryday).catch(() => {});
   }, []);
+  const setPreset = async (on: boolean) => {
+    setError(null);
+    try {
+      setEveryday(await zeno.setEverydayControls(on));
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const apps = (catalog?.apps ?? []).filter((a) => showAll || !a.discovered || has("app", a.id));
 
   const has = (kind: string, id: string) => grants.some((g) => g.scope_kind === kind && g.scope_value === id);
   const toggle = async (kind: string, value: string, v: boolean) => {
@@ -62,14 +77,47 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
           {error}
         </p>
       )}
-      <h3 className="mb-2 font-semibold">Apps</h3>
+      <Card className="mb-8 p-4">
+        <div className="flex items-center gap-4">
+          <div className="flex-1">
+            <div className="font-semibold">Everyday PC Controls</div>
+            <p className="text-sm text-muted">
+              One switch for routine use: {everyday ? `${everyday.apps.length} everyday apps on this PC` : "everyday apps"}, sound, media, display, devices, system
+              status, reading approved windows, and your Desktop, Documents, Downloads, Pictures, Music and Videos. Moving, deleting, running code, sending,
+              settings and power still ask you to review each time; passwords and payments are always yours. The clipboard and websites stay manual.
+            </p>
+            {everyday && everyday.sensitive_skipped.length > 0 && (
+              <p className="mt-1 text-xs text-muted">Left out as sensitive (allow them one by one below if you want): {everyday.sensitive_skipped.length} apps.</p>
+            )}
+          </div>
+          <Switch label="Everyday PC Controls" checked={!!everyday?.enabled} onCheckedChange={(v) => void setPreset(v)} />
+        </div>
+      </Card>
+
+      <div className="mb-2 flex items-center gap-3">
+        <h3 className="font-semibold">Apps</h3>
+        <button className="text-xs text-muted underline" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? "Show allowed and built-in only" : `Show all ${catalog?.apps.length ?? 0} apps on this PC`}
+        </button>
+        <button
+          className="text-xs text-muted underline"
+          onClick={() =>
+            void zeno
+              .refreshApps()
+              .then(() => loadCatalog())
+              .catch((e) => setError(String(e)))
+          }
+        >
+          Look for new apps
+        </button>
+      </div>
       <ul className="mb-8 grid grid-cols-2 gap-2">
-        {(catalog?.apps ?? []).map((a) => (
+        {apps.map((a) => (
           <li key={a.id}>
             <Card className="flex h-full items-center gap-4 p-4">
               <div className="flex-1">
                 <div className="font-semibold">{a.name}</div>
-                <div className="text-sm text-muted">{APP_NOTES[a.id] ?? ""}</div>
+                <div className="text-sm text-muted">{APP_NOTES[a.id] ?? (a.sensitive ? "Sensitive: never part of Everyday PC Controls" : a.discovered ? "Found on this PC" : "")}</div>
               </div>
               {!a.installed && <Badge tone="warn">Not installed</Badge>}
               <Switch label={`Allow ZENO to use ${a.name}`} checked={has("app", a.id)} disabled={!a.installed && !has("app", a.id)} onCheckedChange={(v) => toggle("app", a.id, v)} />

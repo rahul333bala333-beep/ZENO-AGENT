@@ -17,6 +17,8 @@ pub mod win_system;
 #[cfg(windows)]
 pub mod windows_desktop;
 #[cfg(windows)]
+pub mod spawn;
+#[cfg(windows)]
 pub mod windows_notepad;
 #[cfg(windows)]
 pub mod windows_window;
@@ -183,9 +185,8 @@ pub fn platform_adapters() -> (std::sync::Arc<dyn NotepadAdapter>, std::sync::Ar
     }
 }
 
-#[cfg(not(windows))]
-struct Unsupported;
-#[cfg(not(windows))]
+/// Refuses everything (non-Windows builds and tests).
+pub struct Unsupported;
 impl NotepadAdapter for Unsupported {
     fn open_new_document(&self, _: &CancelToken, _: u64) -> Result<Identity, AdapterError> {
         Err(AdapterError::Unsupported)
@@ -203,7 +204,6 @@ impl NotepadAdapter for Unsupported {
         Err(AdapterError::Unsupported)
     }
 }
-#[cfg(not(windows))]
 impl WindowAdapter for Unsupported {
     fn is_alive(&self, _: &Identity) -> bool {
         false

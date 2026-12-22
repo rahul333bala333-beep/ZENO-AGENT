@@ -244,6 +244,8 @@ impl Broker {
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
+            // Apps found on this PC's Start menu last time (instant, cached).
+            b.load_discovered_apps();
             if let Some(from) = &open_report.restored_from {
                 b.record_notice(
                     "database",
