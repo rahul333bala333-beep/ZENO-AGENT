@@ -1,7 +1,9 @@
 // Compact floating assistant (SOP p. 13): app name, current step, Pause and
 // Stop, in a small always-on-top window that never takes focus. It mirrors
 // the main window's state; it can't approve reviews (only open ZENO).
-import { Pause, Play, Square, ShieldAlert } from "lucide-react";
+// Drag it by its body (a native move loop: it never takes focus); the place
+// is remembered per display.
+import { Mic, MicOff, Pause, Play, Square, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import emblem from "@/assets/brand/zeno-emblem.png";
 import { onOverlayState, zeno, type OverlayState } from "@/lib/zeno";
@@ -26,9 +28,18 @@ export function Overlay() {
   }, []);
 
   return (
-    <div className="flex h-full select-none items-center gap-3 border border-line-strong bg-bg px-3 text-text" data-tauri-drag-region>
-      <img src={emblem} alt="ZENO" className="brand-raster h-8 w-8" draggable={false} data-tauri-drag-region />
-      <div className="min-w-0 flex-1" data-tauri-drag-region>
+    <div
+      className="flex h-full cursor-grab select-none items-center gap-3 border border-line-strong bg-bg px-3 text-text active:cursor-grabbing"
+      onMouseDown={(e) => {
+        // Buttons keep their clicks; the rest of the panel moves it.
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        e.preventDefault();
+        void zeno.overlayDrag().catch(() => {});
+      }}
+      title="Drag to move"
+    >
+      <img src={emblem} alt="ZENO" className="brand-raster h-8 w-8" draggable={false} />
+      <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-sm font-semibold" aria-live="polite">
           <span className={cn("h-2 w-2 rounded-full", DOT[s?.robot ?? "idle"])} aria-hidden />
           {s?.label ?? "Idle"}
@@ -42,6 +53,15 @@ export function Overlay() {
           <div className="mt-0.5 truncate text-xs text-muted">{s?.step ?? (s?.listening ? "Listening…" : "Ready")}</div>
         )}
       </div>
+      <button
+        aria-label={s?.listening ? "Stop listening" : "Listen"}
+        title={s?.listening ? "Stop listening" : "Listen"}
+        aria-pressed={!!s?.listening}
+        className={cn("grid h-9 w-9 place-items-center rounded-full border border-line-strong hover:bg-surface-2", s?.listening && "border-gold bg-gold/15")}
+        onClick={() => void zeno.overlayMic()}
+      >
+        {s?.listening ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+      </button>
       {s?.busy && (
         <button
           aria-label={s.paused ? "Resume" : "Pause"}

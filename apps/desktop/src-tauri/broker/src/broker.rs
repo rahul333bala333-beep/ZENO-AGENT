@@ -486,7 +486,7 @@ impl Broker {
             "overlay_position",
         ];
         // Structured values (aliases, vocabulary) may be longer than a word.
-        let max = if matches!(key, "project_aliases" | "vocabulary" | "contacts" | "everyday_exclusions") { 8000 } else { 200 };
+        let max = if matches!(key, "project_aliases" | "vocabulary" | "contacts" | "everyday_exclusions") { 8000 } else if key == "overlay_position" { 2000 } else { 200 };
         if !ALLOWED.contains(&key) || value.len() > max {
             return Err("unknown or invalid preference".into());
         }

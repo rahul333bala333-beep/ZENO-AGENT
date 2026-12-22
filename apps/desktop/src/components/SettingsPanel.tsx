@@ -16,7 +16,7 @@ export interface Prefs {
   end_of_speech_ms: string;
   vocabulary: string;
   voice_name: string;
-  overlay: "on" | "off";
+  overlay: "on" | "off" | "always";
   project_aliases: string;
   browser: string;
   search_site: string;
@@ -522,12 +522,25 @@ export function SettingsPanel({ prefs, onChange, onClose, onSetup }: { prefs: Pr
           <p className="mt-1 text-xs text-muted">The browser and the search site must also be allowed in Permissions.</p>
         </fieldset>
 
-        <div className="mb-5 flex items-center justify-between">
-          <span className="text-sm font-semibold">
-            Compact overlay
-            <span className="block text-xs font-normal text-muted">Small always-on-top panel while ZENO works in another app.</span>
-          </span>
-          <Switch label="Compact overlay" checked={prefs.overlay === "on"} onCheckedChange={(v) => set("overlay", v ? "on" : "off")} />
+        <div className="mb-5">
+          <label className="flex items-center justify-between text-sm font-semibold">
+            <span>
+              Floating assistant
+              <span className="block text-xs font-normal text-muted">Small always-on-top panel with mic, Pause and Stop. Drag it anywhere; its place is remembered per display.</span>
+            </span>
+            <select
+              className="rounded-lg border border-line-strong bg-surface px-2 py-1 text-sm font-normal"
+              value={prefs.overlay}
+              onChange={(e) => set("overlay", e.target.value as Prefs["overlay"])}
+            >
+              <option value="off">Off</option>
+              <option value="on">While ZENO works</option>
+              <option value="always">Always (when ZENO is in the background)</option>
+            </select>
+          </label>
+          <button className="mt-1 text-xs text-muted underline" onClick={() => void zeno.overlayResetPosition().catch(() => {})}>
+            Reset its position
+          </button>
         </div>
 
         <div className="mb-5 flex items-center justify-between">

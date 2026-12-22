@@ -382,6 +382,23 @@ fn overlay_visible(app: AppHandle, show: bool) {
     overlay::set_visible(&app, show);
 }
 
+/// Drag the overlay (blocks until the mouse is released); its place is saved per display.
+#[tauri::command]
+fn overlay_drag(app: AppHandle) -> Option<(String, i32, i32)> {
+    overlay::drag(&app)
+}
+
+#[tauri::command]
+fn overlay_reset_position(app: AppHandle) {
+    overlay::reset_position(&app);
+}
+
+/// The overlay's mic button: the main window owns the microphone.
+#[tauri::command]
+fn overlay_mic(app: AppHandle) {
+    let _ = app.emit_to("main", "zeno://overlay-mic", ());
+}
+
 #[tauri::command]
 fn end_dictation(state: State<'_, AppState>) -> Outcome {
     state.broker.end_dictation()
@@ -982,7 +999,10 @@ pub fn run() {
             restart_assistant,
             set_autostart,
             db_health,
-            db_backup_now
+            db_backup_now,
+            overlay_drag,
+            overlay_reset_position,
+            overlay_mic
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

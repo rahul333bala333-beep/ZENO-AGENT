@@ -191,6 +191,9 @@ export const zeno = {
   setAiKey: (provider: string, key: string) => call<void>("set_ai_key", { provider, key }),
   deleteAiKey: (provider: string) => call<boolean>("delete_ai_key", { provider }),
   dbHealth: () => call<DbHealth>("db_health"),
+  overlayDrag: () => call<[string, number, number] | null>("overlay_drag"),
+  overlayResetPosition: () => call<void>("overlay_reset_position"),
+  overlayMic: () => call<void>("overlay_mic"),
   dbBackupNow: () => call<DbBackup>("db_backup_now"),
 };
 
@@ -235,6 +238,12 @@ export async function onNavigate(cb: (view: string) => void): Promise<() => void
   if (!inTauri) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<string>("zeno://navigate", (e) => cb(e.payload));
+}
+
+export async function onOverlayMic(cb: () => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("zeno://overlay-mic", () => cb());
 }
 
 export async function windowAction(a: "minimize" | "maximize" | "close") {

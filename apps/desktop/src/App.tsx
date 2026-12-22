@@ -9,7 +9,7 @@ import { PermissionsView } from "@/components/PermissionsView";
 import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsPanel";
 import { FirstRun } from "@/components/FirstRun";
 import { initialState, isBusy, reduce, robotState, statusLabel } from "@/lib/store";
-import { inTauri, onBrokerEvent, onHeard, onNavigate, onSpeechStatus, zeno } from "@/lib/zeno";
+import { inTauri, onBrokerEvent, onHeard, onNavigate, onOverlayMic, onSpeechStatus, zeno } from "@/lib/zeno";
 import { quiet, speak, spokenForm } from "@/lib/speech";
 import { useMic } from "@/hooks/useMic";
 import { useVoiceLoop } from "@/hooks/useVoiceLoop";
@@ -113,6 +113,7 @@ export default function App() {
       onSpeechStatus(() => refreshStatus()),
       onHeard((h) => voiceRef.current.onHeard(h.text)),
       onNavigate((v) => setView(v as View)),
+      onOverlayMic(() => void voiceRef.current.toggle()),
     ];
     return () => {
       unsubs.forEach((p) => p.then((f) => f()));
@@ -148,7 +149,8 @@ export default function App() {
   }, []);
   const busy = isBusy(ui);
   const listening = ui.mic === "listening" || ui.mic === "armed";
-  const overlayWanted = inTauri && prefs.overlay === "on" && !mainFocused && (busy || !!ui.review || listening || ui.speaking);
+  // "always": a floating assistant whenever the main window isn't in front.
+  const overlayWanted = inTauri && !mainFocused && (prefs.overlay === "always" || (prefs.overlay === "on" && (busy || !!ui.review || listening || ui.speaking)));
   useEffect(() => {
     void zeno.overlay(overlayWanted).catch(() => {});
   }, [overlayWanted]);
