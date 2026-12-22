@@ -599,13 +599,11 @@ export function SettingsPanel({ prefs, onChange, onClose, onSetup }: { prefs: Pr
         </fieldset>
 
         <div className="mb-5">
-          <label className="flex items-center justify-between text-sm font-semibold">
-            <span>
-              Floating assistant
-              <span className="block text-xs font-normal text-muted">Small always-on-top panel with mic, Pause and Stop. Drag it anywhere; its place is remembered per display.</span>
-            </span>
+          <label className="block text-sm font-semibold">
+            Floating assistant
+            <span className="block text-xs font-normal text-muted">Small always-on-top panel with mic, Pause and Stop. Drag it anywhere; its place is remembered per display.</span>
             <select
-              className="rounded-lg border border-line-strong bg-surface px-2 py-1 text-sm font-normal"
+              className="mt-1 w-full rounded-lg border border-line-strong bg-surface px-2 py-1 text-sm font-normal"
               value={prefs.overlay}
               onChange={(e) => set("overlay", e.target.value as Prefs["overlay"])}
             >

@@ -718,7 +718,12 @@ fn not_an_app(name: &str, app_id: &str) -> bool {
     let n = name.to_lowercase();
     let id = app_id.to_lowercase();
     const WORDS: &[&str] = &["uninstall", "readme", "read me", "documentation", "release notes", "license", "website", "help", "manual", "what's new", "setup", "installer", "repair", "sdk"];
-    WORDS.iter().any(|w| n.contains(w)) || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf", ".lnk"].iter().any(|e| id.ends_with(e)) || n.trim().is_empty()
+    // Web links on the Start menu ("… on the Web") open a site, not an app.
+    WORDS.iter().any(|w| n.contains(w))
+        || [".url", ".chm", ".txt", ".pdf", ".html", ".htm", ".rtf", ".lnk"].iter().any(|e| id.ends_with(e))
+        || id.starts_with("http://")
+        || id.starts_with("https://")
+        || n.trim().is_empty()
 }
 
 /// Admin consoles, security and remote-access tools, password managers and
@@ -885,6 +890,7 @@ mod tests {
             d("GeForce Experience", "{6D80}\\NVIDIA GeForce Experience.exe", Some("C:\\Program Files\\NVIDIA Corporation\\NVIDIA GeForce Experience\\NVIDIA GeForce Experience.exe")),
             d("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", None),
             d("Spotify", "duplicate", None),
+            d("Razer Cortex on the Web", "https://www.razer.com/cortex", None),
         ];
         let specs = specs_from(&items);
         let ids: Vec<&str> = specs.iter().map(|s| s.id).collect();
