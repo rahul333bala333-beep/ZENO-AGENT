@@ -490,6 +490,16 @@ pub trait DesktopAdapter: Send + Sync {
     fn discover_apps(&self) -> Vec<Discovered> {
         vec![]
     }
+    /// Catalog apps with visible windows: (app id, name, window count),
+    /// in Z order (front first). Unknown apps are not listed.
+    fn running_apps(&self) -> Vec<(String, String, usize)> {
+        vec![]
+    }
+    /// Ask the window to close the normal way (WM_CLOSE: the app asks about
+    /// unsaved work itself). Never terminates the process.
+    fn close_window(&self, _id: &Identity, _timeout_ms: u64) -> Result<CloseOutcome, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
     /// Hand a message to the default mail app as a draft (mailto:). Never sends.
     fn open_mailto(&self, _uri: &str) -> Result<(), AdapterError> {
         Err(AdapterError::Unsupported)
@@ -502,6 +512,15 @@ pub trait DesktopAdapter: Send + Sync {
     fn hung_windows(&self) -> Vec<(String, String)> {
         vec![]
     }
+}
+
+/// What happened after asking a window to close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum CloseOutcome {
+    Closed,
+    /// The app showed a dialog (save / discard): the user decides.
+    AskingToSave,
+    StillOpen,
 }
 
 /// Titles that mark unsaved changes: Notepad/Office "*name", VS Code "● name".

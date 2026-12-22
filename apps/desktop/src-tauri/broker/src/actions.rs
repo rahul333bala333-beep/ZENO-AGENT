@@ -110,6 +110,22 @@ pub enum Action {
     DraftMessage { to: String, body: String },
     /// "Send this draft to Arun": shown for review; ZENO never sends by itself.
     SendDraft { to: String },
+    /// "Put this in the top-left corner", "center Notepad", "left third".
+    /// `pos`: top_left, top_right, bottom_left, bottom_right, center,
+    /// left_third, middle_third, right_third, top_half, bottom_half.
+    Place { target: Target, pos: String },
+    /// "Make this window bigger / smaller": percent change around its center.
+    Resize { target: Target, pct: i32 },
+    /// "Put Notepad and Calculator side by side", "tile my windows".
+    /// Empty `targets` = the visible windows of allowed apps (up to 4).
+    /// `layout`: side_by_side, stacked, grid.
+    Arrange { targets: Vec<Target>, layout: String },
+    /// "Make this full screen" (F11 where the app has it, else maximize).
+    FullScreen { target: Target },
+    /// "Close Calculator": the app's own close, which asks about unsaved work.
+    CloseApp { target: Target },
+    /// "What apps are open?"
+    RunningApps,
 }
 
 impl Action {
@@ -194,6 +210,15 @@ impl Action {
             WatchDownload => "Watch a download until it finishes".into(),
             DraftMessage { to, .. } => format!("Draft a message to {to}"),
             SendDraft { to } => format!("Send the draft to {to} (review)"),
+            Place { target, pos } => format!("Place {} at the {}", tgt(target), pos.replace('_', " ")),
+            Resize { target, pct } => format!("Make {} {} by {}%", tgt(target), if *pct > 0 { "bigger" } else { "smaller" }, pct.abs()),
+            Arrange { targets, layout } => {
+                let names: Vec<String> = targets.iter().map(tgt).collect();
+                format!("Arrange {} {}", if names.is_empty() { "the open windows".to_string() } else { names.join(" and ") }, layout.replace('_', " "))
+            }
+            FullScreen { target } => format!("Make {} full screen", tgt(target)),
+            CloseApp { target } => format!("Close {}", tgt(target)),
+            RunningApps => "List the open apps".into(),
             Remind { .. } => "Create a reminder".into(),
             ListReminders => "List reminders".into(),
             CancelReminders { .. } => "Cancel reminders".into(),
@@ -341,6 +366,13 @@ rx!(ORGANIZE, r"^(?:show\s+me\s+how\s+(?:you\s+)?(?:would|will|can)\s+|preview\s
 rx!(WATCH_DOWNLOAD, r"^(?:tell\s+me|let\s+me\s+know|notify\s+me|ping\s+me)\s+when\s+(?:this|the|my)\s+download\s+(?:finishes|is\s+done|completes|is\s+finished|is\s+complete)$");
 rx!(DRAFT_MSG, r"(?s)^(?:draft|write|compose)\s+(?:a\s+|an\s+)?(?:message|email|mail|reply|note)\s+to\s+(?P<to>[\p{L} .'-]{2,40}?)\s+(?:saying|that\s+says|:)\s+(?P<body>.+)$");
 rx!(SEND_DRAFT, r"^send\s+(?:this|the|my)\s+(?:draft|message|email|mail|reply)\s+to\s+(?P<to>[\p{L} .'-]{2,40})$");
+rx!(PLACE, r"^(?:put|move|snap|place|send)\s+(?P<tgt>.+?)\s+(?:in|to|on|into|at)\s+(?:the\s+)?(?P<pos>top[\s-]?left|top[\s-]?right|bottom[\s-]?left|bottom[\s-]?right|left\s+third|middle\s+third|cent(?:er|re)\s+third|right\s+third|top\s+half|bottom\s+half|top|bottom|cent(?:er|re)|middle)(?:\s+(?:corner|quarter|of\s+the\s+screen|part|side))?$");
+rx!(CENTER, r"^cent(?:er|re)\s+(?P<tgt>.+?)(?:\s+window)?(?:\s+on\s+(?:the\s+)?screen)?$");
+rx!(RESIZE, r"^(?:make|resize)\s+(?P<tgt>.+?)\s+(?:a\s+(?P<bit>(?:little|bit|lot)(?:\s+bit)?)\s+)?(?P<how>bigger|larger|smaller|wider|narrower|taller|shorter)$");
+rx!(SIDE_BY_SIDE, r"^(?:put|place|arrange|show|set|keep|open)\s+(?:the\s+|my\s+)?(?P<a>[\p{L}\p{M} .]{2,40}?)\s+(?:and|&)\s+(?:the\s+|my\s+)?(?P<b>[\p{L}\p{M} .]{2,40}?)\s+(?P<how>side\s+by\s+side|next\s+to\s+each\s+other|one\s+above\s+the\s+other|stacked|top\s+and\s+bottom)$");
+rx!(TILE, r"^(?:tile|arrange|organi[sz]e|split)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?(?:open\s+)?windows(?:\s+(?:in\s+a\s+)?grid)?$|^(?:windows|window)\s+(?:ellam\s+)?arrange\s+pannu$");
+rx!(FULLSCREEN, r"^(?:make|put|turn|set)\s+(?P<tgt>.+?)\s+(?:to\s+|in\s+|into\s+)?full[\s-]?screen(?:\s+mode)?$|^full[\s-]?screen\s+(?P<tgt2>.+?)$|^(?P<tgt3>.+?)\s+full[\s-]?screen(?:\s+(?:pannu|podu))$");
+rx!(CLOSE_APP, r"^(?:close|quit|exit)\s+(?:the\s+|my\s+)?(?P<tgt>[\p{L}\p{M} .]{2,40}?)(?:\s+app|\s+window)?$|^(?P<tgt2>[\p{L}\p{M} .]{2,40}?)(?:-?a|-?ah|-?ai)?\s+(?:close\s+pannu|moodu|மூடு)$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -433,6 +465,7 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["what's the brightness", "what is the brightness", "what's my brightness", "screen brightness", "current brightness"], BrightnessStatus),
         (&["why is my pc slow", "why is my computer slow", "why is the pc slow", "why is my laptop slow", "what's slowing down my pc", "what is slowing my computer", "my pc is slow", "pc slow-a irukku", "en pc slow", "computer slow-a irukku"], SystemStatus { deep: true }),
         (&["system status", "how is my pc", "how's my pc doing", "pc status", "show system status", "check my system", "cpu usage", "memory usage", "ram usage", "gpu usage", "disk space", "how much disk space do i have", "how much free space", "battery level", "how much battery"], SystemStatus { deep: false }),
+        (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
         (&["read the text i just copied", "read what i copied", "read what i just copied", "read my clipboard", "read the clipboard", "what's in my clipboard", "what is in my clipboard", "what's on my clipboard", "what's on the clipboard", "what did i copy", "what did i just copy", "clipboard-la enna irukku", "clipboard la enna irukku", "copy pannadhu enna"], ReadClipboard),
@@ -568,6 +601,63 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
             return None;
         }
         return Some(SaveRoutine { name, steps });
+    }
+    if let Some(c) = SIDE_BY_SIDE.captures(n) {
+        if let (Some(a), Some(b)) = (target_of(&c["a"]), target_of(&c["b"])) {
+            let how = &c["how"];
+            let layout = if how.contains("above") || how.contains("stack") || how.contains("top") { "stacked" } else { "side_by_side" };
+            return Some(Arrange { targets: vec![a, b], layout: layout.into() });
+        }
+    }
+    if TILE.is_match(n) {
+        return Some(Arrange { targets: vec![], layout: "grid".into() });
+    }
+    if let Some(c) = PLACE.captures(n) {
+        if let Some(t) = target_of(&c["tgt"]) {
+            let p = c["pos"].replace(['-', ' '], "_").replace("centre", "center").replace("middle", "center");
+            let pos = match p.as_str() {
+                "topleft" => "top_left".to_string(),
+                "topright" => "top_right".into(),
+                "bottomleft" => "bottom_left".into(),
+                "bottomright" => "bottom_right".into(),
+                "top" => "top_half".into(),
+                "bottom" => "bottom_half".into(),
+                "center_third" => "middle_third".into(),
+                other => other.to_string(),
+            };
+            return Some(Place { target: t, pos });
+        }
+    }
+    if let Some(c) = CENTER.captures(n) {
+        if let Some(t) = target_of(&c["tgt"]) {
+            return Some(Place { target: t, pos: "center".into() });
+        }
+    }
+    if let Some(c) = RESIZE.captures(n) {
+        if let Some(t) = target_of(&c["tgt"]) {
+            let step = match c.name("bit").map(|m| m.as_str()) {
+                Some(b) if b.contains("lot") => 40,
+                Some(_) => 10,
+                None => 20,
+            };
+            let grow = matches!(&c["how"], "bigger" | "larger" | "wider" | "taller");
+            return Some(Resize { target: t, pct: if grow { step } else { -step } });
+        }
+    }
+    if let Some(c) = FULLSCREEN.captures(n) {
+        let t = c.name("tgt").or(c.name("tgt2")).or(c.name("tgt3")).map(|m| m.as_str()).unwrap_or("this");
+        if let Some(t) = target_of(t) {
+            return Some(FullScreen { target: t });
+        }
+    }
+    if let Some(c) = CLOSE_APP.captures(n) {
+        let t = c.name("tgt").or(c.name("tgt2")).map(|m| m.as_str()).unwrap_or("");
+        // "close the grid / numbers / tab" are other commands.
+        if !matches!(t, "grid" | "numbers" | "tab" | "this tab" | "the tab" | "reminder" | "it all") {
+            if let Some(t) = target_of(t) {
+                return Some(CloseApp { target: t });
+            }
+        }
     }
     if let Some(c) = SNAP.captures(n).or_else(|| TA_SNAP.captures(n)) {
         if let Some(t) = target_of(&c["tgt"]) {
@@ -775,7 +865,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -970,5 +1060,27 @@ mod tests {
         assert!(parse_steps("open calculator and format the hard drive").is_none());
         assert!(parse_steps("open cmd").is_none());
         assert!(parse_steps("open powershell and run something").is_none());
+    }
+
+    #[test]
+    fn layout_commands() {
+        assert_eq!(p("put this in the top left corner"), vec![Place { target: Target::This, pos: "top_left".into() }]);
+        assert_eq!(p("move notepad to the bottom-right quarter"), vec![Place { target: Target::App("notepad".into()), pos: "bottom_right".into() }]);
+        assert_eq!(p("center calculator"), vec![Place { target: Target::App("calculator".into()), pos: "center".into() }]);
+        assert_eq!(p("put it in the left third"), vec![Place { target: Target::It, pos: "left_third".into() }]);
+        assert_eq!(p("make this window bigger"), vec![Resize { target: Target::This, pct: 20 }]);
+        assert_eq!(p("make it a little smaller"), vec![Resize { target: Target::It, pct: -10 }]);
+        assert_eq!(
+            p("put notepad and calculator side by side"),
+            vec![Arrange { targets: vec![Target::App("notepad".into()), Target::App("calculator".into())], layout: "side_by_side".into() }]
+        );
+        assert_eq!(p("arrange notepad and calculator one above the other")[0], Arrange { targets: vec![Target::App("notepad".into()), Target::App("calculator".into())], layout: "stacked".into() });
+        assert_eq!(p("tile my windows"), vec![Arrange { targets: vec![], layout: "grid".into() }]);
+        assert_eq!(p("make this full screen"), vec![FullScreen { target: Target::This }]);
+        assert_eq!(p("close calculator"), vec![CloseApp { target: Target::App("calculator".into()) }]);
+        assert_eq!(p("calculator close pannu"), vec![CloseApp { target: Target::App("calculator".into()) }]);
+        assert_eq!(p("what apps are open"), vec![RunningApps]);
+        // Not window closes.
+        assert!(!matches!(parse_steps("close the grid").as_deref(), Some([CloseApp { .. }])));
     }
 }

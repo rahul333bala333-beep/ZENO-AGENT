@@ -18,6 +18,7 @@ const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
 const VK_F5: u16 = 0x74;
+const VK_F11: u16 = 0x7A;
 const VK_OEM_PLUS: u16 = 0xBB;
 const VK_OEM_MINUS: u16 = 0xBD;
 
@@ -41,6 +42,7 @@ pub fn allowed() -> Vec<(Vec<&'static str>, Chord)> {
         (vec!["control a", "ctrl a", "select all"], c("Ctrl+A", true, false, false, letter('a'))),
         (vec!["control z", "ctrl z"], c("Ctrl+Z", true, false, false, letter('z'))),
         (vec!["f5", "f 5", "refresh", "reload"], c("F5", false, false, false, VK_F5)),
+        (vec!["f11", "f 11", "exit full screen", "leave full screen"], c("F11", false, false, false, VK_F11)),
         (vec!["alt left", "go back", "back"], c("Alt+Left", false, true, false, VK_LEFT)),
         (vec!["alt right", "go forward", "forward"], c("Alt+Right", false, true, false, VK_RIGHT)),
         (vec!["page down"], c("Page Down", false, false, false, VK_NEXT)),

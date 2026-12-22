@@ -16,7 +16,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -929,6 +929,45 @@ impl DesktopAdapter for WinDesktop {
     }
     fn discover_apps(&self) -> Vec<Discovered> {
         discover_start_apps()
+    }
+    fn running_apps(&self) -> Vec<(String, String, usize)> {
+        let zp = zeno_pids(std::process::id());
+        let mut out: Vec<(String, String, usize)> = Vec::new();
+        for h in uia::top_level_windows().into_iter().filter(|h| uia::is_visible(*h)) {
+            let c = candidate(h, &zp);
+            if !(winselect::eligible(&c) || c.minimized) {
+                continue;
+            }
+            if let Some(a) = app_of_window(h) {
+                match out.iter_mut().find(|(id, _, _)| id == a.id) {
+                    Some(e) => e.2 += 1,
+                    None => out.push((a.id.to_string(), a.name.to_string(), 1)),
+                }
+            }
+        }
+        out
+    }
+    fn close_window(&self, id: &Identity, timeout_ms: u64) -> Result<CloseOutcome, AdapterError> {
+        if !alive(id) {
+            return Err(AdapterError::Stale);
+        }
+        let h = hwnd(id);
+        unsafe {
+            PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(|e| AdapterError::Other(e.to_string()))?;
+        }
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(120));
+            if !alive(id) || !uia::is_visible(h) && !unsafe { IsIconic(h).as_bool() } {
+                return Ok(CloseOutcome::Closed);
+            }
+            // A modal save/discard dialog disables the owner or pops up over it.
+            let popup = unsafe { GetWindow(h, GW_ENABLEDPOPUP) }.ok().filter(|p| !p.0.is_null() && *p != h);
+            if popup.is_some() || !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h).as_bool() } {
+                return Ok(CloseOutcome::AskingToSave);
+            }
+        }
+        Ok(CloseOutcome::StillOpen)
     }
     fn open_uri(&self, uri: &str) -> Result<(), AdapterError> {
         use windows::Win32::UI::Shell::ShellExecuteW;

@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod assist;
+mod layout;
 mod model;
 pub(crate) mod more;
 mod talk;
@@ -117,6 +118,7 @@ fn needs_lease(a: &Action) -> bool {
         a,
         OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
             | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. } | OpenBeside { .. }
+            | Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. }
     )
 }
 
@@ -1258,6 +1260,7 @@ impl Broker {
             SystemStatus { deep } => self.system_status(ctx, ord, *deep),
             FindFiles { query, ext, period, folder } => self.find_files(ctx, ord, query.as_deref(), ext, period.as_deref(), folder.as_deref()),
             OpenBeside { .. } | OrganizePreview { .. } | WatchDownload | DraftMessage { .. } | SendDraft { .. } => self.exec_more(ctx, ord, a, sess),
+            Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. } | RunningApps => self.exec_layout(ctx, ord, a, sess),
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
                 let kw = kw.trim_end_matches('s');
@@ -2025,6 +2028,10 @@ fn tool_of(a: &Action) -> &'static str {
         WatchDownload => "watch.download",
         DraftMessage { .. } => "message.draft",
         SendDraft { .. } => "message.send",
+        Place { .. } | Resize { .. } | Arrange { .. } => "window.arrange",
+        FullScreen { .. } => "input.keys",
+        CloseApp { .. } => "window.close",
+        RunningApps => "apps.running",
         SetPowerPlan { .. } => "power.plan",
         Session { op: crate::adapters::desktop::SessionOp::CancelShutdown } => "session.cancel",
         Session { .. } => "session.power",
