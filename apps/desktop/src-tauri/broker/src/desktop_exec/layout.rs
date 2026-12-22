@@ -261,6 +261,8 @@ impl Broker {
             return Done::refuse("I only close apps you've allowed.");
         }
         let title = self.desktop.window(&id).map(|w| w.title).unwrap_or_default();
+        // ZENO's own close is not a crash for a watcher of this app.
+        self.end_app_watch(&app_name(&id.app));
         let unsaved = desktop::title_suggests_unsaved(&title);
         let dd = self.desktop.clone();
         let name = app_name(&id.app);

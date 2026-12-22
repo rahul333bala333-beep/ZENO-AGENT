@@ -34,6 +34,7 @@ pub mod proactive;
 pub mod reasoning;
 pub mod registry;
 pub mod reminders;
+pub mod schedules;
 pub mod store;
 pub mod targets;
 pub mod task;

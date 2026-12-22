@@ -1493,3 +1493,81 @@ fn voice_tests_v3_all_scenarios_in_three_languages() {
     }
     assert!(fails.is_empty(), "{} of 90 failed", fails.len());
 }
+
+#[test]
+fn schedules_are_reviewed_run_when_due_report_missed_runs_and_stop() {
+    let r = rig(&[("app", "notepad")]);
+    r.b.save_routine_from_editor("Work mode", &["open notepad".into()]).unwrap();
+    // A schedule is a standing rule: it needs the trusted review.
+    let h = answer_review(&r, true);
+    let o = r.b.handle("run work mode every weekday at 9 am", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(o.reply.contains("every weekday at 09:00"), "{}", o.reply);
+    let (_, details) = reviews_seen(&r).pop().unwrap();
+    assert!(details.iter().any(|d| d.contains("missed")), "{details:?}");
+    assert_eq!(r.b.schedules().len(), 1);
+    // Asking again doesn't duplicate it.
+    let o = r.b.handle("run work mode every weekday at 9 am", Source::Voice);
+    assert!(o.reply.contains("already scheduled"), "{}", o.reply);
+
+    // Due now: it runs once (the next run moves on before it starts).
+    let just = zeno_broker::ids::rfc3339(zeno_broker::ids::now() - time::Duration::seconds(5));
+    assert!(r.b.set_schedule_next_run("work mode", &just));
+    r.b.schedule_tick();
+    r.b.schedule_tick();
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(5) && !r.b.notifications(20).iter().any(|n| n.title == "Scheduled: work mode") {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(r.d.called("launch notepad"), 1, "ran exactly once");
+    let row = &r.b.schedules()[0];
+    assert_eq!(row.last_result.as_deref(), Some("started"));
+    assert!(row.next_run.as_deref().map(|n| n > just.as_str()).unwrap_or(false), "next run moved on");
+
+    // Late (PC asleep): reported as missed, never run late.
+    let late = zeno_broker::ids::rfc3339(zeno_broker::ids::now() - time::Duration::hours(2));
+    r.b.set_schedule_next_run("work mode", &late);
+    r.b.schedule_tick();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(r.d.called("launch notepad"), 1, "a missed run is not run late");
+    assert!(r.b.notifications(20).iter().any(|n| n.title == "Scheduled routine missed"));
+
+    let o = r.b.handle("what's scheduled", Source::Voice);
+    assert!(o.reply.contains("work mode") && o.reply.contains("last missed"), "{}", o.reply);
+    let o = r.b.handle("stop the work mode schedule", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(r.b.schedules().is_empty());
+}
+
+#[test]
+fn two_watchers_run_at_once_and_each_reports_once() {
+    let (r, dir) = folder_rig();
+    std::fs::create_dir(dir.path().join("docs")).unwrap();
+    let c = win(10, 500, "calculator", "Calculator");
+    r.d.add(c, true);
+    r.b.set_grant("app", "calculator", true).unwrap();
+    let o = r.b.handle("tell me when a pdf lands in docs", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    let o = r.b.handle("tell me if calculator crashes", Source::Voice);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    // A non-matching file and a partial download are ignored.
+    std::fs::write(dir.path().join("docs").join("song.mp3"), b"x").unwrap();
+    std::fs::write(dir.path().join("docs").join("big.pdf.crdownload"), b"x").unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    std::fs::write(dir.path().join("docs").join("invoice.pdf"), b"%PDF-1.4").unwrap();
+    // Calculator goes away without ZENO closing it.
+    r.d.windows.lock().clear();
+    let t0 = Instant::now();
+    let titles = || r.b.notifications(20).iter().map(|n| n.title.clone()).collect::<Vec<_>>();
+    while t0.elapsed() < Duration::from_secs(5) && !(titles().contains(&"New file".to_string()) && titles().contains(&"App closed".to_string())) {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let t = titles();
+    assert_eq!(t.iter().filter(|x| *x == "New file").count(), 1, "{t:?}");
+    assert_eq!(t.iter().filter(|x| *x == "App closed").count(), 1, "{t:?}");
+    assert!(r.b.notifications(20).iter().any(|n| n.body.contains("invoice.pdf")));
+    let o = r.b.handle("stop watching", Source::Voice);
+    assert!(o.reply.contains("not watching") || o.label == Some("Verified"), "{}", o.reply);
+}
+

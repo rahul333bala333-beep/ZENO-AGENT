@@ -37,9 +37,26 @@ const MIGRATIONS: &[Migration] = &[
         up: include_str!("../migrations/0004_routine_versions.up.sql"),
         down: include_str!("../migrations/0004_routine_versions.down.sql"),
     },
+    Migration {
+        version: 5,
+        up: include_str!("../migrations/0005_schedules.up.sql"),
+        down: include_str!("../migrations/0005_schedules.down.sql"),
+    },
 ];
 
-pub const LATEST_SCHEMA: i64 = 4;
+pub const LATEST_SCHEMA: i64 = 5;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScheduleRow {
+    pub id: String,
+    pub routine: String,
+    pub rule_json: String,
+    pub next_run: Option<String>,
+    pub last_run: Option<String>,
+    pub last_result: Option<String>,
+    pub active: bool,
+    pub created_at: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RoutineVersionRow {
@@ -935,6 +952,49 @@ impl Store {
         Ok(rows)
     }
 
+    // ---------- schedules ----------
+
+    pub fn insert_schedule(&self, id: &str, routine: &str, rule_json: &str, next_run: Option<&str>) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO schedules(id, routine, rule_json, next_run, active, created_at) VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+            params![id, routine, rule_json, next_run, ids::now_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_schedules(&self) -> Result<Vec<ScheduleRow>, StoreError> {
+        let mut st = self.conn.prepare("SELECT id, routine, rule_json, next_run, last_run, last_result, active, created_at FROM schedules ORDER BY created_at")?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(ScheduleRow { id: r.get(0)?, routine: r.get(1)?, rule_json: r.get(2)?, next_run: r.get(3)?, last_run: r.get(4)?, last_result: r.get(5)?, active: r.get::<_, i64>(6)? == 1, created_at: r.get(7)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Record a run (or a miss) and the next time, atomically; returns false
+    /// if another tick already moved this schedule on (no double runs).
+    pub fn advance_schedule(&self, id: &str, expected_next: &str, ran_at: &str, result: &str, next: Option<&str>) -> Result<bool, StoreError> {
+        let n = self.conn.execute(
+            "UPDATE schedules SET last_run=?1, last_result=?2, next_run=?3, active=CASE WHEN ?3 IS NULL THEN 0 ELSE active END WHERE id=?4 AND next_run=?5 AND active=1",
+            params![ran_at, result, next, id, expected_next],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn set_schedule_next(&self, id: &str, next: Option<&str>) -> Result<(), StoreError> {
+        self.conn.execute("UPDATE schedules SET next_run=?1 WHERE id=?2", params![next, id])?;
+        Ok(())
+    }
+
+    pub fn set_schedule_active(&self, id: &str, active: bool) -> Result<bool, StoreError> {
+        Ok(self.conn.execute("UPDATE schedules SET active=?1 WHERE id=?2", params![active as i64, id])? == 1)
+    }
+
+    pub fn delete_schedule(&self, id: &str) -> Result<bool, StoreError> {
+        Ok(self.conn.execute("DELETE FROM schedules WHERE id=?1", params![id])? == 1)
+    }
+
     // ---------- restart policy / retention ----------
 
     /// Run at startup: close expired grants, mark in-flight tasks interrupted
@@ -1379,6 +1439,18 @@ mod tests {
         assert!(s.delete_routine("work mode").unwrap());
         s.migrate_down(1).unwrap();
         assert_eq!(s.schema_version().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_schedule_advances_once_per_due_time() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_schedule("s1", "work mode", "{}", Some("2026-12-23T03:30:00Z")).unwrap();
+        assert!(s.advance_schedule("s1", "2026-12-23T03:30:00Z", "x", "ran", Some("2026-12-24T03:30:00Z")).unwrap());
+        assert!(!s.advance_schedule("s1", "2026-12-23T03:30:00Z", "x", "ran", Some("2026-12-24T03:30:00Z")).unwrap(), "a second tick for the same time does nothing");
+        assert!(s.advance_schedule("s1", "2026-12-24T03:30:00Z", "y", "missed", None).unwrap());
+        let r = &s.list_schedules().unwrap()[0];
+        assert!(!r.active, "no next run: the schedule ends");
+        assert_eq!(r.last_result.as_deref(), Some("missed"));
     }
 
     #[test]

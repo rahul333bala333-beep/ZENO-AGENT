@@ -31,6 +31,8 @@ mod assist;
 mod filesx;
 mod layout;
 mod model;
+mod sched;
+mod watch;
 pub(crate) mod more;
 mod talk;
 
@@ -1274,6 +1276,8 @@ impl Broker {
             | CreateFile { .. } | OrganizeApply { .. } | FindDuplicates { .. } | FolderSizes { .. } | Compress { .. } | ExtractArchive { .. } | BackupFolder { .. } => {
                 self.exec_files_ext(ctx, ord, a)
             }
+            ScheduleRoutine { .. } | ListSchedules | StopSchedule { .. } => self.exec_schedule(ctx, ord, a),
+            WatchFolder { .. } | WatchApp { .. } | StopWatching { .. } => self.exec_watch(ctx, ord, a),
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
                 let kw = kw.trim_end_matches('s');
@@ -2070,6 +2074,12 @@ fn tool_of(a: &Action) -> &'static str {
         Compress { .. } => "files.compress",
         ExtractArchive { .. } => "files.extract",
         BackupFolder { .. } => "files.backup",
+        ScheduleRoutine { .. } => "schedule.create",
+        ListSchedules => "schedule.list",
+        StopSchedule { .. } => "schedule.cancel",
+        WatchFolder { .. } => "watch.folder",
+        WatchApp { .. } => "watch.app",
+        StopWatching { .. } => "job.stop",
         SetPowerPlan { .. } => "power.plan",
         Session { op: crate::adapters::desktop::SessionOp::CancelShutdown } => "session.cancel",
         Session { .. } => "session.power",

@@ -156,6 +156,18 @@ fn main() {
                 if t.is_empty() || t.starts_with('#') {
                     continue;
                 }
+                // Harness: "!wait 3" lets background watchers/schedules run;
+                // "!notices" prints the newest notifications.
+                if let Some(n) = t.strip_prefix("!wait ") {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(n.trim().parse().unwrap_or(1.0)));
+                    continue;
+                }
+                if t == "!notices" {
+                    for n in b.notifications(5) {
+                        println!("NOTICE {}: {}", n.title, n.body);
+                    }
+                    continue;
+                }
                 let o = b.handle(t, source);
                 println!(">>> {t}\n<<< [{}] {} (ack {} ms, total {} ms)", o.label.unwrap_or("-"), o.reply, o.ack_ms.unwrap_or(0), o.duration_ms);
                 std::thread::sleep(std::time::Duration::from_millis(400));

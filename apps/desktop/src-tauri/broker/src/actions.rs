@@ -170,6 +170,18 @@ pub enum Action {
     ExtractArchive { index: usize },
     /// "Back up my Documents to Backups" (reviewed copy into a dated folder).
     BackupFolder { folder: String, dest: String },
+    /// "Run work mode every weekday at nine" (reviewed: a standing rule).
+    ScheduleRoutine { name: String, when: String },
+    /// "What's scheduled?"
+    ListSchedules,
+    /// "Stop the work mode schedule" (None = all).
+    StopSchedule { name: Option<String> },
+    /// "Tell me when a PDF lands in Downloads" (`kind` "file" = any).
+    WatchFolder { folder: String, kind: String },
+    /// "Tell me if Chrome freezes or crashes".
+    WatchApp { app: String },
+    /// "Stop watching Downloads" (None = every watcher).
+    StopWatching { what: Option<String> },
 }
 
 impl Action {
@@ -281,6 +293,12 @@ impl Action {
             Compress { indexes, .. } => format!("Zip {}", if indexes.is_empty() { "the results".to_string() } else { format!("{} result(s)", indexes.len()) }),
             ExtractArchive { index } => format!("Extract result {index} (review)"),
             BackupFolder { folder, dest } => format!("Back up {folder} to {dest} (review)"),
+            ScheduleRoutine { name, when } => format!("Schedule \"{name}\" {when} (review)"),
+            ListSchedules => "List the schedules".into(),
+            WatchFolder { folder, kind } => format!("Watch {folder} for a new {kind}"),
+            WatchApp { app } => format!("Watch {} for freezes or crashes", app_name(app)),
+            StopWatching { what } => format!("Stop watching {}", what.as_deref().unwrap_or("everything")),
+            StopSchedule { name } => format!("Stop {}", name.as_ref().map(|n| format!("the \"{n}\" schedule")).unwrap_or_else(|| "all schedules".into())),
             Remind { .. } => "Create a reminder".into(),
             ListReminders => "List reminders".into(),
             CancelReminders { .. } => "Cancel reminders".into(),
@@ -450,6 +468,13 @@ rx!(SIZES, r"^(?:what(?:'s|\s+is)\s+(?:taking|using|eating)\s+(?:up\s+)?(?:the\s
 rx!(COMPRESS, r#"^(?:zip|compress)\s+(?:up\s+)?(?:results?\s+|files?\s+|number\s+)?(?P<n>[\w ,-]+?|them|those|all|these|the\s+results)(?:\s+(?:into|as|to|in)\s+(?:a\s+zip\s+(?:file\s+)?(?:called|named)\s+)?["']?(?P<name>[^"'/\\:*?<>|]+?)["']?)?$"#);
 rx!(EXTRACT_ZIP, r"^(?:extract|unzip|unpack|open\s+up)\s+(?:result\s+|file\s+|number\s+|archive\s+)?(?P<n>[\w-]+?)$");
 rx!(BACKUP, r"^back\s*up\s+(?:my\s+|the\s+)?(?P<src>[\w .-]+?)(?:\s+folder)?\s+(?:to|into|in|on)\s+(?:my\s+|the\s+)?(?P<dst>[\w .-]+?)(?:\s+folder)?$");
+rx!(SCHEDULE1, r#"^(?:run|start|do|play|open)\s+(?:the\s+|my\s+)?["']?(?P<name>[\w .'-]{2,40}?)["']?(?:\s+routine)?\s+(?P<when>(?:every|each|daily|everyday|on\s+weekdays|on\s+weekends|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b.+)$"#);
+rx!(SCHEDULE2, r#"^(?P<when>(?:every|each|daily|everyday|on\s+weekdays|on\s+weekends)\b.+?)\s*,?\s+(?:run|start|do)\s+(?:the\s+|my\s+)?["']?(?P<name>[\w .'-]{2,40}?)["']?(?:\s+routine)?$"#);
+rx!(SCHEDULE3, r#"^schedule\s+(?:the\s+|my\s+)?["']?(?P<name>[\w .'-]{2,40}?)["']?(?:\s+routine)?\s+(?:for\s+|to\s+run\s+)?(?P<when>(?:every|each|daily|everyday|on\s+)\b.+)$"#);
+rx!(STOP_SCHEDULE, r#"^(?:stop|cancel|delete|remove|turn\s+off|clear)\s+(?:all\s+)?(?:the\s+|my\s+)?(?:["']?(?P<name>[\w .'-]{2,40}?)["']?\s+)?(?:routine\s+)?schedules?$"#);
+rx!(WATCH_FOLDER, r"^(?:tell\s+me|let\s+me\s+know|notify\s+me|alert\s+me|ping\s+me)\s+(?:when|if|once)\s+(?:a|an|any|the)?\s*(?:new\s+)?(?P<what>files?|pdfs?|photos?|images?|pictures?|screenshots?|videos?|documents?|zips?|archives?|songs?|downloads?)\s+(?:appears?|arrives?|comes?(?:\s+in)?|lands?|shows?\s+up|is\s+added|gets?\s+added|is\s+saved|gets?\s+saved|are\s+added)\s+(?:in|into|to)\s+(?:my\s+|the\s+)?(?P<folder>[\w .-]+?)(?:\s+folder)?$");
+rx!(WATCH_APP, r"^(?:tell\s+me|let\s+me\s+know|notify\s+me|alert\s+me|warn\s+me|watch)\s+(?:if|when|whether)?\s*(?:the\s+|my\s+)?(?P<app>[\p{L}\p{M} .]{2,40}?)\s+(?:crashes|freezes|stops\s+responding|hangs|closes|quits|is\s+not\s+responding|goes\s+unresponsive|for\s+crashes|for\s+freezes)(?:\s+or\s+(?:crashes|freezes|closes|hangs|stops\s+responding))?$");
+rx!(STOP_WATCH, r"^(?:stop|cancel|quit)\s+watching(?:\s+(?:the\s+|my\s+)?(?P<what>[\w .-]+?))?$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -591,6 +616,7 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
+        (&["list schedules", "show schedules", "show my schedules", "what's scheduled", "what is scheduled", "what schedules do i have", "my schedules", "schedules list"], ListSchedules),
         (&["read the text i just copied", "read what i copied", "read what i just copied", "read my clipboard", "read the clipboard", "what's in my clipboard", "what is in my clipboard", "what's on my clipboard", "what's on the clipboard", "what did i copy", "what did i just copy", "clipboard-la enna irukku", "clipboard la enna irukku", "copy pannadhu enna"], ReadClipboard),
         (&["list displays", "list my displays", "list monitors", "list my monitors", "what displays do i have", "which displays do i have", "how many monitors do i have", "how many displays do i have", "show monitor names", "show display names", "what monitors do i have"], ListDisplays),
         (&["show numbers", "show the numbers", "show me numbers", "number the buttons", "number everything", "number the controls", "label the buttons", "numbers kaattu", "numbers kaattunga", "number podu"], ShowNumbers),
@@ -1071,6 +1097,27 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
             return Some(TypeText { text });
         }
     }
+    if let Some(c) = WATCH_FOLDER.captures(n) {
+        let w = c["what"].trim_end_matches('s').to_string();
+        let kind = if w == "download" { "file".to_string() } else { w };
+        return Some(WatchFolder { folder: c["folder"].trim().to_string(), kind });
+    }
+    if let Some(c) = WATCH_APP.captures(n) {
+        if let Some(a) = crate::adapters::desktop::resolve_app(&c["app"]) {
+            return Some(WatchApp { app: a.id.into() });
+        }
+    }
+    if let Some(c) = STOP_WATCH.captures(n) {
+        return Some(StopWatching { what: c.name("what").map(|m| m.as_str().trim().to_string()).filter(|w| !matches!(w.as_str(), "everything" | "all" | "it")) });
+    }
+    if let Some(c) = SCHEDULE1.captures(n).or_else(|| SCHEDULE2.captures(n)).or_else(|| SCHEDULE3.captures(n)) {
+        let name = c["name"].trim().to_string();
+        let when = c["when"].trim().to_string();
+        return Some(ScheduleRoutine { name, when });
+    }
+    if let Some(c) = STOP_SCHEDULE.captures(n) {
+        return Some(StopSchedule { name: c.name("name").map(|m| m.as_str().trim().to_string()).filter(|n| !matches!(n.as_str(), "the" | "my" | "all")) });
+    }
     if let Some(c) = RUN_ROUTINE.captures(n) {
         return Some(RunRoutine { name: c["name"].trim().to_string() });
     }
@@ -1087,7 +1134,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -1339,5 +1386,29 @@ mod tests {
         assert_eq!(p("zip them as photos"), vec![Compress { indexes: vec![], name: Some("photos".into()) }]);
         assert_eq!(p("unzip result 2"), vec![ExtractArchive { index: 2 }]);
         assert_eq!(p("back up my documents to backups"), vec![BackupFolder { folder: "documents".into(), dest: "backups".into() }]);
+    }
+
+    #[test]
+    fn schedule_commands() {
+        assert_eq!(p("run work mode every weekday at 9 am"), vec![ScheduleRoutine { name: "work mode".into(), when: "every weekday at 9 am".into() }]);
+        assert_eq!(p("every day at 6 pm, start the evening routine"), vec![ScheduleRoutine { name: "evening".into(), when: "every day at 6 pm".into() }]);
+        assert_eq!(p("schedule focus for every monday at 10:30"), vec![ScheduleRoutine { name: "focus".into(), when: "every monday at 10:30".into() }]);
+        assert_eq!(p("what's scheduled"), vec![ListSchedules]);
+        assert_eq!(p("stop the work mode schedule"), vec![StopSchedule { name: Some("work mode".into()) }]);
+        assert_eq!(p("cancel all schedules"), vec![StopSchedule { name: None }]);
+        // A plain routine run is unchanged.
+        assert_eq!(p("start work mode"), vec![RunRoutine { name: "work mode".into() }]);
+    }
+
+    #[test]
+    fn watcher_commands() {
+        assert_eq!(p("tell me when a pdf lands in downloads"), vec![WatchFolder { folder: "downloads".into(), kind: "pdf".into() }]);
+        assert_eq!(p("let me know when a new file appears in my documents folder"), vec![WatchFolder { folder: "documents".into(), kind: "file".into() }]);
+        assert_eq!(p("tell me if calculator crashes"), vec![WatchApp { app: "calculator".into() }]);
+        assert_eq!(p("warn me if notepad stops responding"), vec![WatchApp { app: "notepad".into() }]);
+        assert_eq!(p("stop watching downloads"), vec![StopWatching { what: Some("downloads".into()) }]);
+        assert_eq!(p("stop watching"), vec![StopWatching { what: None }]);
+        // The download watcher stays as it was.
+        assert_eq!(p("tell me when this download finishes"), vec![WatchDownload]);
     }
 }

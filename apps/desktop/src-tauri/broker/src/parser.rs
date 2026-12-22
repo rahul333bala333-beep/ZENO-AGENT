@@ -337,6 +337,13 @@ fn parse_exact(input: &str, source: Source) -> Intent {
     unknown(source, GENERIC_UNKNOWN)
 }
 
+/// A desktop intent for actions ZENO itself starts (schedules).
+pub fn desktop_intent(source: Source, actions: Vec<crate::actions::Action>) -> Intent {
+    let mut i = base(source, IntentKind::Desktop);
+    i.actions = Some(actions);
+    i
+}
+
 /// The "not understood" reply. Only this one lets [`parse`] try rewrites; a
 /// specific clarification ("What should I type in the new note?") stands.
 const GENERIC_UNKNOWN: &str =

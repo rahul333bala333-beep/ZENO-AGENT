@@ -280,6 +280,7 @@ impl Broker {
                 std::thread::sleep(Duration::from_secs(2));
                 let Some(b) = me.upgrade() else { return };
                 b.proactive_tick(&mut last_sample);
+                b.schedule_tick();
                 // Keep the main file current and a daily verified copy.
                 if last_ckpt.elapsed() >= Duration::from_secs(60) {
                     last_ckpt = Instant::now();
