@@ -25,6 +25,11 @@ export interface Prefs {
   memory_enabled: "on" | "off";
   ai_provider: string;
   ai_model: string;
+  calendar_file?: string;
+  meeting_alerts?: string;
+  email_host?: string;
+  email_port?: string;
+  email_user?: string;
   ai_endpoint: string;
   ai_cloud_consent: "ask" | "always";
   microphone: string;
@@ -66,6 +71,65 @@ interface AiStatus {
   providers: { id: string; name: string; cloud: boolean; default_model: string }[];
   keys: Record<string, boolean>;
   sidecar: boolean;
+}
+
+function Connectors({ prefs, set }: { prefs: Prefs; set: SetPref }) {
+  const [keys, setKeys] = useState<Record<string, boolean>>({});
+  const [cal, setCal] = useState("");
+  const [pass, setPass] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => zeno.aiStatus().then((s) => setKeys(s.keys)).catch(() => {});
+  useEffect(() => {
+    void load();
+  }, []);
+  const save = async (name: string, value: string, done: () => void) => {
+    try {
+      await zeno.setAiKey(name, value.trim());
+      done();
+      setMsg("Saved in Windows Credential Manager. ZENO never shows it again.");
+      await load();
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+  const input = "h-9 w-full rounded-lg border border-line-strong bg-bg px-2 text-xs";
+  return (
+    <fieldset className="mb-5 rounded-xl border border-line p-3">
+      <legend className="px-1 text-sm font-semibold">Connectors (optional, read-only)</legend>
+      <p className="mb-2 text-xs text-muted">
+        ZENO reads your calendar and email only after you connect them here and allow “calendar” / “email” in Permissions. It never changes your
+        calendar, never marks mail as read, and never sends: replies go to your mail app as drafts.
+      </p>
+      <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
+        Calendar {keys.calendar_ics ? <Badge tone="ok">Address saved</Badge> : prefs.calendar_file ? <Badge tone="ok">File chosen</Badge> : <Badge tone="warn">Not connected</Badge>}
+      </div>
+      <div className="mb-1 flex gap-2">
+        <input type="password" autoComplete="off" className={input} placeholder="Private iCal address (https://… or webcal://…)" value={cal} onChange={(e) => setCal(e.target.value)} aria-label="Calendar address" />
+        <Button size="sm" disabled={!cal.trim()} onClick={() => void save("calendar_ics", cal, () => setCal(""))}>
+          Save
+        </Button>
+      </div>
+      <input className={input + " mb-1"} placeholder="…or an .ics file in a granted folder (full path)" value={prefs.calendar_file ?? ""} onChange={(e) => void set("calendar_file", e.target.value.slice(0, 200))} aria-label="Calendar file" />
+      <label className="mb-3 flex items-center gap-2 text-xs">
+        <input type="checkbox" checked={prefs.meeting_alerts === "on"} onChange={(e) => void set("meeting_alerts", e.target.checked ? "on" : "off")} /> Tell me 10 minutes before each event
+      </label>
+      <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
+        Email (IMAP) {keys.email_imap && prefs.email_host ? <Badge tone="ok">Connected</Badge> : <Badge tone="warn">Not connected</Badge>}
+      </div>
+      <div className="mb-1 grid grid-cols-3 gap-2">
+        <input className={input + " col-span-2"} placeholder="IMAP server, e.g. imap.gmail.com" value={prefs.email_host ?? ""} onChange={(e) => void set("email_host", e.target.value.trim().slice(0, 120))} aria-label="IMAP server" />
+        <input className={input} placeholder="993" value={prefs.email_port ?? ""} onChange={(e) => void set("email_port", e.target.value.replace(/\D/g, "").slice(0, 5))} aria-label="IMAP port" />
+      </div>
+      <input className={input + " mb-1"} placeholder="Email address" value={prefs.email_user ?? ""} onChange={(e) => void set("email_user", e.target.value.trim().slice(0, 120))} aria-label="Email address" />
+      <div className="mb-1 flex gap-2">
+        <input type="password" autoComplete="off" className={input} placeholder="App password (not your main password)" value={pass} onChange={(e) => setPass(e.target.value)} aria-label="App password" />
+        <Button size="sm" disabled={!pass.trim()} onClick={() => void save("email_imap", pass, () => setPass(""))}>
+          Save
+        </Button>
+      </div>
+      {msg && <p className="mt-1 text-xs">{msg}</p>}
+    </fieldset>
+  );
 }
 
 function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
@@ -510,6 +574,7 @@ export function SettingsPanel({ prefs, onChange, onClose, onSetup }: { prefs: Pr
         <Projects value={prefs.project_aliases} onSave={(json) => set("project_aliases", json)} />
 
         <AiProvider prefs={prefs} set={set} />
+        <Connectors prefs={prefs} set={set} />
 
         <MemoryPanel prefs={prefs} onChange={onChange} />
 

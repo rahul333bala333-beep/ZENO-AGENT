@@ -1706,3 +1706,80 @@ fn the_users_example_dialogue_without_a_model() {
     assert_eq!(r.d.called("snapshot"), before, "explaining didn't measure again");
 }
 
+fn mock_imap() -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten().take(4) {
+            let mut w = s.try_clone().unwrap();
+            let mut r = BufReader::new(s);
+            w.write_all(b"* OK ready\r\n").unwrap();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let (tag, cmd) = line.trim_end().split_once(' ').unwrap();
+                let up = cmd.to_uppercase();
+                let hdr = "From: Arun <arun@x.test>\r\nSubject: Invoice due today\r\n\r\n";
+                let body = "Please send the invoice.";
+                let resp = if up.starts_with("UID SEARCH") {
+                    format!("* SEARCH 7\r\n{tag} OK\r\n")
+                } else if up.starts_with("UID FETCH") {
+                    format!("* 1 FETCH (UID 7 FLAGS () BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {{{}}}\r\n{hdr} BODY[TEXT]<0> {{{}}}\r\n{body})\r\n{tag} OK\r\n", hdr.len(), body.len())
+                } else if up.starts_with("LOGOUT") {
+                    w.write_all(format!("{tag} OK\r\n").as_bytes()).unwrap();
+                    break;
+                } else {
+                    format!("{tag} OK\r\n")
+                };
+                w.write_all(resp.as_bytes()).unwrap();
+            }
+        }
+    });
+    port
+}
+
+#[test]
+fn calendar_and_email_connectors_are_read_only_and_replies_are_reviewed_drafts() {
+    let (r, dir) = folder_rig();
+    // Calendar: an .ics file in a granted folder.
+    let now = zeno_broker::ids::now();
+    let soon = now + time::Duration::minutes(8);
+    let f = |t: time::OffsetDateTime| { let u = t.to_offset(time::UtcOffset::UTC); format!("{:04}{:02}{:02}T{:02}{:02}00Z", u.year(), u8::from(u.month()), u.day(), u.hour(), u.minute()) };
+    let ics = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x1\r\nDTSTART:{}\r\nDTEND:{}\r\nSUMMARY:Design review\r\nLOCATION:Room 4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f(soon), f(soon + time::Duration::minutes(30)));
+    let cal = dir.path().join("work.ics");
+    std::fs::write(&cal, ics).unwrap();
+    let o = r.b.handle("what's my next meeting", Source::Voice);
+    assert_ne!(o.label, Some("Verified"), "needs the calendar grant: {}", o.reply);
+    r.b.set_grant("connector", "calendar", true).unwrap();
+    r.b.set_preference("calendar_file", &cal.to_string_lossy()).unwrap();
+    let o = r.b.handle("what's my next meeting", Source::Voice);
+    assert!(o.reply.contains("Design review") && o.reply.contains("in "), "{}", o.reply);
+    // Meeting heads-up: opt-in, once.
+    r.b.set_preference("meeting_alerts", "on").unwrap();
+    r.b.meeting_tick();
+    r.b.meeting_tick();
+    assert_eq!(r.b.notifications(20).iter().filter(|n| n.title == "Soon: Design review").count(), 1);
+
+    // Email: mock IMAP server, app password from the secret store.
+    let port = mock_imap();
+    r.b.set_grant("connector", "email", true).unwrap();
+    r.b.set_preference("email_host", "127.0.0.1").unwrap();
+    r.b.set_preference("email_port", &port.to_string()).unwrap();
+    r.b.set_preference("email_user", "me@x.test").unwrap();
+    r.b.set_secrets(Some(Arc::new(|name: &str| (name == "email_imap").then(|| "app-pass".to_string()))));
+    let o = r.b.handle("check my email", Source::Voice);
+    assert!(o.reply.contains("Arun") && o.reply.contains("Invoice due today"), "{}", o.reply);
+    let o = r.b.handle("any important emails", Source::Voice);
+    assert!(o.reply.contains("Invoice"), "{}", o.reply);
+    // A reply is a reviewed draft for the mail app; never sent by ZENO.
+    let h = answer_review(&r, true);
+    let o = r.b.handle("reply to email 1 saying Sent it just now", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    let mailto = r.d.calls.lock().iter().find(|c| c.starts_with("mailto")).cloned().unwrap();
+    assert!(mailto.contains("arun%40x.test") && mailto.contains("subject=Re%3A%20Invoice"), "{mailto}");
+}
+

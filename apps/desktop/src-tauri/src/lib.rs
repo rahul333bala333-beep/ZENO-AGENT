@@ -696,7 +696,7 @@ fn set_autostart(window: tauri::Window, on: bool) -> Result<bool, String> {
 /// Which cloud providers have a key saved (never the key itself).
 #[tauri::command]
 fn ai_status(state: State<'_, AppState>) -> Value {
-    let keys: serde_json::Map<String, Value> = ["claude", "openai", "gemini"].iter().map(|p| (p.to_string(), Value::Bool(credentials::has(p)))).collect();
+    let keys: serde_json::Map<String, Value> = ["claude", "openai", "gemini", "email_imap", "calendar_ics"].iter().map(|p| (p.to_string(), Value::Bool(credentials::has(p)))).collect();
     json!({
         "providers": zeno_broker::reasoning::PROVIDERS.iter().map(|(id, name, cloud)| json!({"id": id, "name": name, "cloud": cloud, "default_model": zeno_broker::reasoning::default_model(id)})).collect::<Vec<_>>(),
         "keys": keys,
@@ -980,6 +980,9 @@ pub fn run() {
             let chat = zeno_broker::llm::chat_fn(Arc::new(|p: &str| credentials::load(p)));
             broker.set_planner(Some(zeno_broker::reasoning::planner_from_chat(chat.clone())));
             broker.set_chat(Some(chat));
+            // Connector secrets (calendar address, mail app password) live in
+            // Windows Credential Manager and are read per use.
+            broker.set_secrets(Some(Arc::new(|name: &str| credentials::load(name))));
 
             app.manage(AppState {
                 broker: broker.clone(),

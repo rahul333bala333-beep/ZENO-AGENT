@@ -152,6 +152,11 @@ pub struct Broker {
     pub(crate) last_render: Mutex<Option<(crate::desktop_exec::Render, String)>>,
     /// ZENO's automation browser worker, if available on this PC.
     pub(crate) browser_fn: Mutex<Option<crate::browser::BrowserFn>>,
+    /// Secret lookup (Windows Credential Manager) for connector passwords and feeds.
+    pub(crate) secrets: Mutex<Option<crate::llm::KeyFn>>,
+    pub(crate) calendar_cache: Mutex<Option<(Instant, String)>>,
+    pub(crate) mail_cache: Mutex<Vec<crate::email::Mail>>,
+    pub(crate) meeting_fired: Mutex<std::collections::HashSet<String>>,
     pub(crate) sink: EventSink,
     pub(crate) session_id: u32,
     pub(crate) automation_enabled: AtomicBool,
@@ -241,6 +246,10 @@ impl Broker {
             reply_lang: Mutex::new(crate::concepts::SpokenLang::English),
             last_render: Mutex::new(None),
             browser_fn: Mutex::new(None),
+            secrets: Mutex::new(None),
+            calendar_cache: Mutex::new(None),
+            mail_cache: Mutex::new(Vec::new()),
+            meeting_fired: Mutex::new(std::collections::HashSet::new()),
             sink,
             session_id,
             automation_enabled: AtomicBool::new(true),
@@ -293,11 +302,16 @@ impl Broker {
             let mut last_sample: Option<Instant> = None;
             let mut last_ckpt = Instant::now();
             let mut last_backup = Instant::now();
+            let mut last_meeting = Instant::now() - Duration::from_secs(55);
             loop {
                 std::thread::sleep(Duration::from_secs(2));
                 let Some(b) = me.upgrade() else { return };
                 b.proactive_tick(&mut last_sample);
                 b.schedule_tick();
+                if last_meeting.elapsed() >= Duration::from_secs(60) {
+                    last_meeting = Instant::now();
+                    b.meeting_tick();
+                }
                 // Keep the main file current and a daily verified copy.
                 if last_ckpt.elapsed() >= Duration::from_secs(60) {
                     last_ckpt = Instant::now();
@@ -397,7 +411,7 @@ impl Broker {
 
     /// Change a grant. Only called from the trusted Permissions UI.
     /// Known connector scopes (system-wide capabilities without a window).
-    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading", "clipboard", "devices", "power"];
+    pub const CONNECTORS: &'static [&'static str] = &["audio", "media", "display", "system", "screen_reading", "clipboard", "devices", "power", "calendar", "email"];
 
     /// Normalise a grant value: canonical folder path, bare host for sites,
     /// known connector or catalog app id. Unknown values fail closed.
@@ -507,6 +521,11 @@ impl Broker {
             "everyday_controls",
             "everyday_exclusions",
             "overlay_position",
+            "email_host",
+            "email_port",
+            "email_user",
+            "calendar_file",
+            "meeting_alerts",
         ];
         // Structured values (aliases, vocabulary) may be longer than a word.
         let max = if matches!(key, "project_aliases" | "vocabulary" | "contacts" | "everyday_exclusions") { 8000 } else if key == "overlay_position" { 2000 } else { 200 };

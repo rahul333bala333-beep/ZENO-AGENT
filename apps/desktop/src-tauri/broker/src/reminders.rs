@@ -131,6 +131,12 @@ pub fn parse(n: &str, raw: &str) -> Option<(Due, String)> {
     None
 }
 
+/// A time phrase on its own ("tomorrow at 10 am", "at 5 pm", "in 2 hours").
+pub fn parse_due(when: &str) -> Option<Due> {
+    let w = when.trim().trim_start_matches("today ").trim();
+    parse(&format!("remind me {w}"), &format!("remind me {w}")).map(|(d, _)| d)
+}
+
 /// The UTC due time for `due`, given now and the local offset.
 pub fn resolve(due: &Due, now_utc: OffsetDateTime, offset: UtcOffset) -> Option<OffsetDateTime> {
     match due {

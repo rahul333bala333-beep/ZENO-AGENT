@@ -29,7 +29,7 @@ pub fn build_errors(lines: &[String]) -> Vec<BuildError> {
     static PY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*File "(?P<file>[^"]+)", line (?P<line>\d+)"#).unwrap());
     static NPM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^npm (?:ERR!|error) (?P<msg>(?:Missing script|code|enoent|ERESOLVE|command failed).*)$").unwrap());
     let mut out: Vec<BuildError> = Vec::new();
-    let mut push = |e: BuildError, out: &mut Vec<BuildError>| {
+    let push = |e: BuildError, out: &mut Vec<BuildError>| {
         if !out.iter().any(|x| x.message == e.message && x.file == e.file && x.line == e.line) {
             out.push(e);
         }

@@ -31,7 +31,7 @@ fn valid_email(s: &str) -> bool {
     !user.is_empty() && host.contains('.') && s.len() <= 254 && s.chars().all(|c| c.is_ascii_alphanumeric() || "@._+-".contains(c))
 }
 
-fn pct(s: &str) -> String {
+pub(crate) fn pct(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()

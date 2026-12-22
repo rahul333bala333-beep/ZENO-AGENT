@@ -7,7 +7,7 @@ const PREFIX: &str = "ZENO/ai/";
 
 fn target(provider: &str) -> Result<String, String> {
     match provider {
-        "claude" | "openai" | "gemini" => Ok(format!("{PREFIX}{provider}")),
+        "claude" | "openai" | "gemini" | "email_imap" | "calendar_ics" => Ok(format!("{PREFIX}{provider}")),
         _ => Err("keys are only stored for Claude, OpenAI and Gemini".into()),
     }
 }

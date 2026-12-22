@@ -13,6 +13,7 @@
 pub mod actions;
 pub mod adapters;
 pub mod broker;
+pub mod calendar;
 pub mod browser;
 pub mod cancel;
 pub mod clip;
@@ -21,6 +22,7 @@ pub mod contracts;
 pub mod desktop_exec;
 pub mod devtools;
 pub mod dialogue;
+pub mod email;
 pub mod docs;
 pub mod everyday;
 pub mod files;

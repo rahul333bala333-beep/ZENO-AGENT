@@ -5237,12 +5237,14 @@ dependencies = [
 name = "zeno-broker"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "hex",
  "lopdf",
  "parking_lot",
  "rand 0.9.5",
  "regex",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5250,6 +5252,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "ureq",
+ "webpki-roots 0.26.11",
  "windows 0.61.3",
  "zip",
 ]

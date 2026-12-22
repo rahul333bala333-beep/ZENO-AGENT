@@ -222,6 +222,22 @@ pub enum Action {
     ReplaceText { find: String, with: String },
     /// "Open the context menu" (Shift+F10 in the window in front).
     ContextMenu,
+    /// "What's on my calendar today / tomorrow?"
+    CalendarDay { offset_days: i32 },
+    /// "What's on my calendar this week?"
+    CalendarWeek { offset_days: i32 },
+    /// "What's my next meeting?"
+    CalendarNext,
+    /// "Prepare a calendar entry for the dentist tomorrow at 10 am".
+    PrepareEvent { title: String, due: crate::reminders::Due, minutes: u32 },
+    /// "Check my email" / "any new emails?"
+    EmailCheck { unread_only: bool },
+    /// "Any important emails?"
+    EmailImportant,
+    /// "Emails from Arun".
+    EmailFrom { name: String },
+    /// "Reply to email 2 saying …" (reviewed draft to the mail app).
+    EmailReply { index: usize, body: String },
 }
 
 impl Action {
@@ -348,6 +364,14 @@ impl Action {
             ExplainBuild => "Explain the last build output".into(),
             ReplaceText { find, .. } => format!("Replace \"{find}\" in the note"),
             ContextMenu => "Open the context menu".into(),
+            CalendarDay { offset_days } => format!("Read the calendar ({})", if *offset_days == 0 { "today" } else { "tomorrow" }),
+            CalendarWeek { .. } => "Read this week's calendar".into(),
+            CalendarNext => "Find the next calendar event".into(),
+            PrepareEvent { title, .. } => format!("Prepare a calendar entry \"{title}\""),
+            EmailCheck { unread_only } => if *unread_only { "Check unread email".into() } else { "Check email".into() },
+            EmailImportant => "Find important email".into(),
+            EmailFrom { name } => format!("Find email from {name}"),
+            EmailReply { index, .. } => format!("Draft a reply to email {index} (review)"),
             PageSummary => "Summarize the page".into(),
             PageRead => "Read the page".into(),
             BrowserTabs => "List the browser tabs".into(),
@@ -545,6 +569,9 @@ rx!(GIT_STATUS, r"^(?:git\s+status|show\s+(?:the\s+)?git\s+status|what(?:'s|\s+h
 rx!(PROJECT_INFO, r"^(?:what(?:'s|\s+is)\s+in|describe|analy[sz]e|tell\s+me\s+about)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]*?)\s*(?:project|code\s*base|repo|repository)(?:\s+structure)?$");
 rx!(CHECK_ERRORS, r"^(?:check|build|compile|test)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]*?)\s*(?:project\s+)?(?:for\s+errors|and\s+(?:check|show|find|explain)\s+(?:the\s+)?errors|errors)$|^(?:check|find|show)\s+(?:the\s+)?errors\s+in\s+(?:the\s+|my\s+)?(?P<p2>[\w .-]+?)(?:\s+project)?$");
 rx!(REPLACE_TEXT, r#"(?is)^(?:in\s+(?:the\s+)?(?:note|notepad)\s*,?\s+)?(?:replace|change)\s+["'“”]?(?P<find>.+?)["'“”]?\s+(?:with|to|into)\s+["'“”]?(?P<with>.+?)["'“”]?(?:\s+in\s+(?:the\s+)?(?:note|notepad|document))?$"#);
+rx!(EMAIL_FROM, r"^(?:show\s+(?:me\s+)?|find\s+|any\s+|check\s+(?:for\s+)?)?(?:the\s+|my\s+)?(?:latest\s+|recent\s+|new\s+)?(?:emails?|mails?|messages?)\s+from\s+(?P<name>[\p{L}\p{N} .@'-]{2,60})$|^(?P<name2>[\p{L} .'-]{2,40}?)\s+(?:kitta\s+irundhu|kittendhu)\s+(?:mail|email)\s+(?:vandhucha|irukka)$");
+rx!(EMAIL_REPLY, r"(?is)^reply\s+to\s+(?:email|mail|message)\s+(?:number\s+)?(?P<n>[\w-]+)\s+(?:saying|with|:)\s+(?P<body>.+)$");
+rx!(PREPARE_EVENT, r"(?is)^(?:prepare|create|make|add|draft)\s+(?:a\s+)?(?:calendar\s+)?(?:entry|event|meeting|appointment)\s+(?:for\s+|called\s+)?(?P<title>.+?)\s+(?P<when>(?:today|tomorrow|at|in)\b.+?)(?:\s+for\s+(?P<mins>\d{1,3})\s+minutes)?$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
@@ -695,6 +722,13 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["which background apps use the most memory", "background apps", "what's running in the background", "which apps are using my memory", "what is eating my ram", "what's eating my ram", "which apps use the most memory"], BackgroundApps),
         (&["why did the build fail", "why did it fail", "explain the build errors", "explain the errors", "what went wrong with the build", "show the build errors"], ExplainBuild),
         (&["open the context menu", "context menu", "right click menu", "show the right click menu", "open context menu"], ContextMenu),
+        (&["what's on my calendar today", "what's on my calendar", "what is on my calendar today", "my schedule today", "today's meetings", "what meetings do i have today", "any meetings today", "calendar today", "indha naal enna meeting", "inniku enna meeting"], CalendarDay { offset_days: 0 }),
+        (&["what's on my calendar tomorrow", "what is on my calendar tomorrow", "tomorrow's meetings", "any meetings tomorrow", "my schedule tomorrow", "naalaiku enna meeting"], CalendarDay { offset_days: 1 }),
+        (&["what's on my calendar this week", "this week's meetings", "my week", "calendar this week", "what meetings do i have this week"], CalendarWeek { offset_days: 0 }),
+        (&["what's my next meeting", "what is my next meeting", "next meeting", "when is my next meeting", "what's next on my calendar", "upcoming meetings", "adutha meeting eppo"], CalendarNext),
+        (&["check my email", "check my mail", "any new emails", "any new email", "do i have new email", "do i have any new emails", "unread emails", "read my unread emails", "summarize my unread emails", "summarise my unread emails", "mail check pannu", "puthu mail irukka"], EmailCheck { unread_only: true }),
+        (&["show my inbox", "show my latest emails", "latest emails", "recent emails"], EmailCheck { unread_only: false }),
+        (&["any important emails", "do i have important emails", "important emails", "anything important in my email", "important mail irukka"], EmailImportant),
         (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
@@ -1183,6 +1217,28 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
             return Some(TypeText { text });
         }
     }
+    if let Some(c) = EMAIL_FROM.captures(n) {
+        let name = c.name("name").or(c.name("name2")).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+        if !name.is_empty() {
+            return Some(EmailFrom { name });
+        }
+    }
+    if let Some(c) = EMAIL_REPLY.captures(raw.trim()) {
+        if let Some(i) = number(&c["n"].to_lowercase()).filter(|i| *i >= 1) {
+            let body = crate::parser::clean_literal(&c["body"]);
+            if !body.trim().is_empty() {
+                return Some(EmailReply { index: i as usize, body });
+            }
+        }
+    }
+    if let Some(c) = PREPARE_EVENT.captures(raw.trim().trim_end_matches(['.', '!'])) {
+        let when = c["when"].to_lowercase();
+        if let Some(due) = crate::reminders::parse_due(&when) {
+            let title = c["title"].trim().trim_start_matches("the ").to_string();
+            let minutes = c.name("mins").and_then(|m| m.as_str().parse().ok()).unwrap_or(30u32).clamp(5, 600);
+            return Some(PrepareEvent { title, due, minutes });
+        }
+    }
     if let Some(c) = CHECK_ERRORS.captures(n) {
         let p = c.name("p").or(c.name("p2")).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
         return Some(CheckErrors { project: p });
@@ -1273,7 +1329,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. } | Action::EmailReply { .. } | Action::PrepareEvent { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -1590,5 +1646,17 @@ mod tests {
         assert_eq!(p("why did the build fail"), vec![ExplainBuild]);
         assert_eq!(p("Replace 'Monday' with 'Tuesday'"), vec![ReplaceText { find: "Monday".into(), with: "Tuesday".into() }]);
         assert_eq!(p("open the context menu"), vec![ContextMenu]);
+    }
+
+    #[test]
+    fn calendar_and_email_commands() {
+        assert_eq!(p("what's on my calendar today"), vec![CalendarDay { offset_days: 0 }]);
+        assert_eq!(p("any meetings tomorrow"), vec![CalendarDay { offset_days: 1 }]);
+        assert_eq!(p("what's my next meeting"), vec![CalendarNext]);
+        assert!(matches!(p("prepare a calendar entry for the dentist tomorrow at 10 am").as_slice(), [PrepareEvent { title, minutes: 30, .. }] if title == "dentist"));
+        assert_eq!(p("check my email"), vec![EmailCheck { unread_only: true }]);
+        assert_eq!(p("any important emails"), vec![EmailImportant]);
+        assert_eq!(p("emails from Arun"), vec![EmailFrom { name: "arun".into() }]);
+        assert_eq!(p("reply to email 2 saying Thanks, I'll send it today"), vec![EmailReply { index: 2, body: "Thanks, I'll send it today".into() }]);
     }
 }
