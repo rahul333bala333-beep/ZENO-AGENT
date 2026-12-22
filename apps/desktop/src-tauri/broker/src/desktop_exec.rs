@@ -1308,7 +1308,7 @@ impl Broker {
             ScheduleRoutine { .. } | ListSchedules | StopSchedule { .. } => self.exec_schedule(ctx, ord, a),
             WatchFolder { .. } | WatchApp { .. } | StopWatching { .. } => self.exec_watch(ctx, ord, a),
             NetworkTest | NetworkActivity | DiskActivity | StartupApps | TempFiles { .. } | BackgroundApps | GitStatus { .. } | ProjectInfo { .. } | CheckErrors { .. } | ExplainBuild
-            | ReplaceText { .. } | ContextMenu => self.exec_diag(ctx, ord, a, sess),
+            | ReplaceText { .. } | ContextMenu | ExplainScreen { .. } => self.exec_diag(ctx, ord, a, sess),
             CalendarDay { .. } | CalendarWeek { .. } | CalendarNext | PrepareEvent { .. } | EmailCheck { .. } | EmailImportant | EmailFrom { .. } | EmailReply { .. } => self.exec_connect(ctx, ord, a),
             BrowseAuto { .. } | PageSummary | PageRead | BrowserTabs | SwitchTab { .. } | CloseTab { .. } | FillField { .. } | PageDownload { .. } => self.exec_web(ctx, ord, a),
             RefineFiles { keyword } => {
@@ -2154,6 +2154,7 @@ fn tool_of(a: &Action) -> &'static str {
         ExplainBuild => "jobs.list",
         ReplaceText { .. } => "notepad.replace_text",
         ContextMenu => "input.keys",
+        ExplainScreen { .. } => "screen.describe",
         CalendarDay { .. } | CalendarWeek { .. } | CalendarNext => "calendar.read",
         PrepareEvent { .. } => "calendar.prepare",
         EmailCheck { .. } | EmailImportant | EmailFrom { .. } => "email.read",

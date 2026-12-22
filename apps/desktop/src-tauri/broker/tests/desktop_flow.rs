@@ -1783,3 +1783,22 @@ fn calendar_and_email_connectors_are_read_only_and_replies_are_reviewed_drafts()
     assert!(mailto.contains("arun%40x.test") && mailto.contains("subject=Re%3A%20Invoice"), "{mailto}");
 }
 
+#[test]
+fn explaining_an_error_reads_the_window_and_uses_the_model_or_says_what_it_saw() {
+    let r = calc_rig();
+    // No model: says what it read (the fake window's OCR text) honestly.
+    let o = r.b.handle("what does this error mean", Source::Voice);
+    assert!(o.reply.contains("Total 42") || o.reply.contains("Equals"), "{}", o.reply);
+    // With a model: its explanation, given the window text as data.
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    let saw: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    let s2 = saw.clone();
+    r.b.set_chat(Some(Arc::new(move |req, _| {
+        *s2.lock() = req.messages.last().unwrap().text.clone();
+        Ok("It's a calculator showing a total; there's no error.".into())
+    })));
+    let o = r.b.handle("explain this error", Source::Voice);
+    assert!(o.reply.contains("no error"), "{}", o.reply);
+    assert!(saw.lock().contains("Window title"), "the window text went to the model as data");
+}
+

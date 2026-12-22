@@ -238,6 +238,9 @@ pub enum Action {
     EmailFrom { name: String },
     /// "Reply to email 2 saying …" (reviewed draft to the mail app).
     EmailReply { index: usize, body: String },
+    /// "What does this error mean?" / "explain my screen": the window in
+    /// front, read (UIA text, then OCR) and explained.
+    ExplainScreen { error: bool },
 }
 
 impl Action {
@@ -372,6 +375,7 @@ impl Action {
             EmailImportant => "Find important email".into(),
             EmailFrom { name } => format!("Find email from {name}"),
             EmailReply { index, .. } => format!("Draft a reply to email {index} (review)"),
+            ExplainScreen { error } => if *error { "Explain the error on screen".into() } else { "Explain the window in front".into() },
             PageSummary => "Summarize the page".into(),
             PageRead => "Read the page".into(),
             BrowserTabs => "List the browser tabs".into(),
@@ -729,6 +733,8 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["check my email", "check my mail", "any new emails", "any new email", "do i have new email", "do i have any new emails", "unread emails", "read my unread emails", "summarize my unread emails", "summarise my unread emails", "mail check pannu", "puthu mail irukka"], EmailCheck { unread_only: true }),
         (&["show my inbox", "show my latest emails", "latest emails", "recent emails"], EmailCheck { unread_only: false }),
         (&["any important emails", "do i have important emails", "important emails", "anything important in my email", "important mail irukka"], EmailImportant),
+        (&["what does this error mean", "what does that error mean", "explain this error", "explain the error", "why am i getting this error", "what is this error", "help me with this error", "indha error enna", "intha error-ku enna artham", "error explain pannu"], ExplainScreen { error: true }),
+        (&["explain my screen", "explain this window", "explain what's on my screen", "what am i seeing", "explain this screen", "screen-a explain pannu"], ExplainScreen { error: false }),
         (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
         (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),

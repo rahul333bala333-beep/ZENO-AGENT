@@ -221,6 +221,62 @@ impl Broker {
                 Done::from(&res, format!("Replaced {n} \"{find}\" with \"{with}\" in the note. Say \"undo\" in Notepad (Ctrl+Z) if you change your mind."), "")
             }
             ContextMenu => self.exec_action(ctx, ord, &Action::Keys { chord: "Shift+F10".into() }, sess),
+            ExplainScreen { error } => {
+                let (r, id) = match self.resolve_target(&Target::This, sess, ctx.task_id) {
+                    Ok(x) => x,
+                    Err(d) => return d,
+                };
+                if !self.granted(Scope::App(id.app.clone())) {
+                    return Done::refuse(format!("{} is not in your grants, so I won't read its window.", if id.app == "unapproved" { "That app".to_string() } else { app_name(&id.app) }));
+                }
+                let mut text = String::new();
+                let mut title = String::new();
+                let res = self.step(ctx, ord, "screen.describe", Some(r), json!({}), false, |id| {
+                    let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+                    // UI Automation text first (exact); OCR when the app draws its own text.
+                    let s = d.describe(&id).map_err(Self::adapter_err)?;
+                    title = s.title.clone();
+                    let mut parts: Vec<String> = s.text.clone();
+                    parts.extend(s.controls.iter().map(|c| c.name.clone()));
+                    text = parts.join("\n");
+                    if text.split_whitespace().count() < 5 {
+                        if let Ok(o) = d.ocr(&id) {
+                            text = o;
+                        }
+                    }
+                    Ok((StepStatus::Verified, format!("{} words read from the window, in memory only", text.split_whitespace().count()), None))
+                });
+                if res.status != StepStatus::Verified {
+                    return Done::from(&res, "", "");
+                }
+                let ask = if *error {
+                    "This is the text of a window showing an error. Explain in plain words what the error means and the most likely fix, in two to four sentences. Don't invent details that aren't shown."
+                } else {
+                    "This is the text of the window the user is looking at. Explain briefly what it is and what the user can do here."
+                };
+                if let Some(a) = self.doc_model(ask, &format!("Window title: {title}\n{text}")) {
+                    self.remember_result(&a);
+                    return Done::ok(a);
+                }
+                // Offline: the lines that look like errors, said back plainly.
+                let errs: Vec<String> = text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| {
+                        let x = l.to_lowercase();
+                        ["error", "failed", "exception", "denied", "not found", "cannot", "can't", "couldn't", "unable", "invalid", "missing", "0x8"].iter().any(|w| x.contains(w))
+                    })
+                    .take(4)
+                    .map(|l| l.chars().take(200).collect())
+                    .collect();
+                if *error && !errs.is_empty() {
+                    let b = crate::devtools::build_errors(&errs.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+                    let hint = if b.is_empty() { String::new() } else { format!(" {}", crate::devtools::describe_errors(&b)) };
+                    return Done::ok(format!("\"{title}\" shows: {}.{hint} (With a conversation model set up I can explain it in my own words.)", errs.join("; ")));
+                }
+                let first: String = text.split_whitespace().take(60).collect::<Vec<_>>().join(" ");
+                Done::ok(if *error { format!("I don't see an error message in \"{title}\". It shows: {first}") } else { format!("\"{title}\": {first}") })
+            }
             _ => Done::refuse("That action isn't available here."),
         }
     }
