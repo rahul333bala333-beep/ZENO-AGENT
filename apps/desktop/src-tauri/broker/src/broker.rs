@@ -139,6 +139,8 @@ pub struct Broker {
     pub(crate) paused: AtomicBool,
     pub(crate) live: Mutex<HashMap<String, LiveTask>>,
     pub(crate) committed: Mutex<HashMap<String, Vec<String>>>,
+    /// The document read last and the page shown (for "it" / "next page").
+    pub(crate) last_doc: Mutex<Option<(PathBuf, usize)>>,
     pub(crate) sink: EventSink,
     pub(crate) session_id: u32,
     pub(crate) automation_enabled: AtomicBool,
@@ -222,6 +224,7 @@ impl Broker {
             paused: AtomicBool::new(false),
             live: Mutex::new(HashMap::new()),
             committed: Mutex::new(HashMap::new()),
+            last_doc: Mutex::new(None),
             sink,
             session_id,
             automation_enabled: AtomicBool::new(true),

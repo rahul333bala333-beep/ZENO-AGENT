@@ -33,12 +33,15 @@ struct Args {
     quiet: bool,
     scopes: Vec<String>,
     prefs: Vec<String>,
+    /// Test harness only: answer reviews as the person at the keyboard would
+    /// ("yes" or "no"), printed with the review so the run is auditable.
+    review: Option<bool>,
 }
 
 fn parse_args() -> Args {
     let mut it = std::env::args().skip(1);
     let cmd = it.next().unwrap_or_else(|| usage());
-    let mut a = Args { cmd, grants: vec![], voice: false, db: None, runs: 10, report: None, text: None, quiet: false, scopes: vec![], prefs: vec![] };
+    let mut a = Args { cmd, grants: vec![], voice: false, db: None, runs: 10, report: None, text: None, quiet: false, scopes: vec![], prefs: vec![], review: None };
     while let Some(x) = it.next() {
         match x.as_str() {
             "--grant" => a.grants.push(it.next().unwrap_or_else(|| usage())),
@@ -47,6 +50,7 @@ fn parse_args() -> Args {
             "--pref" => a.prefs.push(it.next().unwrap_or_else(|| usage())),
             "--voice" => a.voice = true,
             "--quiet" => a.quiet = true,
+            "--review" => a.review = Some(it.next().map(|v| v == "yes").unwrap_or_else(|| usage())),
             "--db" => a.db = Some(it.next().unwrap_or_else(|| usage())),
             "--runs" => a.runs = it.next().and_then(|n| n.parse().ok()).unwrap_or_else(|| usage()),
             "--report" => a.report = Some(it.next().unwrap_or_else(|| usage())),
@@ -68,14 +72,28 @@ fn dpi_aware() {}
 
 fn make_broker(a: &Args) -> Arc<Broker> {
     let quiet = a.quiet;
+    let answer = a.review;
+    let me: Arc<std::sync::OnceLock<std::sync::Weak<Broker>>> = Arc::new(std::sync::OnceLock::new());
+    let me2 = me.clone();
     let sink: zeno_broker::EventSink = Arc::new(move |e: BrokerEvent| {
         if !quiet {
             println!("{}", serde_json::to_string(&e).unwrap_or_default());
+        }
+        if let (Some(yes), BrokerEvent::Review { review_id, title, details, .. }) = (answer, &e) {
+            println!("REVIEW {title} -> {}\n  {}", if yes { "approved" } else { "denied" }, details.join("\n  "));
+            let (id, w) = (review_id.clone(), me2.get().cloned());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                if let Some(b) = w.and_then(|w| w.upgrade()) {
+                    let _ = b.resolve_review(&id, yes);
+                }
+            });
         }
     });
     let (np, win) = adapters::platform_adapters();
     let cfg = BrokerConfig { db_path: a.db.clone().map(Into::into) };
     let b = Broker::new_with_desktop(cfg, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink).expect("broker");
+    let _ = me.set(Arc::downgrade(&b));
     // Apps on this PC's Start menu (so discovered apps can be granted/run).
     b.refresh_apps();
     for g in &a.grants {

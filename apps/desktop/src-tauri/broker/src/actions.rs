@@ -23,6 +23,20 @@ pub enum Target {
     App(String),
 }
 
+/// Which document a document command is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
+pub enum DocRef {
+    /// A shown file result (1-based).
+    Result(usize),
+    /// A file name ("invoice.pdf") or a described file ("the budget spreadsheet").
+    Name(String),
+    /// The document open in the window in front (found by its title).
+    This,
+    /// The document ZENO read last.
+    Last,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
@@ -126,6 +140,36 @@ pub enum Action {
     CloseApp { target: Target },
     /// "What apps are open?"
     RunningApps,
+    /// "Summarize result 2" / "summarize this document".
+    DocSummary { doc: DocRef },
+    /// "Read page 3 of result 1" (None = from the start, a page at a time).
+    DocRead { doc: DocRef, page: Option<u32> },
+    /// "Search result 1 for refund": lines with page / sheet / slide.
+    DocSearch { doc: DocRef, query: String },
+    /// "Find the emails / dates / amounts / phone numbers / links in it".
+    DocExtract { doc: DocRef, what: String },
+    /// "Compare result 1 and result 2".
+    DocCompare { a: DocRef, b: DocRef },
+    /// "What's the due date in this document?"
+    DocAsk { doc: DocRef, question: String },
+    /// "Save a summary of result 1": a new text file next to it.
+    DocSaveSummary { doc: DocRef },
+    /// "Copy results 1 and 2 to Documents" (never overwrites).
+    CopyResults { indexes: Vec<usize>, folder: String },
+    /// "Create a text file called notes in Documents [saying …]".
+    CreateFile { name: String, parent: Option<String>, body: Option<String> },
+    /// "Organize my Downloads by type" (reviewed move manifest).
+    OrganizeApply { by: String, folder: Option<String> },
+    /// "Find duplicate files in Downloads" (same size and content hash).
+    FindDuplicates { folder: Option<String> },
+    /// "What's taking space in Downloads?"
+    FolderSizes { folder: Option<String> },
+    /// "Zip results 1 to 3 [as photos]".
+    Compress { indexes: Vec<usize>, name: Option<String> },
+    /// "Extract result 2" (reviewed; into a new folder).
+    ExtractArchive { index: usize },
+    /// "Back up my Documents to Backups" (reviewed copy into a dated folder).
+    BackupFolder { folder: String, dest: String },
 }
 
 impl Action {
@@ -219,6 +263,24 @@ impl Action {
             FullScreen { target } => format!("Make {} full screen", tgt(target)),
             CloseApp { target } => format!("Close {}", tgt(target)),
             RunningApps => "List the open apps".into(),
+            DocSummary { doc } => format!("Summarize {}", doc_label(doc)),
+            DocRead { doc, page } => match page {
+                Some(p) => format!("Read page {p} of {}", doc_label(doc)),
+                None => format!("Read {}", doc_label(doc)),
+            },
+            DocSearch { doc, .. } => format!("Search {}", doc_label(doc)),
+            DocExtract { doc, what } => format!("Find {what} in {}", doc_label(doc)),
+            DocCompare { a, b } => format!("Compare {} with {}", doc_label(a), doc_label(b)),
+            DocAsk { doc, .. } => format!("Answer a question about {}", doc_label(doc)),
+            DocSaveSummary { doc } => format!("Save a summary of {}", doc_label(doc)),
+            CopyResults { indexes, folder } => format!("Copy {} to {folder}", if indexes.is_empty() { "the results".to_string() } else { format!("{} result(s)", indexes.len()) }),
+            CreateFile { name, .. } => format!("Create the file \"{name}\""),
+            OrganizeApply { by, folder } => format!("Organize {} by {by} (review)", folder.as_deref().unwrap_or("the results")),
+            FindDuplicates { folder } => format!("Find duplicate files{}", folder.as_ref().map(|f| format!(" in {f}")).unwrap_or_default()),
+            FolderSizes { folder } => format!("Show what takes space{}", folder.as_ref().map(|f| format!(" in {f}")).unwrap_or_default()),
+            Compress { indexes, .. } => format!("Zip {}", if indexes.is_empty() { "the results".to_string() } else { format!("{} result(s)", indexes.len()) }),
+            ExtractArchive { index } => format!("Extract result {index} (review)"),
+            BackupFolder { folder, dest } => format!("Back up {folder} to {dest} (review)"),
             Remind { .. } => "Create a reminder".into(),
             ListReminders => "List reminders".into(),
             CancelReminders { .. } => "Cancel reminders".into(),
@@ -373,12 +435,73 @@ rx!(SIDE_BY_SIDE, r"^(?:put|place|arrange|show|set|keep|open)\s+(?:the\s+|my\s+)
 rx!(TILE, r"^(?:tile|arrange|organi[sz]e|split)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?(?:open\s+)?windows(?:\s+(?:in\s+a\s+)?grid)?$|^(?:windows|window)\s+(?:ellam\s+)?arrange\s+pannu$");
 rx!(FULLSCREEN, r"^(?:make|put|turn|set)\s+(?P<tgt>.+?)\s+(?:to\s+|in\s+|into\s+)?full[\s-]?screen(?:\s+mode)?$|^full[\s-]?screen\s+(?P<tgt2>.+?)$|^(?P<tgt3>.+?)\s+full[\s-]?screen(?:\s+(?:pannu|podu))$");
 rx!(CLOSE_APP, r"^(?:close|quit|exit)\s+(?:the\s+|my\s+)?(?P<tgt>[\p{L}\p{M} .]{2,40}?)(?:\s+app|\s+window)?$|^(?P<tgt2>[\p{L}\p{M} .]{2,40}?)(?:-?a|-?ah|-?ai)?\s+(?:close\s+pannu|moodu|மூடு)$");
+rx!(DOC_SUMMARY, r"^(?:summari[sz]e|sum\s+up|give\s+me\s+(?:a\s+)?(?:short\s+)?summary\s+of|what(?:'s|\s+is)\s+in|what\s+does)\s+(?P<doc>.+?)(?:\s+(?:say|about|briefly))?$|^(?P<doc2>.+?)\s+(?:summary\s+(?:kudu|sollu|podu)|summari[sz]e\s+pannu)$");
+rx!(DOC_READ, r"^read\s+(?:out\s+)?(?:page\s+(?P<p>[\w-]+)\s+of\s+)?(?P<doc>.+?)(?:\s+(?:aloud|out\s+loud|to\s+me))?$|^(?P<doc2>.+?)\s+(?:padi|padinga|read\s+pannu)$");
+rx!(DOC_SEARCH, r"^(?:search|look\s+(?:through|in))\s+(?P<doc>.+?)\s+for\s+(?P<q>.+)$|^find\s+[\x22']?(?P<q2>.+?)[\x22']?\s+in\s+(?P<doc2>.+)$");
+rx!(DOC_EXTRACT, r"^(?:find|extract|list|get|pull\s+out|show(?:\s+me)?)\s+(?:all\s+)?(?:the\s+)?(?P<what>emails?|email\s+addresses|phone\s+numbers?|phones|dates|deadlines|amounts|prices|totals|money|links|urls|web\s+addresses)\s+(?:in|from|of)\s+(?P<doc>.+)$");
+rx!(DOC_COMPARE, r"^compare\s+(?P<a>.+?)\s+(?:and|with|to|against)\s+(?P<b>.+)$|^(?P<a2>.+?)\s+(?:and|um)\s+(?P<b2>.+?)\s+compare\s+pannu$");
+rx!(DOC_ASK, r"^(?:according\s+to|in|based\s+on)\s+(?P<doc>.+?)[,:]\s*(?P<q>.+\?)$|^(?P<q2>(?:what|when|who|whom|how|where|which|why|is|are|does|do|did|was|were)\b.+?)\s+(?:in|according\s+to|from)\s+(?P<doc2>result\s+[\w-]+|this\s+(?:document|file|pdf|sheet|spreadsheet|presentation)|it|that\s+(?:document|file)|[\p{L}\p{N} _.()-]+\.(?:pdf|docx|xlsx|pptx|txt|md|csv))\??$");
+rx!(DOC_SAVE_SUMMARY, r"^(?:save|write|create|make)\s+(?:a\s+)?(?:short\s+)?summary\s+(?:file\s+)?(?:of|for)\s+(?P<doc>.+?)(?:\s+(?:as|to|in)\s+a\s+(?:file|document|text\s+file))?$");
+rx!(COPY_FILES, r"^copy\s+(?:results?\s+|files?\s+|number\s+)?(?P<n>[\w ,-]+?|them|those|all|these)\s+(?:to|into)\s+(?:my\s+|the\s+)?(?P<folder>[\w .-]+?)(?:\s+folder)?$");
+rx!(CREATE_FILE, r#"(?is)^(?:create|make|new|start)\s+(?:a\s+)?(?:new\s+)?(?P<kind>text\s+file|text\s+document|note\s+file|markdown\s+file|notes\s+file|file|document)\s+(?:called|named)\s+["']?(?P<name>[^"'/\\:*?<>|]+?)["']?(?:\s+in\s+(?:my\s+|the\s+)?(?P<parent>[\w .-]+?))?(?:\s+(?:saying|with\s+the\s+text|containing|that\s+says)\s+(?P<body>.+))?$"#);
+rx!(ORGANIZE_APPLY, r"^(?:organi[sz]e|sort|group|tidy\s+up|clean\s+up)\s+(?:my\s+|the\s+)?(?:(?P<what>them|these|those|the\s+results|the\s+files)|(?P<folder>[\w .-]+?)(?:\s+folder)?)\s+by\s+(?P<by>type|file\s+type|kind|month|year|date)$|^(?P<folder2>[\w .-]+?)\s+(?:folder-?a?\s+)?(?:type\s+wise|type\s+padi)\s+(?:organi[sz]e|arrange|sort)\s+pannu$");
+rx!(DUPLICATES, r"^(?:find|show(?:\s+me)?|check\s+for|look\s+for|list|any)\s+(?:the\s+)?(?:duplicate|duplicated|same)\s*(?:files?|copies|photos|documents)?(?:\s+in\s+(?:my\s+|the\s+)?(?P<folder>[\w .-]+?)(?:\s+folder)?)?$|^(?P<folder2>[\w .-]+?)-?la\s+duplicate\s+files?\s+(?:irukka|kandupidi|check\s+pannu)$");
+rx!(SIZES, r"^(?:what(?:'s|\s+is)\s+(?:taking|using|eating)\s+(?:up\s+)?(?:the\s+most\s+|so\s+much\s+|all\s+the\s+|my\s+)?(?:disk\s+)?(?:space|storage)|show\s+(?:me\s+)?(?:the\s+)?(?:biggest|largest)\s+(?:files|folders|items)|how\s+big\s+is|how\s+much\s+space\s+(?:does|is)(?:\s+used\s+by)?)(?:\s+(?:in|on|of)\s+)?(?:\s*(?:my\s+|the\s+)?(?P<folder>[\w .-]+?)(?:\s+folder)?(?:\s+(?:use|take|taking))?)?$");
+rx!(COMPRESS, r#"^(?:zip|compress)\s+(?:up\s+)?(?:results?\s+|files?\s+|number\s+)?(?P<n>[\w ,-]+?|them|those|all|these|the\s+results)(?:\s+(?:into|as|to|in)\s+(?:a\s+zip\s+(?:file\s+)?(?:called|named)\s+)?["']?(?P<name>[^"'/\\:*?<>|]+?)["']?)?$"#);
+rx!(EXTRACT_ZIP, r"^(?:extract|unzip|unpack|open\s+up)\s+(?:result\s+|file\s+|number\s+|archive\s+)?(?P<n>[\w-]+?)$");
+rx!(BACKUP, r"^back\s*up\s+(?:my\s+|the\s+)?(?P<src>[\w .-]+?)(?:\s+folder)?\s+(?:to|into|in|on)\s+(?:my\s+|the\s+)?(?P<dst>[\w .-]+?)(?:\s+folder)?$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 /// Split a multi-step command at top-level step separators.
 pub fn split_steps(s: &str) -> Vec<String> {
     static SEP: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s*(?:,\s*and\s+then\s+|,\s*then\s+|\s+and\s+then\s+|\s+then\s+|;\s*|\.\s+|,\s+and\s+|\s+and\s+|,\s+|\s+aprom\s+|\s+appuram\s+|\s+piragu\s+)"));
     SEP.split(s).map(|x| x.trim().trim_end_matches(['.', '!', '?']).trim().to_string()).filter(|x| !x.is_empty()).collect()
+}
+
+fn doc_label(d: &DocRef) -> String {
+    match d {
+        DocRef::Result(i) => format!("result {i}"),
+        DocRef::Name(n) => format!("\"{n}\""),
+        DocRef::This => "the document in front".into(),
+        DocRef::Last => "the last document".into(),
+    }
+}
+
+/// "result 2", "the second file", "this document", "it", "invoice.pdf",
+/// "the budget spreadsheet". None when it isn't a document reference.
+pub fn doc_ref(t: &str) -> Option<DocRef> {
+    let t = t.trim().trim_end_matches(['.', '?']).trim();
+    let t = t.strip_prefix("the ").unwrap_or(t);
+    match t {
+        "this" | "this document" | "this file" | "this pdf" | "this page" | "this sheet" | "this spreadsheet" | "this presentation" | "the document" | "idha" | "indha document" | "indha file" => {
+            return Some(DocRef::This)
+        }
+        "it" | "that" | "that document" | "that file" | "the same document" | "adha" | "atha" => return Some(DocRef::Last),
+        _ => {}
+    }
+    static RES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:result|file|number|document|doc)\s+(?P<n>[\w-]+)$|^(?P<ord>first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s+(?:result|file|document|one)$"));
+    if let Some(c) = RES.captures(t) {
+        let n = match (c.name("n"), c.name("ord")) {
+            (Some(n), _) => number(n.as_str()),
+            (_, Some(o)) => Some(match o.as_str() {
+                "first" | "1st" => 1,
+                "second" | "2nd" => 2,
+                "third" | "3rd" => 3,
+                "fourth" | "4th" => 4,
+                _ => 5,
+            }),
+            _ => None,
+        }?;
+        return (n >= 1).then_some(DocRef::Result(n as usize));
+    }
+    // A file name with a document extension.
+    static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<name>[\p{L}\p{N} _.()-]{1,120}\.(?:pdf|docx|xlsx|pptx|txt|md|csv|log|json))$"));
+    if let Some(c) = NAME.captures(t) {
+        return Some(DocRef::Name(c["name"].to_string()));
+    }
+    // "budget spreadsheet", "contract pdf", "the meeting notes document".
+    static DESCR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:my\s+)?(?P<name>[\p{L}\p{N} _-]{2,60}?)\s+(?:pdf|document|doc|file|spreadsheet|sheet|excel|word\s+file|presentation|slides|report)$"));
+    DESCR.captures(t).map(|c| DocRef::Name(c["name"].trim().to_string()))
 }
 
 fn target_of(t: &str) -> Option<Target> {
@@ -601,6 +724,105 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
             return None;
         }
         return Some(SaveRoutine { name, steps });
+    }
+    if let Some(c) = DOC_EXTRACT.captures(n) {
+        if let Some(d) = doc_ref(&c["doc"]) {
+            let w = &c["what"];
+            let what = match w {
+                x if x.starts_with("email") => "emails",
+                x if x.starts_with("phone") => "phones",
+                "dates" | "deadlines" => "dates",
+                "amounts" | "prices" | "totals" | "money" => "amounts",
+                _ => "links",
+            };
+            return Some(DocExtract { doc: d, what: what.into() });
+        }
+    }
+    if let Some(c) = DOC_COMPARE.captures(n) {
+        let (a, b) = (c.name("a").or(c.name("a2")), c.name("b").or(c.name("b2")));
+        if let (Some(a), Some(b)) = (a.and_then(|m| doc_ref(m.as_str())), b.and_then(|m| doc_ref(m.as_str()))) {
+            return Some(DocCompare { a, b });
+        }
+    }
+    if let Some(c) = DOC_SAVE_SUMMARY.captures(n) {
+        if let Some(d) = doc_ref(&c["doc"]) {
+            return Some(DocSaveSummary { doc: d });
+        }
+    }
+    if let Some(c) = DOC_SUMMARY.captures(n) {
+        if let Some(d) = c.name("doc").or(c.name("doc2")).and_then(|m| doc_ref(m.as_str())) {
+            return Some(DocSummary { doc: d });
+        }
+    }
+    if let Some(c) = DOC_ASK.captures(n) {
+        let doc = c.name("doc").or(c.name("doc2")).and_then(|m| doc_ref(m.as_str()));
+        let q = c.name("q").or(c.name("q2")).map(|m| m.as_str().to_string());
+        if let (Some(doc), Some(q)) = (doc, q) {
+            // The question keeps the user's own words (it may be quoted back).
+            let question = raw.trim().chars().take(400).collect::<String>();
+            let _ = q;
+            return Some(DocAsk { doc, question });
+        }
+    }
+    if let Some(c) = DOC_SEARCH.captures(n) {
+        let doc = c.name("doc").or(c.name("doc2")).and_then(|m| doc_ref(m.as_str()));
+        let q = c.name("q").or(c.name("q2")).map(|m| m.as_str().trim().trim_matches(['"', '\'']).to_string());
+        if let (Some(doc), Some(q)) = (doc, q) {
+            if !q.is_empty() {
+                return Some(DocSearch { doc, query: q });
+            }
+        }
+    }
+    if let Some(c) = DOC_READ.captures(n) {
+        if let Some(d) = c.name("doc").or(c.name("doc2")).and_then(|m| doc_ref(m.as_str())) {
+            let page = c.name("p").and_then(|m| number(m.as_str()));
+            return Some(DocRead { doc: d, page });
+        }
+    }
+    if let Some(c) = CREATE_FILE.captures(raw.trim().trim_end_matches(['.', '!'])) {
+        let kind = c["kind"].to_lowercase();
+        let mut name = c["name"].trim().to_string();
+        if !name.contains('.') {
+            name.push_str(if kind.contains("markdown") { ".md" } else { ".txt" });
+        }
+        let body = c.name("body").map(|b| crate::parser::clean_literal(b.as_str())).filter(|b| !b.trim().is_empty());
+        let parent = c.name("parent").map(|p| p.as_str().trim().to_lowercase());
+        return Some(CreateFile { name, parent, body });
+    }
+    if let Some(c) = COPY_FILES.captures(n) {
+        let w = c["n"].trim();
+        let idx = if matches!(w, "them" | "those" | "all" | "these") { Some(vec![]) } else { indexes(w) };
+        if let Some(indexes) = idx {
+            return Some(CopyResults { indexes, folder: c["folder"].trim().to_string() });
+        }
+    }
+    if let Some(c) = ORGANIZE_APPLY.captures(n) {
+        let by = c.name("by").map(|b| b.as_str()).unwrap_or("type");
+        let by = if by.contains("type") || by == "kind" { "type" } else if by == "date" { "month" } else { by };
+        let folder = c.name("folder").or(c.name("folder2")).map(|f| f.as_str().trim().to_string());
+        return Some(OrganizeApply { by: by.into(), folder });
+    }
+    if let Some(c) = DUPLICATES.captures(n) {
+        return Some(FindDuplicates { folder: c.name("folder").or(c.name("folder2")).map(|f| f.as_str().trim().to_string()) });
+    }
+    if let Some(c) = SIZES.captures(n) {
+        let f = c.name("folder").map(|f| f.as_str().trim().to_string()).filter(|f| !matches!(f.as_str(), "space" | "storage" | "disk" | "pc" | "computer" | "laptop"));
+        return Some(FolderSizes { folder: f });
+    }
+    if let Some(c) = COMPRESS.captures(n) {
+        let w = c["n"].trim();
+        let idx = if matches!(w, "them" | "those" | "all" | "these" | "the results") { Some(vec![]) } else { indexes(w) };
+        if let Some(indexes) = idx {
+            return Some(Compress { indexes, name: c.name("name").map(|m| m.as_str().trim().to_string()) });
+        }
+    }
+    if let Some(c) = EXTRACT_ZIP.captures(n) {
+        if let Some(i) = number(&c["n"]).filter(|i| *i >= 1) {
+            return Some(ExtractArchive { index: i as usize });
+        }
+    }
+    if let Some(c) = BACKUP.captures(n) {
+        return Some(BackupFolder { folder: c["src"].trim().to_string(), dest: c["dst"].trim().to_string() });
     }
     if let Some(c) = SIDE_BY_SIDE.captures(n) {
         if let (Some(a), Some(b)) = (target_of(&c["a"]), target_of(&c["b"])) {
@@ -865,7 +1087,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -1082,5 +1304,40 @@ mod tests {
         assert_eq!(p("what apps are open"), vec![RunningApps]);
         // Not window closes.
         assert!(!matches!(parse_steps("close the grid").as_deref(), Some([CloseApp { .. }])));
+    }
+
+    #[test]
+    fn document_commands() {
+        assert_eq!(p("summarize result 2"), vec![DocSummary { doc: DocRef::Result(2) }]);
+        assert_eq!(p("summarize this document"), vec![DocSummary { doc: DocRef::This }]);
+        assert_eq!(p("what does invoice.pdf say"), vec![DocSummary { doc: DocRef::Name("invoice.pdf".into()) }]);
+        assert_eq!(p("summarize the budget spreadsheet"), vec![DocSummary { doc: DocRef::Name("budget".into()) }]);
+        assert_eq!(p("read page 3 of result 1"), vec![DocRead { doc: DocRef::Result(1), page: Some(3) }]);
+        assert_eq!(p("read it aloud"), vec![DocRead { doc: DocRef::Last, page: None }]);
+        assert_eq!(p("search result 1 for refund policy"), vec![DocSearch { doc: DocRef::Result(1), query: "refund policy".into() }]);
+        assert_eq!(p("find \"total amount\" in this pdf"), vec![DocSearch { doc: DocRef::This, query: "total amount".into() }]);
+        assert_eq!(p("find the emails in result 2"), vec![DocExtract { doc: DocRef::Result(2), what: "emails".into() }]);
+        assert_eq!(p("extract the dates from it"), vec![DocExtract { doc: DocRef::Last, what: "dates".into() }]);
+        assert_eq!(p("compare result 1 and result 2"), vec![DocCompare { a: DocRef::Result(1), b: DocRef::Result(2) }]);
+        assert!(matches!(p("what is the due date in this document?").as_slice(), [DocAsk { doc: DocRef::This, .. }]));
+        assert_eq!(p("save a summary of result 1"), vec![DocSaveSummary { doc: DocRef::Result(1) }]);
+        // Not documents: these stay what they were.
+        assert_eq!(p("read the screen"), vec![ReadScreen]);
+        assert!(!matches!(p("find pdfs in downloads").as_slice(), [DocSearch { .. }]));
+    }
+
+    #[test]
+    fn file_commands() {
+        assert_eq!(p("copy results 1 and 2 to documents"), vec![CopyResults { indexes: vec![1, 2], folder: "documents".into() }]);
+        assert_eq!(p("Create a text file called shopping in documents saying Milk, eggs"), vec![CreateFile { name: "shopping.txt".into(), parent: Some("documents".into()), body: Some("Milk, eggs".into()) }]);
+        assert_eq!(p("organize my downloads by type"), vec![OrganizeApply { by: "type".into(), folder: Some("downloads".into()) }]);
+        assert_eq!(p("organize them by month"), vec![OrganizeApply { by: "month".into(), folder: None }]);
+        assert_eq!(p("find duplicate files in downloads"), vec![FindDuplicates { folder: Some("downloads".into()) }]);
+        assert_eq!(p("what's taking space in downloads"), vec![FolderSizes { folder: Some("downloads".into()) }]);
+        assert_eq!(p("what's taking up space"), vec![FolderSizes { folder: None }]);
+        assert_eq!(p("zip results 1 and 2"), vec![Compress { indexes: vec![1, 2], name: None }]);
+        assert_eq!(p("zip them as photos"), vec![Compress { indexes: vec![], name: Some("photos".into()) }]);
+        assert_eq!(p("unzip result 2"), vec![ExtractArchive { index: 2 }]);
+        assert_eq!(p("back up my documents to backups"), vec![BackupFolder { folder: "documents".into(), dest: "backups".into() }]);
     }
 }

@@ -19,6 +19,7 @@ pub mod concepts;
 pub mod contracts;
 pub mod desktop_exec;
 pub mod dialogue;
+pub mod docs;
 pub mod everyday;
 pub mod files;
 pub mod jobs;

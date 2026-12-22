@@ -183,6 +183,34 @@ pub fn find(root: &Path, key: &str, query: Option<&str>, ext: &[String], period:
     out
 }
 
+/// Every file under `root` (links skipped, depth 6, at most `max`): for
+/// analyses such as duplicates. Not for listing to the user.
+pub fn all_files(root: &Path, key: &str, max: usize) -> Vec<FileHit> {
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            if out.len() >= max {
+                return out;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if meta.is_dir() {
+                if depth < 6 && !name.starts_with('.') && !name.eq_ignore_ascii_case("node_modules") && !name.eq_ignore_ascii_case("$recycle.bin") {
+                    stack.push((e.path(), depth + 1));
+                }
+                continue;
+            }
+            out.push(FileHit { path: e.path(), name, folder: key.to_string(), modified: meta.modified().ok(), size: meta.len(), is_dir: false });
+        }
+    }
+    out
+}
+
 pub fn view(hits: &[FileHit]) -> Vec<FileHitView> {
     let off = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
     hits.iter()

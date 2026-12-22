@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod assist;
+mod filesx;
 mod layout;
 mod model;
 pub(crate) mod more;
@@ -52,6 +53,12 @@ pub enum UndoEntry {
     Brightness { before: u32, after: u32 },
     CreatedFolder { folder: String, path: PathBuf },
     Moved { folder: String, pairs: Vec<(PathBuf, PathBuf, u64)> },
+    /// New files ZENO wrote (copies, text files, zips, summaries): undo
+    /// moves them to the Recycle Bin if they still exist.
+    CreatedFiles { folder: String, paths: Vec<PathBuf> },
+    /// "Organize by type": moves plus the category folders it created
+    /// (removed on undo only if they are empty again).
+    Organized { folder: String, pairs: Vec<(PathBuf, PathBuf, u64)>, created_dirs: Vec<PathBuf> },
 }
 
 impl UndoEntry {
@@ -64,6 +71,8 @@ impl UndoEntry {
             UndoEntry::Brightness { before, .. } => format!("the brightness change (back to {before}%)"),
             UndoEntry::CreatedFolder { path, .. } => format!("creating the folder {}", path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
             UndoEntry::Moved { pairs, .. } => format!("moving {} file(s)", pairs.len()),
+            UndoEntry::CreatedFiles { paths, .. } => format!("creating {} file(s)", paths.len()),
+            UndoEntry::Organized { pairs, .. } => format!("organizing {} file(s)", pairs.len()),
             UndoEntry::PowerPlan { before_name, .. } => format!("the power plan change (back to {before_name})"),
         }
     }
@@ -1261,6 +1270,10 @@ impl Broker {
             FindFiles { query, ext, period, folder } => self.find_files(ctx, ord, query.as_deref(), ext, period.as_deref(), folder.as_deref()),
             OpenBeside { .. } | OrganizePreview { .. } | WatchDownload | DraftMessage { .. } | SendDraft { .. } => self.exec_more(ctx, ord, a, sess),
             Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. } | RunningApps => self.exec_layout(ctx, ord, a, sess),
+            DocSummary { .. } | DocRead { .. } | DocSearch { .. } | DocExtract { .. } | DocCompare { .. } | DocAsk { .. } | DocSaveSummary { .. } | CopyResults { .. }
+            | CreateFile { .. } | OrganizeApply { .. } | FindDuplicates { .. } | FolderSizes { .. } | Compress { .. } | ExtractArchive { .. } | BackupFolder { .. } => {
+                self.exec_files_ext(ctx, ord, a)
+            }
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
                 let kw = kw.trim_end_matches('s');
@@ -1892,7 +1905,7 @@ impl Broker {
             UndoEntry::Bounds { identity, .. } | UndoEntry::Show { identity, .. } => self.granted(Scope::App(identity.app.clone())),
             UndoEntry::Volume { .. } | UndoEntry::Mute { .. } => self.granted(Scope::Connector("audio".into())),
             UndoEntry::Brightness { .. } => self.granted(Scope::Connector("display".into())),
-            UndoEntry::CreatedFolder { folder, .. } | UndoEntry::Moved { folder, .. } => self.granted(Scope::Folder(folder.clone())),
+            UndoEntry::CreatedFolder { folder, .. } | UndoEntry::Moved { folder, .. } | UndoEntry::CreatedFiles { folder, .. } | UndoEntry::Organized { folder, .. } => self.granted(Scope::Folder(folder.clone())),
             UndoEntry::PowerPlan { .. } => self.granted(Scope::Connector("devices".into())),
         };
         if !allowed {
@@ -1943,6 +1956,15 @@ impl Broker {
                     let b = d.set_brightness(*before).map_err(Self::adapter_err)?;
                     Ok((if (b as i32 - *before as i32).abs() <= 2 { StepStatus::Verified } else { StepStatus::Unverified }, format!("brightness {b}"), None))
                 }
+                UndoEntry::CreatedFiles { paths, .. } => {
+                    let present: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
+                    if present.is_empty() {
+                        return conflict("the files are already gone");
+                    }
+                    d.recycle(&present).map_err(Self::adapter_err)?;
+                    let left = present.iter().filter(|p| p.exists()).count();
+                    Ok((if left == 0 { StepStatus::Verified } else { StepStatus::Unverified }, format!("{} new file(s) moved to the Recycle Bin", present.len() - left), None))
+                }
                 UndoEntry::CreatedFolder { path, .. } => {
                     let empty = std::fs::read_dir(path).map(|mut r| r.next().is_none()).unwrap_or(false);
                     if !empty {
@@ -1960,7 +1982,7 @@ impl Broker {
                     let ok = back.iter().any(|p| &p.guid == before_guid && p.active);
                     Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, "previous plan active".into(), None))
                 }
-                UndoEntry::Moved { pairs, .. } => {
+                UndoEntry::Moved { pairs, .. } | UndoEntry::Organized { pairs, .. } => {
                     for (from, to, size) in pairs {
                         let same = std::fs::metadata(to).map(|m| m.is_dir() || m.len() == *size).unwrap_or(false);
                         if !same || from.exists() {
@@ -1971,6 +1993,12 @@ impl Broker {
                         std::fs::rename(to, from).map_err(|e| (StepStatus::Failed, ErrorCode::AdapterError, e.to_string()))?;
                     }
                     let ok = pairs.iter().all(|(f, t, _)| f.exists() && !t.exists());
+                    if let UndoEntry::Organized { created_dirs, .. } = &e2 {
+                        for d in created_dirs {
+                            // remove_dir only succeeds on an empty folder.
+                            let _ = std::fs::remove_dir(d);
+                        }
+                    }
                     Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, "moved back".into(), None))
                 }
             }
@@ -2032,6 +2060,16 @@ fn tool_of(a: &Action) -> &'static str {
         FullScreen { .. } => "input.keys",
         CloseApp { .. } => "window.close",
         RunningApps => "apps.running",
+        DocSummary { .. } | DocRead { .. } | DocSearch { .. } | DocExtract { .. } | DocCompare { .. } | DocAsk { .. } => "doc.read",
+        DocSaveSummary { .. } => "doc.write_summary",
+        CopyResults { .. } => "files.copy",
+        CreateFile { .. } => "files.create",
+        OrganizeApply { .. } => "files.organize",
+        FindDuplicates { .. } => "files.duplicates",
+        FolderSizes { .. } => "files.sizes",
+        Compress { .. } => "files.compress",
+        ExtractArchive { .. } => "files.extract",
+        BackupFolder { .. } => "files.backup",
         SetPowerPlan { .. } => "power.plan",
         Session { op: crate::adapters::desktop::SessionOp::CancelShutdown } => "session.cancel",
         Session { .. } => "session.power",
