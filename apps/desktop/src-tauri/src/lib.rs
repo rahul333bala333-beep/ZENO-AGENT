@@ -657,14 +657,14 @@ async fn setup_info(app: AppHandle) -> Result<setup::SetupInfo, String> {
 
 /// Install the speech engine (user clicked "Set up voice"; downloads).
 #[tauri::command]
-async fn provision_assistant(window: tauri::Window, app: AppHandle, gpu: bool, download_model: bool) -> Result<(), String> {
+async fn provision_assistant(window: tauri::Window, app: AppHandle, gpu: bool, download_model: bool, model: Option<String>, install_python: Option<bool>) -> Result<(), String> {
     if window.label() != "main" {
         return Err("setup can only be started from ZENO's main window".into());
     }
     let rd = app.path().resource_dir().ok();
     let h = app.clone();
     let r = tauri::async_runtime::spawn_blocking(move || {
-        setup::provision(rd.as_deref(), gpu, download_model, |line| {
+        setup::provision(rd.as_deref(), gpu, download_model, model.as_deref().unwrap_or("small"), install_python.unwrap_or(false), |line| {
             let _ = h.emit("zeno://setup", json!({"line": line}));
         })
     })
@@ -702,6 +702,25 @@ fn ai_status(state: State<'_, AppState>) -> Value {
         "keys": keys,
         "sidecar": state.sidecar.lock().status().available,
     })
+}
+
+/// This PC's hardware, what ZENO recommends for it, and which optional
+/// capabilities are available right now.
+#[tauri::command]
+async fn system_profile(state: State<'_, AppState>) -> Result<Value, String> {
+    let b = state.broker.clone();
+    let speech = state.sidecar.lock().status();
+    tauri::async_runtime::spawn_blocking(move || {
+        let h = zeno_broker::hardware::detect();
+        let lang = b.preferences().into_iter().find(|(k, _)| k == "language" || k == "reply_language").map(|(_, v)| v).unwrap_or_default();
+        let tamil = lang == "ta" || lang == "tanglish";
+        let r = zeno_broker::hardware::recommend(&h, tamil);
+        let mut caps = b.capabilities();
+        caps.insert(0, json!({"id": "speech", "name": "Speech engine", "ok": speech.available, "detail": speech.device.clone().or(speech.reason.clone()).unwrap_or_default()}));
+        json!({"hardware": h, "recommendation": r, "capabilities": caps})
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Is Ollama running on this PC, and with which models?
@@ -1099,7 +1118,8 @@ pub fn run() {
             set_plugin_enabled,
             open_plugins_folder,
             list_schedules,
-            ollama_status
+            ollama_status,
+            system_profile
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZENO");

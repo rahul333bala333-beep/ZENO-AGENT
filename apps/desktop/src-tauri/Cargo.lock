@@ -5235,7 +5235,7 @@ dependencies = [
 
 [[package]]
 name = "zeno-broker"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -5259,7 +5259,7 @@ dependencies = [
 
 [[package]]
 name = "zeno-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "hex",

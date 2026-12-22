@@ -3,7 +3,7 @@ import type { AppStatus, ToolSpecView } from "@zeno/contracts";
 import { Badge, Card, SectionTitle } from "@/components/ui/primitives";
 import { SubTabs } from "@/components/ui/SubTabs";
 import { DevicesView, PerformanceView } from "@/components/PerformanceView";
-import { zeno, type DbHealth } from "@/lib/zeno";
+import { zeno, type DbHealth, type SystemProfile } from "@/lib/zeno";
 import { localVoices } from "@/lib/speech";
 import { all as allLatency, clear as clearLatency, ignoredCounts, onLatency, reportText, summarize } from "@/lib/latency";
 
@@ -96,6 +96,39 @@ export function SystemView({ status, refreshKey }: { status: AppStatus | null; r
       {tab === "performance" && <PerformanceView />}
       {tab === "devices" && <DevicesView />}
     </div>
+  );
+}
+
+function ProfileCard({ refreshKey }: { refreshKey: number }) {
+  const [p, setP] = useState<SystemProfile | null>(null);
+  useEffect(() => {
+    zeno.systemProfile().then(setP).catch(() => setP(null));
+  }, [refreshKey]);
+  if (!p) return null;
+  const h = p.hardware;
+  return (
+    <Card className="mb-6 p-4 text-sm">
+      <h3 className="mb-1 font-semibold">This PC and what ZENO can use</h3>
+      <p className="text-xs text-muted">
+        {h.cpu} · {h.threads} threads · {h.ram_gb.toFixed(1)} GB RAM · {h.gpus.map((g) => g.name).join(", ") || "no GPU"} · {h.os} (build {h.build}) ·{" "}
+        {h.free_disk_gb.toFixed(0)} GB free
+      </p>
+      <ul className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1">
+        {p.capabilities.map((c) => (
+          <li key={c.id} className="flex items-start gap-2">
+            <Badge tone={c.ok ? "ok" : "neutral"}>{c.ok ? "Yes" : "No"}</Badge>
+            <span>
+              {c.name}
+              <span className="block text-xs text-muted">{c.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-muted">
+        Recommended here: speech “{p.recommendation.speech_model}” on the {p.recommendation.speech_device === "cuda" ? "GPU" : "CPU"}
+        {p.recommendation.conversation_model ? `, conversation model ${p.recommendation.conversation_model}` : ""}.
+      </p>
+    </Card>
   );
 }
 
@@ -196,6 +229,7 @@ function SystemOverview({ status, refreshKey }: { status: AppStatus | null; refr
       </div>
 
       <LatencyCard />
+      <ProfileCard refreshKey={refreshKey} />
       <DatabaseCard refreshKey={refreshKey} />
 
       {status && (status.recovery.interrupted_tasks > 0 || status.recovery.unknown_intents > 0) && (

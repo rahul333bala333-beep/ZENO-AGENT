@@ -29,6 +29,7 @@ pub mod files;
 pub mod jobs;
 pub mod llm;
 pub mod fuzzy;
+pub mod hardware;
 pub mod keys;
 pub mod marks;
 pub mod nlg;

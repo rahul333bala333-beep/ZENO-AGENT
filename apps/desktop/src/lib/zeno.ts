@@ -197,6 +197,7 @@ export const zeno = {
   setPluginEnabled: (id: string, on: boolean) => call<void>("set_plugin_enabled", { id, on }),
   openPluginsFolder: () => call<string>("open_plugins_folder"),
   schedules: () => call<ScheduleView[]>("list_schedules"),
+  systemProfile: () => call<SystemProfile>("system_profile"),
   ollamaStatus: () => call<{ running: boolean; models: string[]; error?: string }>("ollama_status"),
   everydayPlan: () => call<EverydayReport>("everyday_plan"),
   setEverydayControls: (on: boolean) => call<EverydayReport>("set_everyday_controls", { on }),
@@ -205,6 +206,12 @@ export const zeno = {
   overlayMic: () => call<void>("overlay_mic"),
   dbBackupNow: () => call<DbBackup>("db_backup_now"),
 };
+
+export interface SystemProfile {
+  hardware: { cpu: string; cores: number; threads: number; ram_gb: number; gpus: { name: string; vendor: string; vram_gb: number | null }[]; os: string; build: number; arch: string; battery: boolean; free_disk_gb: number };
+  recommendation: { speech_model: string; speech_device: string; gpu_libraries: boolean; conversation_model: string | null; notes: string[]; supported: boolean };
+  capabilities: { id: string; name: string; ok: boolean; detail: string }[];
+}
 
 export interface PluginView {
   id: string;

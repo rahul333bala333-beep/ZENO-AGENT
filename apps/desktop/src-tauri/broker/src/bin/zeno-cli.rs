@@ -146,6 +146,13 @@ fn main() {
             let b = make_broker(&a);
             println!("{}", serde_json::to_string_pretty(&b.list_plugins()).unwrap());
         }
+        // This PC's hardware and what ZENO would install/use on it.
+        "profile" => {
+            let t0 = Instant::now();
+            let h = zeno_broker::hardware::detect();
+            let ms = t0.elapsed().as_millis();
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({"hardware": h, "detect_ms": ms, "recommendation": zeno_broker::hardware::recommend(&h, true)})).unwrap());
+        }
         "parse" => {
             let t = a.text.clone().unwrap_or_else(|| usage());
             let i = zeno_broker::parser::parse(&t, source);

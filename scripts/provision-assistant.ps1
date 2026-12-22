@@ -7,7 +7,11 @@
   (it downloads Python packages and, optionally, the speech model). It can
   also be run by hand. Nothing here needs administrator rights.
 
-  * Finds Python 3.11+ (the py launcher or python.exe on PATH; or -Python).
+  * Finds Python 3.11+ (ZENO's own per-user copy, the py launcher or
+    python.exe on PATH; or -Python). With -InstallPython and none found, it
+    downloads the official python.org installer, checks its Authenticode
+    signature (Python Software Foundation) and installs it for this user
+    only into %LOCALAPPDATA%\ZENO\python (no PATH change, no admin).
   * Creates %LOCALAPPDATA%\ZENO\engine\.venv and installs a private copy
     of the bundled zeno-assistant package from -Source (the install folder
     is never written to) with pinned extras (speech, and
@@ -27,7 +31,8 @@ param(
   [switch]$DownloadModel,
   [switch]$Gpu,
   [ValidateSet("small", "base", "tiny")][string]$Model = "small",
-  [string]$Python = ""
+  [string]$Python = "",
+  [switch]$InstallPython
 )
 $ErrorActionPreference = "Stop"
 function Step($m) { Write-Output "ZENO-STEP $m" }
@@ -41,6 +46,8 @@ if (-not (Test-Path (Join-Path $Source "pyproject.toml"))) { throw "The bundled 
 Step "Looking for Python 3.11 or newer"
 $candidates = @()
 if ($Python) { $candidates += , @($Python) }
+$own = Join-Path $root "python\python.exe"
+if (Test-Path $own) { $candidates += , @($own) }
 if (Get-Command py -ErrorAction SilentlyContinue) { $candidates += , @("py", "-3.12"); $candidates += , @("py", "-3.11"); $candidates += , @("py", "-3") }
 if (Get-Command python -ErrorAction SilentlyContinue) { $candidates += , @("python") }
 $py = $null
@@ -51,7 +58,28 @@ foreach ($c in $candidates) {
     if ($LASTEXITCODE -eq 0 -and $ver -and [version]$ver -ge [version]"3.11") { $py = $c; break }
   } catch { }
 }
-if (-not $py) { throw "Python 3.11+ was not found. Install it from python.org (or: winget install Python.Python.3.12), then click Set up again." }
+if (-not $py -and $InstallPython) {
+  $pv = "3.12.8"
+  $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
+  $url = "https://www.python.org/ftp/python/$pv/python-$pv-$arch.exe"
+  $tmp = Join-Path $env:TEMP "zeno-python-$pv-$arch.exe"
+  Step "Downloading Python $pv (about 25 MB) from python.org"
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
+  $sig = Get-AuthenticodeSignature -FilePath $tmp
+  if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Python Software Foundation") {
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+    throw "The Python installer's signature didn't verify; nothing was installed."
+  }
+  Step "Installing Python for this user only"
+  $target = Join-Path $root "python"
+  $proc = Start-Process -FilePath $tmp -Wait -PassThru -ArgumentList @("/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_launcher=0", "Include_test=0", "Include_doc=0", "Include_tcltk=0", "Shortcuts=0", "AssociateFiles=0", "TargetDir=$target")
+  Remove-Item $tmp -ErrorAction SilentlyContinue
+  if ($proc.ExitCode -ne 0 -or -not (Test-Path $own)) { throw "Python setup failed (code $($proc.ExitCode))." }
+  $py = @($own)
+  $ver = & $own -c "import sys; print('%d.%d' % sys.version_info[:2])"
+}
+if (-not $py) { throw "Python 3.11+ was not found. Click Set up again and allow ZENO to install it, or install it from python.org." }
 Step "Using Python $ver"
 
 $venv = Join-Path $dest ".venv"

@@ -1,6 +1,6 @@
 [package]
 name = "zeno-broker"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 description = "ZENO trusted Windows action broker: parser, tool registry, policy, task state, target registry, SQLite store and real Windows adapters."
 license = "UNLICENSED"

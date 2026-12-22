@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ZENO",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "ai.zeno.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -31,11 +31,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "resources": {
       "../../../workers/assistant/zeno_assistant/*.py": "assistant/zeno_assistant/",
       "../../../workers/assistant/pyproject.toml": "assistant/pyproject.toml",
-      "../../../scripts/provision-assistant.ps1": "scripts/provision-assistant.ps1"
+      "../../../scripts/provision-assistant.ps1": "scripts/provision-assistant.ps1",
+      "../../../examples/plugins/focus-time/plugin.json": "examples/plugins/focus-time/plugin.json"
     },
     "copyright": "ZENO. Internal test build. Not for distribution.",
     "publisher": "ZENO",

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Mic } from "lucide-react";
 import { Badge, Button, Card, Switch } from "@/components/ui/primitives";
-import { inTauri, zeno } from "@/lib/zeno";
+import { inTauri, zeno, type SystemProfile } from "@/lib/zeno";
 import type { Prefs } from "@/components/SettingsPanel";
 
 interface SetupInfo {
@@ -82,12 +82,22 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
   const [result, setResult] = useState<string | null>(null);
   const [granted, setGranted] = useState(false);
   const [tryOut, setTryOut] = useState<string | null>(null);
+  const [profile, setProfile] = useState<SystemProfile | null>(null);
+  const [everyday, setEveryday] = useState(false);
 
   const refresh = () => {
     if (inTauri) setupInfo().then(setInfo).catch(() => setInfo(null));
   };
   useEffect(() => {
     refresh();
+    if (inTauri)
+      zeno
+        .systemProfile()
+        .then((p) => {
+          setProfile(p);
+          setGpu(p.recommendation.gpu_libraries);
+        })
+        .catch(() => setProfile(null));
     navigator.mediaDevices
       ?.enumerateDevices()
       .then((d) => setMics(d.filter((x) => x.kind === "audioinput")))
@@ -184,8 +194,26 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
                 the multilingual speech model (about 480 MB) into your user folder. Typed commands work without it.
               </p>
             )}
+            {profile && (
+              <div className="mt-3 rounded-xl border border-line p-3 text-xs">
+                <div className="font-semibold">This PC</div>
+                <div className="text-muted">
+                  {profile.hardware.cpu} · {profile.hardware.threads} threads · {profile.hardware.ram_gb.toFixed(1)} GB RAM ·{" "}
+                  {profile.hardware.gpus.map((g) => `${g.name}${g.vram_gb ? ` ${g.vram_gb.toFixed(0)} GB` : ""}`).join(", ") || "no GPU"} · {profile.hardware.os}
+                </div>
+                <div className="mt-1">
+                  Recommended: speech “{profile.recommendation.speech_model}” on the {profile.recommendation.speech_device === "cuda" ? "GPU" : "CPU"}
+                  {profile.recommendation.conversation_model ? `; conversation model ${profile.recommendation.conversation_model} (Ollama, optional)` : ""}.
+                </div>
+                {profile.recommendation.notes.map((n) => (
+                  <div key={n} className="text-warn">
+                    {n}
+                  </div>
+                ))}
+              </div>
+            )}
             <ul className="mt-3 space-y-1 text-sm">
-              <li>Python 3.11+: {info?.python ? <Badge tone="ok">{info.python}</Badge> : <Badge tone="warn">Not found: install from python.org first</Badge>}</li>
+              <li>Python 3.11+: {info?.python ? <Badge tone="ok">{info.python}</Badge> : <Badge tone="warn">Not found: ZENO installs its own copy (python.org, ~25 MB, this user only)</Badge>}</li>
               <li>NVIDIA GPU: {info?.nvidia_gpu ? <Badge tone="ok">{info.nvidia_gpu}</Badge> : <Badge tone="neutral">None (CPU, slower)</Badge>}</li>
             </ul>
             <div className="mt-3 space-y-2">
@@ -203,14 +231,19 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
             <div className="mt-4 flex items-center gap-2">
               <Button
                 variant="gold"
-                disabled={running || !info?.python || !info?.source_bundled}
+                disabled={running || !info?.source_bundled}
                 onClick={async () => {
                   setRunning(true);
                   setLines([]);
                   setResult(null);
                   try {
                     const { invoke } = await import("@tauri-apps/api/core");
-                    await invoke("provision_assistant", { gpu: gpu && !!info?.nvidia_gpu, downloadModel: model });
+                    await invoke("provision_assistant", {
+                      gpu: gpu && !!info?.nvidia_gpu,
+                      downloadModel: model,
+                      model: profile?.recommendation.speech_model ?? "small",
+                      installPython: !info?.python,
+                    });
                   } catch (e) {
                     setRunning(false);
                     setResult(String(e));
@@ -245,6 +278,29 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
                 onCheckedChange={async (v) => {
                   await zeno.setGrant("app", "notepad", v).catch(() => {});
                   setGranted(v);
+                }}
+              />
+            </label>
+            <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-line p-3 text-sm">
+              <span>
+                Everyday PC Controls <span className="text-muted">(recommended for the PC's owner)</span>
+                <span className="block text-xs text-muted">
+                  Allows everyday apps, sound, media, display, devices, system status and your personal folders in one step, so routine requests
+                  don't stop for a permission each time. Moving or deleting files, running code, sending, settings and power still ask you every
+                  time; passwords and payments are always yours. You can turn it off in Permissions.
+                </span>
+              </span>
+              <Switch
+                label="Everyday PC Controls"
+                checked={everyday}
+                onCheckedChange={async (v) => {
+                  try {
+                    await zeno.setEverydayControls(v);
+                    setEveryday(v);
+                    if (v) setGranted(true);
+                  } catch {
+                    /* stays off */
+                  }
                 }}
               />
             </label>

@@ -207,4 +207,36 @@ impl Broker {
         let _ = self.store.lock().set_pref("everyday_granted", &serde_json::to_string(&added).unwrap_or_default());
         Ok(EverydayReport { enabled: true, ..plan })
     }
+
+    /// Optional capabilities and whether this PC has them now (for the
+    /// setup wizard and System page). Read-only checks, a few seconds at most.
+    pub fn capabilities(&self) -> Vec<serde_json::Value> {
+        use serde_json::json;
+        let pref = |k: &str| self.store.lock().get_pref(k).ok().flatten();
+        let mut v = Vec::new();
+        let ollama = crate::llm::ollama_models(pref("ai_endpoint").as_deref());
+        let provider = pref("ai_provider").unwrap_or_else(|| "none".into());
+        v.push(json!({"id": "conversation", "name": "Conversation model", "ok": provider != "none" && (crate::reasoning::is_cloud(&provider) || ollama.as_ref().map(|m| !m.is_empty()).unwrap_or(false)),
+            "detail": match (&provider[..], &ollama) {
+                ("none", Ok(m)) if !m.is_empty() => format!("Ollama has {} model(s); choose it in Settings", m.len()),
+                ("none", _) => "Not chosen (commands work offline without it)".to_string(),
+                ("ollama", Ok(m)) => format!("Ollama: {}", if m.is_empty() { "no models pulled".to_string() } else { m.join(", ") }),
+                ("ollama", Err(e)) => e.clone(),
+                (p, _) => format!("{} (cloud, with your consent)", crate::reasoning::provider_name(p)),
+            }}));
+        let edge = desktop::app_by_id("edge").map(|a| self.desktop.is_installed(&a)).unwrap_or(false);
+        v.push(json!({"id": "browser", "name": "Automation browser", "ok": edge && self.browser_fn.lock().is_some(), "detail": if !edge { "Microsoft Edge not found" } else if self.browser_fn.lock().is_none() { "Needs the assistant engine (Setup)" } else { "Playwright on Edge, own profile" }}));
+        let git = crate::devtools::git_exe();
+        v.push(json!({"id": "git", "name": "Git", "ok": git.is_some(), "detail": git.map(|g| g.display().to_string()).unwrap_or_else(|| "Not installed".into())}));
+        let editors: Vec<String> = desktop::catalog().into_iter().filter(|a| a.opens_folders && a.id != "explorer" && self.desktop.is_installed(a)).map(|a| a.name.to_string()).collect();
+        v.push(json!({"id": "editor", "name": "Code editor", "ok": !editors.is_empty(), "detail": if editors.is_empty() { "None found".to_string() } else { editors.join(", ") }}));
+        let ds = self.window.displays();
+        v.push(json!({"id": "displays", "name": "Displays", "ok": !ds.is_empty(), "detail": ds.iter().map(|d| format!("{}: {}×{} at {}%", d.index, d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top, d.scale_percent)).collect::<Vec<_>>().join("; ")}));
+        v.push(json!({"id": "apps", "name": "Apps found", "ok": true, "detail": format!("{} apps on the Start menu", desktop::discovered_apps().len())}));
+        v.push(json!({"id": "calendar", "name": "Calendar", "ok": self.secret_present("calendar_ics") || pref("calendar_file").is_some(), "detail": "Settings › Connectors"}));
+        v.push(json!({"id": "email", "name": "Email", "ok": self.secret_present("email_imap") && pref("email_host").is_some(), "detail": "Settings › Connectors"}));
+        v.push(json!({"id": "everyday", "name": "Everyday PC Controls", "ok": self.everyday_enabled(), "detail": if self.everyday_enabled() { "On" } else { "Off (Permissions)" }}));
+        v
+    }
 }
+

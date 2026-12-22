@@ -27,6 +27,10 @@ impl Broker {
         self.secrets.lock().clone().and_then(|f| f(name))
     }
 
+    pub(crate) fn secret_present(&self, name: &str) -> bool {
+        self.secret(name).map(|s| !s.is_empty()).unwrap_or(false)
+    }
+
     /// The calendar text: a private ICS address (Credential Manager) or an
     /// .ics file inside a granted folder (preference `calendar_file`). Cached.
     fn calendar_text(&self) -> Result<String, Done> {

@@ -30,6 +30,16 @@ fn no_window(cmd: &mut Command) -> &mut Command {
 }
 
 fn python_version() -> Option<String> {
+    // ZENO's own per-user Python (installed by setup when none was found).
+    if let Some(own) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("ZENO\\python\\python.exe")).filter(|p| p.is_file()) {
+        let mut c = Command::new(&own);
+        c.args(["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"]).stdin(Stdio::null());
+        if let Ok(o) = no_window(&mut c).output() {
+            if o.status.success() {
+                return Some(String::from_utf8_lossy(&o.stdout).trim().to_string());
+            }
+        }
+    }
     for (exe, args) in [("py", vec!["-3"]), ("python", vec![])] {
         let mut c = Command::new(exe);
         c.args(&args).args(["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"]).stdin(Stdio::null()).stderr(Stdio::null());
@@ -89,7 +99,7 @@ pub fn info(resource_dir: Option<&Path>, version: &str) -> SetupInfo {
 
 /// Run the bundled provisioning script; `on_line` gets each progress line.
 /// Returns Ok on exit code 0. Only validated switches are passed.
-pub fn provision(resource_dir: Option<&Path>, gpu: bool, download_model: bool, mut on_line: impl FnMut(String)) -> Result<(), String> {
+pub fn provision(resource_dir: Option<&Path>, gpu: bool, download_model: bool, model: &str, install_python: bool, mut on_line: impl FnMut(String)) -> Result<(), String> {
     let script = bundled_script(resource_dir).ok_or("the setup script is missing from this installation (use Repair in Apps > Installed apps)")?;
     let source = bundled_source(resource_dir).ok_or("the speech engine source is missing from this installation")?;
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
@@ -101,6 +111,12 @@ pub fn provision(resource_dir: Option<&Path>, gpu: bool, download_model: bool, m
     }
     if download_model {
         cmd.arg("-DownloadModel");
+    }
+    if matches!(model, "small" | "base" | "tiny") {
+        cmd.arg("-Model").arg(model);
+    }
+    if install_python {
+        cmd.arg("-InstallPython");
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = no_window(&mut cmd).spawn().map_err(|e| format!("could not start the setup: {e}"))?;
