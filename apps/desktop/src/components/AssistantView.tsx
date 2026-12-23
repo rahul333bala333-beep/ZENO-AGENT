@@ -95,8 +95,9 @@ export function AssistantView(props: {
         <Robot state={props.robot} analyser={props.analyser} speechWord={props.speechWord} reducedMotion={props.reducedMotion} />
       </div>
 
-      <div className="scroll-thin relative z-10 w-full max-w-[760px] overflow-y-auto">
-      <div className="flex min-h-full flex-col justify-center gap-6 px-[6%] pb-28 pt-8">
+      {/* The conversation scrolls above the profile button, never under it. */}
+      <div className="scroll-thin relative z-10 mb-24 w-full max-w-[760px] overflow-y-auto">
+      <div className="flex min-h-full flex-col justify-center gap-6 px-[6%] pb-4 pt-8">
         <div className="h-7">
           {onDevice(label) && (
             <div className="inline-flex items-center gap-2 text-lg text-text/90">

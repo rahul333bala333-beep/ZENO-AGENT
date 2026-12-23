@@ -251,15 +251,25 @@ pub fn snapshot(s: &SystemSnapshot, deep: bool, lang: SpokenLang, seed: u64) -> 
     t
 }
 
+/// The biggest app the owner could close. Never a part of Windows, a security
+/// service, a browser engine inside other apps, or ZENO's own processes.
+fn worth_closing(s: &SystemSnapshot) -> Option<&crate::adapters::desktop::ProcUse> {
+    const NOT_APPS: &[&str] = &[
+        "msedgewebview2", "msmpeng", "mssense", "dwm", "explorer", "svchost", "system", "registry", "memcompression", "memory compression", "csrss", "wininit", "winlogon", "services", "lsass", "searchindexer", "searchhost",
+        "startmenuexperiencehost", "shellexperiencehost", "textinputhost", "ctfmon", "sihost", "taskhostw", "runtimebroker", "applicationframehost", "audiodg", "conhost", "fontdrvhost", "wmiprvse", "ollama", "ollama_llama_server", "llama-server", "zeno-desktop", "zeno-cli", "python",
+    ];
+    s.top_memory.iter().find(|m| !NOT_APPS.contains(&m.name.to_lowercase().trim_end_matches(".exe")))
+}
+
 /// Proactive suggestions from a measurement: things the user may ask ZENO
 /// to do next. Suggestions only; ZENO never acts on them by itself.
 pub fn suggestions(s: &SystemSnapshot, lang: SpokenLang) -> Vec<String> {
     let mut out = Vec::new();
     for c in causes(s) {
         let line = match (c, lang) {
-            (Cause::MemoryFull, SpokenLang::English) => s.top_memory.first().map(|m| format!("Closing {} would free about {:.1} GB (say \"close {}\").", app_label(&m.name), gb(m.memory_mb), app_label(&m.name).to_lowercase())),
-            (Cause::MemoryFull, SpokenLang::Tanglish) => s.top_memory.first().map(|m| format!("{} close pannina {:.1} GB free aagum (\"close {}\" nu sollunga).", app_label(&m.name), gb(m.memory_mb), app_label(&m.name).to_lowercase())),
-            (Cause::MemoryFull, SpokenLang::Tamil) => s.top_memory.first().map(|m| format!("{}-ஐ மூடினால் சுமார் {:.1} GB விடுபடும்.", app_label(&m.name), gb(m.memory_mb))),
+            (Cause::MemoryFull, SpokenLang::English) => worth_closing(s).map(|m| format!("Closing {} would free about {:.1} GB (say \"close {}\").", app_label(&m.name), gb(m.memory_mb), app_label(&m.name).to_lowercase())),
+            (Cause::MemoryFull, SpokenLang::Tanglish) => worth_closing(s).map(|m| format!("{} close pannina {:.1} GB free aagum (\"close {}\" nu sollunga).", app_label(&m.name), gb(m.memory_mb), app_label(&m.name).to_lowercase())),
+            (Cause::MemoryFull, SpokenLang::Tamil) => worth_closing(s).map(|m| format!("{}-ஐ மூடினால் சுமார் {:.1} GB விடுபடும்.", app_label(&m.name), gb(m.memory_mb))),
             (Cause::DiskFull, SpokenLang::English) => Some("Say \"what's taking space in Downloads\" and I'll show the biggest items.".into()),
             (Cause::DiskFull, SpokenLang::Tanglish) => Some("\"Downloads-la enna space edukkudhu\" nu kelunga, periya files kaattuven.".into()),
             (Cause::DiskFull, SpokenLang::Tamil) => Some("“Downloads-இல் எது இடத்தை எடுக்கிறது” என்று கேளுங்கள்; பெரிய கோப்புகளைக் காட்டுவேன்.".into()),
@@ -328,6 +338,12 @@ mod tests {
         let sg = suggestions(&s, SpokenLang::English);
         assert!(sg.iter().any(|x| x.contains("Closing Chrome would free about 2.1 GB")), "{sg:?}");
         assert!(sg.iter().any(|x| x.contains("what's taking space")), "{sg:?}");
+        // Parts of Windows, security and ZENO's own engine are never offered.
+        let mut own = snap();
+        let app = own.top_memory[0].clone();
+        own.top_memory = ["msedgewebview2.exe", "MsMpEng.exe", "explorer.exe", "ollama.exe"].iter().map(|n| crate::adapters::desktop::ProcUse { name: n.to_string(), ..app.clone() }).chain([app.clone()]).collect();
+        let sg = suggestions(&own, SpokenLang::English);
+        assert!(sg.iter().any(|x| x.contains("Closing Chrome")) && !sg.iter().any(|x| x.contains("webview") || x.contains("Defender") || x.contains("Explorer")), "{sg:?}");
         let calm = SystemSnapshot { cpu: 5.0, memory_used_mb: 2000, disks: vec![], ..snap() };
         assert!(suggestions(&calm, SpokenLang::English).is_empty());
         assert!(snapshot(&calm, true, SpokenLang::English, 0).starts_with("Nothing stood out") || snapshot(&calm, true, SpokenLang::English, 0).starts_with("Over 30 seconds"));

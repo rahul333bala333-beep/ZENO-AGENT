@@ -39,7 +39,7 @@ export function RoutineEditor() {
     const n = name.trim().toLowerCase();
     if (!n) return setVersions([]);
     zeno.routineVersions(n).then(setVersions).catch(() => setVersions([]));
-  }, [name, routines.length]);
+  }, [name, routines]);
 
   const load = (r: RoutineRow) => {
     setName(r.name);
