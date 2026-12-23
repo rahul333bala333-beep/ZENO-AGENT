@@ -49,8 +49,8 @@ COMPRESSION_REJECT = 2.4  # repetition loops ("you you you ...")
 
 def beam_for(samples: int, device: str | None) -> int:
     """Beam width. Sentences on a GPU get Whisper's usual search: 26 native
-    Tamil recordings (FLEURS) went from 27.2 % to 24.4 % character errors for
-    0.06 s more. Short commands and CPU-only PCs stay greedy, as measured."""
+    Tamil recordings (FLEURS), four runs each: 24.4-26.5 % character errors
+    instead of 27.2-31.6 %, for under 0.1 s more. Short commands and CPU-only PCs stay greedy, as measured."""
     forced = os.environ.get("ZENO_WHISPER_BEAM")
     if forced:
         return max(1, int(forced))

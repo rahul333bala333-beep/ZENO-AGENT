@@ -45,9 +45,8 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
     loadCatalog();
     zeno.everydayPlan().then((p) => setPersonal(p.folders)).catch(() => {});
   }, []);
-  const apps = (catalog?.apps ?? []).filter((a) => showAll || !a.discovered || has("app", a.id));
-
   const has = (kind: string, id: string) => grants.some((g) => g.scope_kind === kind && g.scope_value === id);
+  const apps = (catalog?.apps ?? []).filter((a) => showAll || !a.discovered || has("app", a.id));
   const toggle = async (kind: string, value: string, v: boolean) => {
     setError(null);
     try {

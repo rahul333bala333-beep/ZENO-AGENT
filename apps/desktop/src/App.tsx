@@ -8,6 +8,7 @@ import { SystemView } from "@/components/SystemView";
 import { PermissionsView } from "@/components/PermissionsView";
 import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsPanel";
 import { FirstRun } from "@/components/FirstRun";
+import { ViewBoundary } from "@/components/ViewBoundary";
 import { initialState, isBusy, reduce, robotState, statusLabel } from "@/lib/store";
 import { inTauri, onBrokerEvent, onHeard, onNavigate, onOverlayMic, onSpeechStatus, zeno } from "@/lib/zeno";
 import { completeSentences, langOf, quiet, speak, speakQueued, spokenForm, setNeuralVoice } from "@/lib/speech";
@@ -16,6 +17,8 @@ import { useVoiceLoop } from "@/hooks/useVoiceLoop";
 import { ReviewPanel } from "@/components/ReviewPanel";
 import { Notices } from "@/components/Notices";
 import { emitOverlayState } from "@/lib/zeno";
+
+const VIEW_NAMES: Record<View, string> = { assistant: "Assistant", history: "Task history", automations: "Automations", system: "System", permissions: "Permissions" };
 
 export default function App() {
   const [ui, dispatch] = useReducer(reduce, initialState);
@@ -282,80 +285,86 @@ export default function App() {
           Stopped. Already done and not reversed: {ui.lastStop.committed.join("; ")}.
         </div>
       )}
-      {view === "assistant" && (
-        <AssistantView
-          ui={ui}
-          label={label}
-          analyser={mic.analyser}
-          robot={robotState(ui)}
-          speechWord={speechWord}
-          handsFree={prefs.hands_free === "on"}
-          voicePhase={voice.phase}
-          followUpEndsAt={voice.followUpEndsAt}
-          speechDevice={status?.speech.device ?? null}
-          speechWarming={status?.speech.warm_up === "pending"}
-          onToggleHandsFree={() => {
-            const next = prefs.hands_free === "on" ? "off" : "on";
-            setPrefs({ ...prefs, hands_free: next });
-            void zeno.setPref("hands_free", next).catch(() => {});
-          }}
-          onEndDictation={() => void zeno.endDictation().catch(() => {})}
-          onCloseFiles={() => dispatch({ type: "clear_files" })}
-          speechAvailable={!!status?.speech.available}
-          speechReason={status?.speech.reason ?? null}
-          spokenReplies={prefs.reply_style !== "silent"}
-          reducedMotion={prefs.reduced_motion === "on"}
-          name={prefs.preferred_name}
-          stopShortcut={status?.stop_shortcut ?? prefs.stop_shortcut}
-          onSubmit={submit}
-          onMic={toggleMic}
-          onStop={stop}
-          onPause={() => void zeno.pause()}
-          onResume={() => void zeno.resume()}
-          onToggleSpoken={() => {
-            const next = prefs.reply_style === "silent" ? "concise" : "silent";
-            if (next === "silent") quiet();
-            setPrefs({ ...prefs, reply_style: next });
-            void zeno.setPref("reply_style", next).catch(() => {});
-          }}
-          onProfile={() => setSettings(true)}
-        />
-      )}
-      {view === "history" && <HistoryView refreshKey={refreshKey} />}
-      {view === "automations" && (
-        <AutomationsView
-          liveJobs={ui.jobs}
-          refreshKey={refreshKey + unread}
-          tab={autoTab}
-          onTab={(t) => {
-            setAutoTab(t);
-            if (t === "notifications") setUnread(0);
-          }}
-          unread={autoTab === "notifications" ? 0 : unread}
-        />
-      )}
-      {view === "system" && <SystemView status={status} refreshKey={refreshKey} />}
-      {view === "permissions" && <PermissionsView onChanged={refreshStatus} />}
+      <ViewBoundary key={view} name={VIEW_NAMES[view]}>
+        {view === "assistant" && (
+          <AssistantView
+            ui={ui}
+            label={label}
+            analyser={mic.analyser}
+            robot={robotState(ui)}
+            speechWord={speechWord}
+            handsFree={prefs.hands_free === "on"}
+            voicePhase={voice.phase}
+            followUpEndsAt={voice.followUpEndsAt}
+            speechDevice={status?.speech.device ?? null}
+            speechWarming={status?.speech.warm_up === "pending"}
+            onToggleHandsFree={() => {
+              const next = prefs.hands_free === "on" ? "off" : "on";
+              setPrefs({ ...prefs, hands_free: next });
+              void zeno.setPref("hands_free", next).catch(() => {});
+            }}
+            onEndDictation={() => void zeno.endDictation().catch(() => {})}
+            onCloseFiles={() => dispatch({ type: "clear_files" })}
+            speechAvailable={!!status?.speech.available}
+            speechReason={status?.speech.reason ?? null}
+            spokenReplies={prefs.reply_style !== "silent"}
+            reducedMotion={prefs.reduced_motion === "on"}
+            name={prefs.preferred_name}
+            stopShortcut={status?.stop_shortcut ?? prefs.stop_shortcut}
+            onSubmit={submit}
+            onMic={toggleMic}
+            onStop={stop}
+            onPause={() => void zeno.pause()}
+            onResume={() => void zeno.resume()}
+            onToggleSpoken={() => {
+              const next = prefs.reply_style === "silent" ? "concise" : "silent";
+              if (next === "silent") quiet();
+              setPrefs({ ...prefs, reply_style: next });
+              void zeno.setPref("reply_style", next).catch(() => {});
+            }}
+            onProfile={() => setSettings(true)}
+          />
+        )}
+        {view === "history" && <HistoryView refreshKey={refreshKey} />}
+        {view === "automations" && (
+          <AutomationsView
+            liveJobs={ui.jobs}
+            refreshKey={refreshKey + unread}
+            tab={autoTab}
+            onTab={(t) => {
+              setAutoTab(t);
+              if (t === "notifications") setUnread(0);
+            }}
+            unread={autoTab === "notifications" ? 0 : unread}
+          />
+        )}
+        {view === "system" && <SystemView status={status} refreshKey={refreshKey} />}
+        {view === "permissions" && <PermissionsView onChanged={refreshStatus} />}
+      </ViewBoundary>
       {settings && (
-        <SettingsPanel
-          prefs={prefs}
-          onChange={setPrefs}
-          onClose={() => setSettings(false)}
-          onSetup={() => {
-            setSettings(false);
-            setSetupOpen(true);
-          }}
-        />
+        <ViewBoundary name="Settings" onClose={() => setSettings(false)}>
+          <SettingsPanel
+            prefs={prefs}
+            onChange={setPrefs}
+            onClose={() => setSettings(false)}
+            onSetup={() => {
+              setSettings(false);
+              setSetupOpen(true);
+            }}
+          />
+        </ViewBoundary>
       )}
       {setupOpen && (
-        <FirstRun
-          prefs={prefs}
-          onPrefs={setPrefs}
-          onDone={() => {
-            setSetupOpen(false);
-            refreshStatus();
-          }}
-        />
+        <ViewBoundary name="Setup" onClose={() => setSetupOpen(false)}>
+          <FirstRun
+            prefs={prefs}
+            onPrefs={setPrefs}
+            onDone={() => {
+              setSetupOpen(false);
+              refreshStatus();
+            }}
+          />
+        </ViewBoundary>
       )}
       <Notices notices={ui.notices} onDismiss={(id) => dispatch({ type: "dismiss_notice", id })} />
       {ui.review && (
