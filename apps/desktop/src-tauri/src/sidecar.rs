@@ -30,6 +30,8 @@ pub struct SpeechStatus {
     pub warm_ms: Option<u64>,
     /// Why a present GPU was not used (missing CUDA libraries, ...).
     pub gpu_fallback: Option<String>,
+    /// {"tamil_voice": bool, "reason": …}
+    pub tts: Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,6 +183,7 @@ impl Sidecar {
                         .unwrap_or_default(),
                     warm_up: caps["warm_up"].as_str().map(String::from),
                     device: caps["device"].as_str().map(String::from),
+                    tts: caps["tts"].clone(),
                     ..Default::default()
                 };
             }

@@ -52,6 +52,10 @@ struct AppState {
     sidecar: Mutex<Arc<Sidecar>>,
     shortcut: Mutex<ShortcutInfo>,
     db_path: PathBuf,
+    /// The local model server, if ZENO started it (ends with ZENO).
+    models: Arc<zeno_broker::local_model::Server>,
+    /// Set while a model is being set up; clearing it cancels the download.
+    model_setup: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -720,6 +724,108 @@ fn ai_status(state: State<'_, AppState>) -> Value {
     })
 }
 
+fn endpoint_of(b: &Broker) -> Option<String> {
+    b.preferences().into_iter().find(|(k, _)| k == "ai_endpoint").map(|(_, v)| v)
+}
+
+/// The local conversation model: what is there and what would fit this PC.
+#[tauri::command]
+async fn local_model_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let b = state.broker.clone();
+    let busy = state.model_setup.load(std::sync::atomic::Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = zeno_broker::local_model::status(endpoint_of(&b).as_deref());
+        let rec = zeno_broker::hardware::recommend(&zeno_broker::hardware::detect(), true).conversation_model;
+        let gb = rec.as_deref().and_then(zeno_broker::local_model::model_size_gb);
+        json!({"installed": st.installed, "running": st.running, "models": st.models, "recommended": rec, "recommended_gb": gb, "busy": busy})
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Set up the local model server and a model (the owner clicked; downloads
+/// are shown with their size and can be stopped and resumed).
+#[tauri::command]
+fn setup_local_model(window: tauri::Window, app: AppHandle, state: State<'_, AppState>, model: String) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    main_only(&window)?;
+    if !zeno_broker::local_model::valid_model(&model) {
+        return Err("that isn't a model name".into());
+    }
+    if state.model_setup.swap(true, Ordering::SeqCst) {
+        return Err("a model is already being set up".into());
+    }
+    let (b, server, flag) = (state.broker.clone(), state.models.clone(), state.model_setup.clone());
+    std::thread::spawn(move || {
+        let mut shown = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let mut on = |line: &str, pct: Option<u8>| {
+            if shown.elapsed().as_millis() > 300 {
+                shown = std::time::Instant::now();
+                let _ = app.emit("zeno://model", json!({"line": line, "percent": pct}));
+            }
+            flag.load(Ordering::SeqCst)
+        };
+        let ep = endpoint_of(&b);
+        let r = (|| {
+            if !zeno_broker::local_model::running(ep.as_deref()) {
+                zeno_broker::local_model::install_server(&mut on)?;
+            }
+            server.ensure(ep.as_deref())?;
+            zeno_broker::local_model::pull(ep.as_deref(), &model, &mut on)?;
+            b.set_preference("ai_provider", "ollama")?;
+            b.set_preference("ai_model", &model)
+        })();
+        flag.store(false, Ordering::SeqCst);
+        let _ = app.emit("zeno://model", json!({"done": true, "ok": r.is_ok(), "error": r.err(), "model": model}));
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_local_model(state: State<'_, AppState>) {
+    state.model_setup.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// ZENO's own Tamil voice: one short clip, made on this PC, in memory.
+#[tauri::command]
+async fn speak_clip(state: State<'_, AppState>, text: String, speed: Option<f64>) -> Result<String, String> {
+    if text.trim().is_empty() || text.chars().count() > 400 {
+        return Err("nothing to say, or too long for one clip".into());
+    }
+    let sc = state.sidecar.lock().clone();
+    let msg = json!({"type": "speak", "text": text, "speed": speed.unwrap_or(1.0).clamp(0.6, 2.0)});
+    tauri::async_runtime::spawn_blocking(move || {
+        let v = sc.request(msg, std::time::Duration::from_secs(20))?;
+        v["audio_b64"].as_str().map(String::from).ok_or_else(|| "no speech".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn voice_status(state: State<'_, AppState>) -> Value {
+    state.sidecar.lock().status().tts
+}
+
+/// Download the Tamil voice into this user's folder (the owner clicked).
+#[tauri::command]
+async fn setup_tamil_voice(window: tauri::Window, app: AppHandle) -> Result<(), String> {
+    main_only(&window)?;
+    let rd = app.path().resource_dir().ok();
+    let h = app.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        setup::tamil_voice(rd.as_deref(), |line| {
+            let _ = h.emit("zeno://setup", json!({"line": line}));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if r.is_ok() {
+        start_sidecar(app.clone());
+    }
+    r
+}
+
 /// This PC's hardware, what ZENO recommends for it, and which optional
 /// capabilities are available right now.
 #[tauri::command]
@@ -928,6 +1034,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "quit" => {
                 st.broker.stop_all();
                 st.sidecar.lock().shutdown();
+                st.models.stop();
                 app.exit(0);
             }
             _ => {}
@@ -1012,7 +1119,15 @@ pub fn run() {
             // user chose): streamed, text only. Cloud keys come from Windows
             // Credential Manager per call. The same client plans requests the
             // parser doesn't know (suggestions are parsed and checked like speech).
-            let chat = zeno_broker::llm::chat_fn(Arc::new(|p: &str| credentials::load(p)));
+            let models: Arc<zeno_broker::local_model::Server> = Arc::default();
+            let direct = zeno_broker::llm::chat_fn(Arc::new(|p: &str| credentials::load(p)));
+            let m2 = models.clone();
+            let chat: zeno_broker::dialogue::ChatFn = Arc::new(move |req, on| {
+                if req.provider == "ollama" {
+                    m2.ensure(req.endpoint.as_deref())?;
+                }
+                direct(req, on)
+            });
             broker.set_planner(Some(zeno_broker::reasoning::planner_from_chat(chat.clone())));
             broker.set_chat(Some(chat));
             // Connector secrets (calendar address, mail app password) live in
@@ -1025,7 +1140,16 @@ pub fn run() {
                 sidecar: Mutex::new(Sidecar::unavailable("starting the local speech engine…")),
                 shortcut: Mutex::new(shortcut),
                 db_path,
+                models: models.clone(),
+                model_setup: Arc::default(),
             });
+            // A chosen local model is ready before the first question.
+            if broker.preferences().iter().any(|(k, v)| k == "ai_provider" && v == "ollama") {
+                let (b, m) = (broker.clone(), models.clone());
+                std::thread::spawn(move || {
+                    let _ = m.ensure(endpoint_of(&b).as_deref());
+                });
+            }
 
             // ZENO's automation browser: Playwright from the assistant engine,
             // driving the installed Edge with its own profile (started on first use).
@@ -1135,6 +1259,12 @@ pub fn run() {
             open_plugins_folder,
             list_schedules,
             ollama_status,
+            local_model_status,
+            setup_local_model,
+            cancel_local_model,
+            speak_clip,
+            voice_status,
+            setup_tamil_voice,
             system_profile
         ])
         .run(tauri::generate_context!())

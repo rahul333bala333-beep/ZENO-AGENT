@@ -18,6 +18,9 @@
     gpu when -Gpu: CUDA 12 cuBLAS + cuDNN 9, ~1.1 GB).
   * With -DownloadModel, fetches the multilingual faster-whisper model
     (Systran/faster-whisper-<Model>, MIT) into %LOCALAPPDATA%\ZENO\models.
+  * With -TamilVoice, adds Piper (GPL-3.0, from PyPI) and the Tamil voice
+    "Rasa female" (CC-BY-4.0, AI4Bharat Rasa dataset, ~63 MB, checksum
+    pinned) into %LOCALAPPDATA%\ZENO\voices.
   * Verifies the result by importing faster_whisper in the new venv.
 
   Progress lines start with "ZENO-STEP " so the wizard can show them.
@@ -32,7 +35,10 @@ param(
   [switch]$Gpu,
   [ValidateSet("small", "base", "tiny")][string]$Model = "small",
   [string]$Python = "",
-  [switch]$InstallPython
+  [switch]$InstallPython,
+  [switch]$TamilVoice,
+  # Only add the Tamil voice to an engine that is already there.
+  [switch]$TamilVoiceOnly
 )
 $ErrorActionPreference = "Stop"
 function Step($m) { Write-Output "ZENO-STEP $m" }
@@ -40,6 +46,38 @@ function Step($m) { Write-Output "ZENO-STEP $m" }
 $root = Join-Path $env:LOCALAPPDATA "ZENO"
 $dest = Join-Path $root "engine"
 New-Item -ItemType Directory -Force $dest | Out-Null
+
+function Add-TamilVoice([string]$py) {
+  Step "Adding the voice engine"
+  & $py -m pip install --disable-pip-version-check "piper-tts==1.9.2"
+  if ($LASTEXITCODE) { throw "Installing the voice engine failed (check the network and try again)." }
+  $rev = "89e15edafc8b31e66ddf25f2adbe3bd3f20a9496"
+  $sha = "1befd7c4034429cecf3143d5eab4810b29833420aedb951bef4092779d074d59"
+  $base = "https://huggingface.co/tinisoft/piper-ta_IN-rasa_female-medium/resolve/$rev"
+  $vdir = Join-Path $root "voices"
+  New-Item -ItemType Directory -Force $vdir | Out-Null
+  $onnx = Join-Path $vdir "ta_IN-rasa_female-medium.onnx"
+  $have = (Test-Path $onnx) -and ((Get-FileHash $onnx -Algorithm SHA256).Hash -eq $sha)
+  if (-not $have) {
+    Step "Downloading the Tamil voice (63 MB)"
+    $part = "$onnx.part"
+    # curl.exe ships with Windows 10 1803 and newer; -C - resumes.
+    & (Join-Path $env:SystemRoot "System32\curl.exe") -sSL --fail --retry 5 -C - -o $part "$base/ta_IN-rasa_female-medium.onnx"
+    if ($LASTEXITCODE) { throw "The voice download failed (try again to resume)." }
+    if ((Get-FileHash $part -Algorithm SHA256).Hash -ne $sha) { Remove-Item $part; throw "The voice file didn't match its checksum, so it was removed." }
+    Move-Item -Force $part $onnx
+  }
+  & (Join-Path $env:SystemRoot "System32\curl.exe") -sSL --fail --retry 5 -o "$onnx.json" "$base/ta_IN-rasa_female-medium.onnx.json"
+  if ($LASTEXITCODE) { throw "The voice settings didn't download (try again)." }
+}
+
+if ($TamilVoiceOnly) {
+  $vpy = Join-Path $dest ".venv\Scripts\python.exe"
+  if (-not (Test-Path $vpy)) { throw "Set up the voice engine first." }
+  Add-TamilVoice $vpy
+  Step "Done"
+  return
+}
 
 if (-not (Test-Path (Join-Path $Source "pyproject.toml"))) { throw "The bundled assistant source is missing at $Source (repair the installation)." }
 
@@ -110,6 +148,8 @@ if ($DownloadModel) {
   & $vpy -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-$Model', local_dir=r'$mdir')"
   if ($LASTEXITCODE) { throw "The model download failed (run Set up again to resume)." }
 }
+
+if ($TamilVoice) { Add-TamilVoice $vpy }
 
 Step "Checking the installation"
 & $vpy -I -c "import faster_whisper, zeno_assistant; print('ok')"

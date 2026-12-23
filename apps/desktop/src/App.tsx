@@ -10,7 +10,7 @@ import { DEFAULT_PREFS, SettingsPanel, type Prefs } from "@/components/SettingsP
 import { FirstRun } from "@/components/FirstRun";
 import { initialState, isBusy, reduce, robotState, statusLabel } from "@/lib/store";
 import { inTauri, onBrokerEvent, onHeard, onNavigate, onOverlayMic, onSpeechStatus, zeno } from "@/lib/zeno";
-import { completeSentences, langOf, quiet, speak, speakQueued, spokenForm } from "@/lib/speech";
+import { completeSentences, langOf, quiet, speak, speakQueued, spokenForm, setNeuralVoice } from "@/lib/speech";
 import { useMic } from "@/hooks/useMic";
 import { useVoiceLoop } from "@/hooks/useVoiceLoop";
 import { ReviewPanel } from "@/components/ReviewPanel";
@@ -143,7 +143,14 @@ export default function App() {
         if (event.type === "automation_enabled" || event.type === "stopped" || event.type === "paused") refreshStatus();
         if (event.type === "notify") setUnread((n) => n + 1);
       }),
-      onSpeechStatus(() => refreshStatus()),
+      onSpeechStatus(() => {
+        refreshStatus();
+        // ZENO's own Tamil voice, once the speech engine is up.
+        zeno
+          .voiceStatus()
+          .then((v) => setNeuralVoice(v.tamil_voice ? (t, r) => zeno.speakClip(t, r) : null))
+          .catch(() => setNeuralVoice(null));
+      }),
       onHeard((h) => voiceRef.current.onHeard(h.text)),
       onNavigate((v) => setView(v as View)),
       onOverlayMic(() => void voiceRef.current.toggle()),

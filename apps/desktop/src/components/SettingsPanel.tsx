@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Switch } from "@/components/ui/primitives";
-import { zeno } from "@/lib/zeno";
+import { inTauri, zeno, type LocalModelStatus } from "@/lib/zeno";
 import { localVoices } from "@/lib/speech";
 
 export interface Prefs {
@@ -132,6 +132,126 @@ function Connectors({ prefs, set }: { prefs: Prefs; set: SetPref }) {
   );
 }
 
+/** Set up Ollama and a model that fits this PC, with visible size and progress. */
+function LocalModel({ prefs, set }: { prefs: Prefs; set: SetPref }) {
+  const [st, setSt] = useState<LocalModelStatus | null>(null);
+  const [progress, setProgress] = useState<{ line: string; percent?: number | null } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => zeno.localModelStatus().then(setSt).catch(() => setSt(null));
+  useEffect(() => {
+    void load();
+    if (!inTauri) return;
+    let un: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<{ line?: string; percent?: number | null; done?: boolean; ok?: boolean; error?: string; model?: string }>("zeno://model", (e) => {
+        if (!e.payload.done) return setProgress({ line: e.payload.line ?? "", percent: e.payload.percent });
+        setProgress(null);
+        setMsg(e.payload.ok ? "Ready. Ask me anything." : (e.payload.error ?? "It didn't finish."));
+        if (e.payload.ok && e.payload.model) {
+          void set("ai_provider", "ollama");
+          void set("ai_model", e.payload.model);
+        }
+        void load();
+      }).then((f) => (un = f)),
+    );
+    return () => un?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!st) return null;
+  const model = prefs.ai_model && prefs.ai_provider === "ollama" ? prefs.ai_model : (st.recommended ?? "");
+  const have = st.models.some((m) => m === model || m === `${model}:latest`);
+  const start = async () => {
+    setMsg(null);
+    setProgress({ line: "Starting" });
+    try {
+      await zeno.setupLocalModel(model);
+    } catch (e) {
+      setProgress(null);
+      setMsg(String(e));
+    }
+  };
+  return (
+    <div className="mb-2 rounded-lg border border-line p-2 text-xs">
+      <div className="font-semibold">On this PC (private, works offline)</div>
+      {have && prefs.ai_provider === "ollama" ? (
+        <p className="text-muted">Using {model}.</p>
+      ) : model ? (
+        <p className="text-muted">
+          {model}
+          {st.recommended_gb && model === st.recommended ? `, about ${(st.recommended_gb + (st.installed ? 0 : 0.04)).toFixed(1)} GB to download` : ""}. Nothing you say leaves this PC.
+        </p>
+      ) : (
+        <p className="text-muted">This PC has too little memory for a local model.</p>
+      )}
+      {progress && (
+        <div className="mt-2" aria-live="polite">
+          <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={progress.percent ?? undefined} aria-valuemin={0} aria-valuemax={100} aria-label="Model setup">
+            <div className="h-full bg-gold" style={{ width: `${progress.percent ?? 3}%` }} />
+          </div>
+          <div className="mt-1 text-muted">{progress.line}</div>
+        </div>
+      )}
+      <div className="mt-2 flex gap-2">
+        {progress ? (
+          <Button size="sm" onClick={() => void zeno.cancelLocalModel()}>
+            Pause
+          </Button>
+        ) : (
+          model && !(have && prefs.ai_provider === "ollama") && (
+            <Button size="sm" variant="gold" onClick={() => void start()}>
+              {have ? "Use it" : "Set up"}
+            </Button>
+          )
+        )}
+      </div>
+      {msg && <p className="mt-1">{msg}</p>}
+    </div>
+  );
+}
+
+/** ZENO's own Tamil voice (Windows has none unless its language pack is installed). */
+function TamilVoice() {
+  const [has, setHas] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => zeno.voiceStatus().then((v) => setHas(!!v?.tamil_voice)).catch(() => setHas(null));
+  useEffect(() => {
+    void load();
+  }, []);
+  if (has === null || localVoices().some((v) => v.lang.toLowerCase().startsWith("ta"))) return null;
+  return (
+    <div className="mt-3 flex items-center justify-between gap-3">
+      <span className="text-sm">
+        Tamil voice
+        <span className="block text-xs text-muted">
+          {has ? "Installed. Tamil and Tanglish replies are spoken on this PC." : "Not installed: Tamil replies are shown as text. About 100 MB to download, then it works offline."}
+        </span>
+        {msg && <span className="block text-xs">{msg}</span>}
+      </span>
+      {!has && (
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setMsg("Downloading…");
+            try {
+              await zeno.setupTamilVoice();
+              setMsg("Ready.");
+              setHas(true);
+            } catch (e) {
+              setMsg(String(e));
+            }
+            setBusy(false);
+          }}
+        >
+          Add
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
   const [st, setSt] = useState<AiStatus | null>(null);
   const [key, setKey] = useState("");
@@ -151,6 +271,7 @@ function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
         without it. A model never acts by itself: it can only suggest ZENO commands, which are then checked like spoken ones; text you want typed
         must be in your own words.
       </p>
+      <LocalModel prefs={prefs} set={set} />
       <select
         aria-label="AI provider"
         value={prefs.ai_provider}
@@ -185,7 +306,7 @@ function AiProvider({ prefs, set }: { prefs: Prefs; set: SetPref }) {
               <p className="text-xs text-muted">
                 {ollama?.running
                   ? `Ollama is running with ${ollama.models.length} model(s)${ollama.models.length ? `: ${ollama.models.slice(0, 6).join(", ")}` : ""}.`
-                  : "Ollama isn't running on this PC. Install it from ollama.com (or in ZENO's setup) and start it."}{" "}
+                  : "The local model server isn't running yet; ZENO starts it with the first question. Use “Set up” above if there is none."}{" "}
                 Requests stay on this PC.
               </p>
               {ollama?.running && ollama.models.length > 0 && !ollama.models.some((m) => m.startsWith(prefs.ai_model || p.default_model)) && (
@@ -253,6 +374,7 @@ const MEMORY_LABELS: Record<string, string> = {
   project_aliases: "Project names and folders",
   vocabulary: "Names to recognise",
   voice_name: "Reply voice",
+  folder_use: "Folders you open most",
 };
 
 function MemoryPanel({ prefs, onChange }: { prefs: Prefs; onChange: (p: Prefs) => void }) {
@@ -560,6 +682,7 @@ export function SettingsPanel({ prefs, onChange, onClose, onSetup }: { prefs: Pr
               </option>
             ))}
           </select>
+          <TamilVoice />
         </fieldset>
 
         <label className="mb-1 block text-sm" htmlFor="rate">

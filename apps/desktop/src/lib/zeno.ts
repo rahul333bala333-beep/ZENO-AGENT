@@ -198,6 +198,12 @@ export const zeno = {
   openPluginsFolder: () => call<string>("open_plugins_folder"),
   schedules: () => call<ScheduleView[]>("list_schedules"),
   systemProfile: () => call<SystemProfile>("system_profile"),
+  speakClip: (text: string, speed: number) => call<string>("speak_clip", { text, speed }),
+  voiceStatus: () => call<{ tamil_voice: boolean; reason?: string | null }>("voice_status"),
+  setupTamilVoice: () => call<void>("setup_tamil_voice"),
+  localModelStatus: () => call<LocalModelStatus>("local_model_status"),
+  setupLocalModel: (model: string) => call<void>("setup_local_model", { model }),
+  cancelLocalModel: () => call<void>("cancel_local_model"),
   ollamaStatus: () => call<{ running: boolean; models: string[]; error?: string }>("ollama_status"),
   everydayPlan: () => call<EverydayReport>("everyday_plan"),
   setEverydayControls: (on: boolean, digest?: string, place?: string) => call<EverydayReport>("set_everyday_controls", { on, digest, place }),
@@ -206,6 +212,15 @@ export const zeno = {
   overlayMic: () => call<void>("overlay_mic"),
   dbBackupNow: () => call<DbBackup>("db_backup_now"),
 };
+
+export interface LocalModelStatus {
+  installed: boolean;
+  running: boolean;
+  models: string[];
+  recommended: string | null;
+  recommended_gb: number | null;
+  busy: boolean;
+}
 
 export interface SystemProfile {
   hardware: { cpu: string; cores: number; threads: number; ram_gb: number; gpus: { name: string; vendor: string; vram_gb: number | null }[]; os: string; build: number; arch: string; battery: boolean; free_disk_gb: number };

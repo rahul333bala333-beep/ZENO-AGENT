@@ -97,27 +97,43 @@ pub fn info(resource_dir: Option<&Path>, version: &str) -> SetupInfo {
     }
 }
 
-/// Run the bundled provisioning script; `on_line` gets each progress line.
-/// Returns Ok on exit code 0. Only validated switches are passed.
-pub fn provision(resource_dir: Option<&Path>, gpu: bool, download_model: bool, model: &str, install_python: bool, mut on_line: impl FnMut(String)) -> Result<(), String> {
+/// ZENO's Tamil voice for an already set-up speech engine.
+pub fn tamil_voice(resource_dir: Option<&Path>, on_line: impl FnMut(String)) -> Result<(), String> {
     let script = bundled_script(resource_dir).ok_or("the setup script is missing from this installation (use Repair in Apps > Installed apps)")?;
     let source = bundled_source(resource_dir).ok_or("the speech engine source is missing from this installation")?;
+    run_script(&script, |c| {
+        c.arg("-Source").arg(&source).arg("-TamilVoiceOnly");
+    }, on_line)
+}
+
+/// Run the bundled provisioning script; `on_line` gets each progress line.
+/// Returns Ok on exit code 0. Only validated switches are passed.
+pub fn provision(resource_dir: Option<&Path>, gpu: bool, download_model: bool, model: &str, install_python: bool, on_line: impl FnMut(String)) -> Result<(), String> {
+    let script = bundled_script(resource_dir).ok_or("the setup script is missing from this installation (use Repair in Apps > Installed apps)")?;
+    let source = bundled_source(resource_dir).ok_or("the speech engine source is missing from this installation")?;
+    run_script(&script, |cmd| {
+        cmd.arg("-Source").arg(&source);
+        if gpu {
+            cmd.arg("-Gpu");
+        }
+        if download_model {
+            cmd.arg("-DownloadModel");
+        }
+        if matches!(model, "small" | "base" | "tiny") {
+            cmd.arg("-Model").arg(model);
+        }
+        if install_python {
+            cmd.arg("-InstallPython");
+        }
+    }, on_line)
+}
+
+fn run_script(script: &Path, args: impl FnOnce(&mut Command), mut on_line: impl FnMut(String)) -> Result<(), String> {
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
     let ps = root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
     let mut cmd = Command::new(ps);
-    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(&script).arg("-Source").arg(&source);
-    if gpu {
-        cmd.arg("-Gpu");
-    }
-    if download_model {
-        cmd.arg("-DownloadModel");
-    }
-    if matches!(model, "small" | "base" | "tiny") {
-        cmd.arg("-Model").arg(model);
-    }
-    if install_python {
-        cmd.arg("-InstallPython");
-    }
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(script);
+    args(&mut cmd);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = no_window(&mut cmd).spawn().map_err(|e| format!("could not start the setup: {e}"))?;
     let err = child.stderr.take().map(|e| std::thread::spawn(move || BufReader::new(e).lines().map_while(Result::ok).collect::<Vec<_>>().join("\n")));
