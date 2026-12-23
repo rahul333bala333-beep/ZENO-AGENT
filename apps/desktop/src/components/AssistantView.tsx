@@ -75,6 +75,12 @@ export function AssistantView(props: {
   const [text, setText] = useState("");
   const [menu, setMenu] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // The newest answer is what the owner wants to see: follow it.
+  const endRef = useRef<HTMLDivElement>(null);
+  const said = props.ui.log.length + (props.ui.streaming?.text.length ?? 0);
+  useEffect(() => {
+    if (said) endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [said]);
   const busy = isBusy(ui);
   const listening = ui.mic === "listening";
   const armed = ui.mic === "armed";
@@ -138,8 +144,8 @@ export function AssistantView(props: {
           {props.speechWarming && <span>Loading the speech model…</span>}
         </div>
 
-        <div className="relative">
-          <div className="flex h-[74px] items-center rounded-[22px] border border-line-strong bg-bg/70 pl-3 pr-2.5 backdrop-blur">
+        <div className="sticky top-3 z-20">
+          <div className="flex h-[74px] items-center rounded-[22px] border border-line-strong bg-bg/95 pl-3 pr-2.5 backdrop-blur">
             <button
               aria-label="Suggestions"
               aria-expanded={menu}
@@ -265,6 +271,7 @@ export function AssistantView(props: {
         {props.speechAvailable && props.speechDevice && (
           <p className="text-xs text-muted">Speech on this PC · {props.speechDevice.startsWith("cuda") ? "GPU" : "CPU"} ({props.speechDevice})</p>
         )}
+        <div ref={endRef} aria-hidden />
       </div>
       </div>
 
