@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0 (2026-12-23, internal test build, unsigned)
+
+### Fixed
+* **Permissions page crashed the whole window** as soon as the app list arrived (also in 0.3.0). Fixed; a page that fails now shows a message while the rest, including Stop, keeps working; every page is rendered with data in the tests.
+* **A damaged database made the installed app close without a word.** The file is now kept aside, the newest verified backup is restored and you are told. Any other fatal start error shows a message.
+* **Everyday PC Controls** can only be turned on by the owner confirming the list they saw. New apps are listed, never added; removals are remembered; folders and screen reading are no longer part of it.
+* "Turn the volume down **to 20**" lowered it by 10. Saved routines whose name means something else ("sound check", "gaming mode") now run. "Which one should I upgrade if my laptop is slow?" no longer starts a PC check.
+* "Next song" claimed success when nothing changed. Slow pages were reported as unconfirmed too early. Recycle Bin failed on long path names. Inactive power plans that Windows hides could not be restored.
+* Two write steps in one task could block each other; stop pressed just before a job started was missed.
+* Conversation text ran under the profile button; the routine editor jumped away before its confirmation; Settings did not show what was saved by voice.
+* Advice no longer suggests closing parts of Windows or ZENO's own engine.
+
+### Added
+* **Text selection and editing** in the field you are in: word, phrase, line, paragraph, everything; replace, delete, insert, change case; preview, read-back, undo.
+* **Drag and drop** between named items, both checked again right before the mouse moves; the result is read back.
+* **Sound output switching** with read-back and undo.
+* **Code correction** by your chosen model: a reviewed difference, exact write, undo; the build is run again on request.
+* **Dependency installation** for npm and pip projects, reviewed, install scripts off by default.
+* **Conversation on this PC**: ZENO downloads and runs a model by itself (Settings › AI provider), loads it when you start talking or typing, streams answers, stops at once, keeps context and what you asked it to remember, and says honestly when a model doesn't know Tamil.
+* **Tamil voice** for spoken replies, on this PC (Piper, CC BY 4.0 voice).
+* Find on page with the real number of matches; web form fields by name; start the dev server and open its preview.
+* Gaming, productivity and battery modes that restore everything; battery health; temperatures when Windows gives them; restore from a backup; double-click; several windows of one app; favourites among folders.
+* Floating assistant in three sizes. Time, date and "what can you do?" answered without a model in English, Tamil and Tanglish.
+* Setup needs no Python: a private copy comes from nuget.org and its signature is checked.
+
+### Changed
+* Speech uses 2 GB less memory on the CPU of PCs with little memory, and a wider search for sentences on a graphics card.
+* Parser 1.3.0. Plugins made for 0.3 keep working. `scripts/test-all.ps1` runs the suites in parallel; `scripts/sop-percent.py` computes the progress figures.
+
 ## 0.3.0 (2026-12-22, internal test build, unsigned)
 
 ### Fixed

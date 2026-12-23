@@ -75,14 +75,18 @@ pub fn recommend(h: &Hardware, tamil: bool) -> Recommendation {
     }
     // Conversation model: what fits in RAM (or VRAM) after Windows and ZENO.
     let budget = (h.ram_gb - 4.0).max(0.0).max(if vram >= 6.0 { vram } else { 0.0 });
+    // Tamil: Gemma 3 is the smallest family that passed ZENO's own Tamil
+    // conversations; Qwen 2.5 and Llama 3 don't know the language.
     r.conversation_model = match (budget, tamil) {
-        (b, true) if b >= 9.0 => Some("qwen2.5:7b".into()),
+        (b, true) if b >= 3.0 => Some(crate::local_model::TAMIL_MODEL.into()),
         (b, false) if b >= 9.0 => Some("llama3.1:8b".into()),
-        (b, true) if b >= 3.0 => Some("qwen2.5:3b".into()),
-        (b, false) if b >= 3.0 => Some("llama3.2:3b".into()),
-        (b, _) if b >= 1.5 => Some(if tamil { "qwen2.5:1.5b" } else { "llama3.2:1b" }.into()),
+        (b, false) if b >= 3.0 => Some("qwen2.5:3b".into()),
+        (b, _) if b >= 1.5 => Some("qwen2.5:1.5b".into()),
         _ => None,
     };
+    if tamil && r.conversation_model.as_deref().is_some_and(|m| !crate::dialogue::knows_tamil("ollama", m)) {
+        r.notes.push("This PC has room only for a conversation model that speaks English; ZENO's own commands and replies still work in Tamil.".into());
+    }
     if r.conversation_model.is_none() {
         r.notes.push("Too little memory for a local conversation model; ZENO's commands still work offline (or choose a cloud model).".into());
     }
@@ -175,7 +179,7 @@ mod tests {
         // i5-12500H, 7.7 GB, RTX 3050 4 GB (the development laptop).
         let r = recommend(&pc(7.7, 16, Some(("NVIDIA GeForce RTX 3050 Laptop GPU", 4.0))), true);
         assert_eq!((r.speech_device.as_str(), r.speech_model.as_str(), r.gpu_libraries), ("cuda", "small", true));
-        assert_eq!(r.conversation_model.as_deref(), Some("qwen2.5:3b"), "multilingual for Tamil, fits 7.7 GB");
+        assert_eq!(r.conversation_model.as_deref(), Some(crate::local_model::TAMIL_MODEL), "knows Tamil, fits 7.7 GB");
         assert!(r.supported);
     }
 
@@ -187,7 +191,7 @@ mod tests {
         let r = recommend(&pc(32.0, 24, Some(("NVIDIA GeForce RTX 4070", 12.0))), false);
         assert_eq!(r.conversation_model.as_deref(), Some("llama3.1:8b"));
         let r = recommend(&pc(16.0, 8, None), true);
-        assert_eq!((r.speech_device.as_str(), r.conversation_model.as_deref()), ("cpu", Some("qwen2.5:7b")));
+        assert_eq!((r.speech_device.as_str(), r.conversation_model.as_deref()), ("cpu", Some(crate::local_model::TAMIL_MODEL)));
         let old = Hardware { build: 18363, ..pc(8.0, 8, None) };
         assert!(!recommend(&old, false).supported);
     }

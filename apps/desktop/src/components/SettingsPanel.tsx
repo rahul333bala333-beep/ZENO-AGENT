@@ -1,3 +1,4 @@
+import { modelName } from "@/lib/models";
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Switch } from "@/components/ui/primitives";
@@ -174,10 +175,10 @@ function LocalModel({ prefs, set }: { prefs: Prefs; set: SetPref }) {
     <div className="mb-2 rounded-lg border border-line p-2 text-xs">
       <div className="font-semibold">On this PC (private, works offline)</div>
       {have && prefs.ai_provider === "ollama" ? (
-        <p className="text-muted">Using {model}.</p>
+        <p className="text-muted">Using {modelName(model)}. Good for talking and explaining; a model this small can be wrong about facts.</p>
       ) : model ? (
         <p className="text-muted">
-          {model}
+          {modelName(model)}
           {st.recommended_gb && model === st.recommended ? `, about ${(st.recommended_gb + (st.installed ? 0 : 0.04)).toFixed(1)} GB to download` : ""}. Nothing you say leaves this PC.
         </p>
       ) : (

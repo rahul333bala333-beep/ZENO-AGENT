@@ -1743,10 +1743,11 @@ fn conversation_streams_keeps_context_follows_language_and_never_acts() {
     assert!(o.reply.contains("example"), "{}", o.reply);
     let last = seen.lock().last().cloned().unwrap();
     assert!(last.messages.iter().any(|m| m.role == "assistant" && m.text.starts_with("RAM holds")), "multi-turn memory");
-    // Tanglish in, Tanglish asked for in the system prompt.
+    // Tanglish in: a local model is asked for spoken Tamil, which ZENO writes
+    // in English letters (unit tests in `romanize`).
     r.b.handle("RAM-ukkum storage-ukkum enna difference?", Source::Voice);
     let sys = seen.lock().last().unwrap().messages[0].text.clone();
-    assert!(sys.contains("Tanglish"), "{sys}");
+    assert!(sys.contains("types Tamil in English letters") && sys.contains("Tamil script"), "{sys}");
     // Talking never launched or changed anything.
     assert_eq!(r.d.called("launch"), 0);
     // Stop everything cancels a stream in progress.
@@ -2307,7 +2308,7 @@ fn remarks_get_an_answer_and_personal_facts_are_used_only_if_asked_to_keep() {
     r.b.set_planner(Some(Arc::new(|_: &zeno_broker::reasoning::PlanRequest| Ok(Default::default()))));
     let o = r.b.handle("I'm really tired today", Source::Voice);
     assert!(o.conversation && o.reply == "That sounds hard.", "{}", o.reply);
-    assert!(seen.lock()[0].contains("Asha") && seen.lock()[0].contains("It is now"));
+    assert!(seen.lock()[0].contains("Asha") && seen.lock()[0].contains("on this PC. Mention it only when asked"));
     // A request the planner can't map is answered in words, not refused.
     let o = r.b.handle("bring me a cup of coffee", Source::Voice);
     assert!(o.conversation, "{}", o.reply);

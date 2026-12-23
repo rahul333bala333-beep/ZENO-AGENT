@@ -43,6 +43,7 @@ pub mod policy;
 pub mod proactive;
 pub mod reasoning;
 pub mod registry;
+pub mod romanize;
 pub mod reminders;
 pub mod schedules;
 pub mod store;

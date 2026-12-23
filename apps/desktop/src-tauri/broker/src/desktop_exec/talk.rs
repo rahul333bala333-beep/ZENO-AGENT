@@ -203,7 +203,14 @@ impl Broker {
             }
         }
         // Minimal context: recent turns (incl. verified results), nothing else.
-        let mut messages = vec![Turn { role: "system".into(), text: dialogue::chat_prompt(lang, &self.background(), dialogue::wants_detail(input)) }];
+        // Small local models write good Tamil but poor Tanglish: ask for Tamil
+        // and write it in English letters here.
+        let by_letters = lang == SpokenLang::Tanglish && provider == "ollama";
+        let mut system = dialogue::chat_prompt(if by_letters { SpokenLang::Tamil } else { lang }, &self.background(), dialogue::wants_detail(input));
+        if by_letters {
+            system.push_str(dialogue::TANGLISH_HINT);
+        }
+        let mut messages = vec![Turn { role: "system".into(), text: system }];
         messages.extend(self.dialogue.lock().turns.iter().cloned());
         let user = match kind {
             ConvKind::Retell => format!("{input}\n(Retell your previous answer in the requested language, briefly. Do not repeat any task; do not add new facts.)"),
@@ -222,6 +229,8 @@ impl Broker {
         let turn_now = self.talk_turn.clone();
         let mut written = String::new();
         let mut labels = dialogue::LabelFilter::default();
+        let by_words = by_letters || lang == SpokenLang::Tamil && provider == "ollama";
+        let mut letters = crate::romanize::Stream::new(!by_letters);
         let tid = turn_id.clone();
         // A model that isn't in memory yet can need many seconds: say so once.
         let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -245,6 +254,7 @@ impl Broker {
                 return false; // "stop everything" cancels the stream
             }
             let piece = labels.push(piece);
+            let piece = if by_words { letters.push(&piece) } else { piece };
             if !piece.is_empty() {
                 written.push_str(&piece);
                 sink(BrokerEvent::ReplyChunk { turn_id: tid.clone(), text: piece });
@@ -255,11 +265,16 @@ impl Broker {
         started.store(true, std::sync::atomic::Ordering::SeqCst);
         match done {
             Ok(text) => {
-                let rest = labels.finish();
+                let mut rest = labels.finish();
+                if by_words {
+                    rest = letters.push(&rest) + &letters.finish();
+                }
                 if !rest.is_empty() {
                     (self.sink)(BrokerEvent::ReplyChunk { turn_id: turn_id.clone(), text: rest });
                 }
                 let text = dialogue::without_labels(&text).trim().to_string();
+                let text = if by_words { crate::romanize::without_foreign_words(&text) } else { text };
+                let text = if by_letters { crate::romanize::tanglish(&text) } else { text };
                 self.remember_exchange(input, &text, false);
                 let mut o = self.reply_out(intent, ReplyKind::Info, text, t0);
                 o.turn_id = Some(turn_id);

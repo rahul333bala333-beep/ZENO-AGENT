@@ -1,3 +1,4 @@
+import { modelName } from "@/lib/models";
 import { useEffect, useState } from "react";
 import type { AppStatus, ToolSpecView } from "@zeno/contracts";
 import { Badge, Card, SectionTitle } from "@/components/ui/primitives";
@@ -126,7 +127,7 @@ function ProfileCard({ refreshKey }: { refreshKey: number }) {
       </ul>
       <p className="mt-2 text-xs text-muted">
         Recommended here: speech “{p.recommendation.speech_model}” on the {p.recommendation.speech_device === "cuda" ? "GPU" : "CPU"}
-        {p.recommendation.conversation_model ? `, conversation model ${p.recommendation.conversation_model}` : ""}.
+        {p.recommendation.conversation_model ? `, conversation model ${modelName(p.recommendation.conversation_model)}` : ""}.
       </p>
     </Card>
   );

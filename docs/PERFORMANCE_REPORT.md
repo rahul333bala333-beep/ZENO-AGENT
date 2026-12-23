@@ -1,4 +1,33 @@
-# Performance report (build 0.2.0, 2026-12-21)
+# Performance report
+
+## 0.4.0 (2026-12-23)
+
+Same laptop as below. Windows can use only **5.4 GB** of its memory (the rest is reserved), and other programs were running. Measured, nothing estimated.
+
+| What | Result |
+|---|---|
+| Robot and window visible, idle | 0.24 % of the PC's CPU; 0.28 % minimized |
+| ZENO's own process | 18–34 MB (WebView2 separate) |
+| Installer | 5.1 MB, installs in 4–26 s |
+| Notepad T01, typed, 10 runs | 10 of 10; median 443 ms, slowest 927 ms |
+| Stop, broker | median 6 µs, p95 21 µs (100 calls) |
+| Conversation, qwen2.5:3b on the RTX 3050 | first words: median 61–91 ms, 0.8 s as seen in the app; whole answer 1.4 s; about 65 tokens a second |
+| Same, model not in memory | 2–25 s until the first words (the app says it is loading and starts loading when you click into the box) |
+| Same, with the PC's memory full | about 1 token a second: Windows moves the model out of the graphics card. Closing programs fixes it |
+| Tamil voice | about 0.15 s per sentence on the CPU |
+
+### Speech on the CPU, memory
+
+| faster-whisper `small`, int8 | Memory committed | 43 s of speech (6 clips) | Character errors on those clips |
+|---|---|---|---|
+| With Intel MKL (default, PCs with 12 GB or more) | 2 845 MB | 13.0 s | 21.8 % |
+| Without (PCs with less) | 843 MB | 14.4 s | 23.2 % |
+
+### Tamil speech, native speakers
+
+26 recordings of the public FLEURS set (long, formal sentences), GPU, four runs each: greedy 27.2–31.6 % character errors, beam 5 **24.4–26.5 %**, median 0.6 s per clip. Beam 5 is now used for clips over 3 s on a graphics card. One clip in 26 fell into a repetition; the quality gate rejected it.
+
+## 0.2.0 (2026-12-21)
 
 Hardware: i5-12500H (16 logical CPUs), 7.7 GB RAM, NVIDIA RTX 3050 Laptop 4 GB (driver 621.14), Windows 11 Home 22631 x64, one 1920×1080 display at 125 %, on AC power (High performance plan). Other apps were running (Edge playing video, Chrome, Claude) — results are from a normal desktop, not an idle lab machine.
 

@@ -1,6 +1,6 @@
 # ZENO capabilities and permission matrix
 
-Every row is enforced by the broker's tool registry (`apps/desktop/src-tauri/broker/src/registry.rs`, **v1.2.0**). Anything not listed is refused (unknown tools fail closed). "Live ✔" means it was run against the real Windows adapter on the development PC (Windows 11 22631, i5-12500H, RTX 3050 Laptop) and the evidence column was read back; see `docs/TEST_REPORT.md`. Workflow tests with test doubles check broker logic only and never qualify an adapter.
+Every row is enforced by the broker's tool registry (`apps/desktop/src-tauri/broker/src/registry.rs`, **v1.3.0**). Anything not listed is refused (unknown tools fail closed). "Live ✔" means it was run against the real Windows adapter on the development PC (Windows 11 22631, i5-12500H, RTX 3050 Laptop) and the evidence column was read back; see `docs/TEST_REPORT.md`. Workflow tests with test doubles check broker logic only and never qualify an adapter.
 
 Grants live in **Permissions**: apps, capabilities (connectors), folders and sites. Review-locally steps show a panel in ZENO's main window; only a click there approves (never voice, model output, screen content or the overlay), once, within 60 s, bound to the exact action, session and plan revision. Stop, a grant change or the 60 s timeout deny it.
 
@@ -103,3 +103,18 @@ Bluetooth device switching, Wi-Fi switching, printing and installing apps are **
 | Review locally | move, rename, recycle files; run project code; save a routine | trusted panel in ZENO's main window; bound to exact action, session, revision; 60 s; single use |
 | Hand back | password fields, codes, payments, elevation, lost focus | ZENO stops and you complete the step |
 | Reject | ungranted app/folder/site/capability, unknown tool, refused shortcut or risky control | nothing runs; reason + manual route |
+
+## New in 0.4.0
+
+| Command family | Examples | Tool | Grant | Policy | Evidence | Undo | Tested |
+|---|---|---|---|---|---|---|---|
+| Select and edit text | "Select the last line", "replace it with …", "make it uppercase" | text.select, text.replace | app in front | Act in ZENO's own note; **review** elsewhere with before and after | the field reads back exactly as planned; the rest is unchanged | "undo that" if nothing changed since | Live ✔ Notepad, WordPad |
+| Paste | "Paste it here" | text.replace | app **and** connector: clipboard | **Review** with the text and place | read back | "undo that" | Live ✔ |
+| Drag and drop | "Drag report.pdf onto Archive" | ui.drag | app(s) in front | Both items found by name; checked again before the press; ambiguous names ask | source or target reads back changed, otherwise *unverified* | — | Live ✔ Explorer |
+| Sound output | "Play sound through the headphones" | audio.output | connector: audio | Act | the default device reads back | previous device | list and call live; real switch needs a second device |
+| Suggest a correction | "Fix the errors in stayzy" | project.suggest_fix, project.apply_fix | folder | Reading: act. Writing: **review** of the difference | file equals the reviewed text; refuses if it changed meanwhile | "undo that" restores it byte for byte | Live ✔ |
+| Install dependencies | "Install the dependencies in stayzy" | project.install_deps | folder | **Review** of the exact command; install scripts off by default | exit code and the installed folder | — | Live ✔ npm, pip |
+| Find on page | "Find refund on this page" | input.type / browser.read | browser app / site | Act | the find bar's text and its result label | — | Live ✔ |
+| Modes | "Turn on gaming mode" | mode.apply, mode.end | connector: devices | **Review** | each setting reads back | ending the mode restores everything | Live ✔ |
+| Local answers | "What time is it?", "what can you do?" | — | — | Act (nothing is touched) | this PC's clock; your permissions | — | Live ✔ |
+

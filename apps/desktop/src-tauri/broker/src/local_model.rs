@@ -314,8 +314,15 @@ pub fn pull(endpoint: Option<&str>, model: &str, on: OnProgress) -> Result<(), S
     if ok { Ok(()) } else { Err("the model download didn't finish; start it again to resume".into()) }
 }
 
+/// Gemma 3 4B (instruction-tuned, 4 bit) without its image part, which a 4 GB
+/// graphics card has no room for. Google's weights under the Gemma terms.
+pub const TAMIL_MODEL: &str = "hf.co/MaziyarPanahi/gemma-3-4b-it-GGUF:Q4_K_M";
+
 /// Download size of a model in the public library, for the consent text.
 pub fn model_size_gb(model: &str) -> Option<f64> {
+    if model == TAMIL_MODEL {
+        return Some(2.49);
+    }
     let (name, tag) = model.split_once(':').unwrap_or((model, "latest"));
     if !valid_model(model) || name.contains('/') {
         return None;

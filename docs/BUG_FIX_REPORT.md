@@ -1,4 +1,4 @@
-# Bug fix report (build 0.2.0)
+# Bug fix report
 
 Each entry: symptom, root cause as verified, fix, evidence. Earlier fixes (false triggers from prompt echo, Tamil status questions, cancel wording, test script on PowerShell 5.1) are in `TEST_REPORT.md`.
 
@@ -78,3 +78,34 @@ Each entry: symptom, root cause as verified, fix, evidence. Earlier fixes (false
 ## Remaining known issues
 
 See `PENDING_TASKS.md` ("Known issues").
+
+# 0.4.0 (2026-12-23)
+
+## Why was Everyday PC Controls on in the scratch test instance?
+
+* **Finding.** The test database holds 61 permissions written between 16:23:55.007 and 16:23:55.041 UTC on 22 December, one batch by the setup wizard's own button. The automated session asked for control of that window two seconds later (16:23:57) and first clicked at 16:24:21. So a person at the PC pressed the button; the preset did not enable itself and the test did not press it.
+* **Still fixed.** Three ways it *could* have been turned on without a clear decision were closed: the setting could be written as an ordinary preference; discovery added newly installed apps to an active preset; the wizard's choice also included private folders and screen reading. Now a confirmation with a fingerprint of the shown list is required, from ZENO's main window only. 6 workflow tests.
+
+## Permissions page crashed the window (0.3.0 and 0.4.0 test builds)
+
+* **Symptom.** Opening Permissions left an empty window.
+* **Cause.** `apps.filter(…)` used a helper declared below it; with an empty list the helper was never called, so it only failed once the list had arrived. No test rendered a page with data.
+* **Fix.** Order corrected; `ViewBoundary` contains a failing page; `views.test.tsx` renders the whole app against a broker with real-shaped answers. The test fails on the old code.
+
+## Damaged database: the installed app vanished
+
+* **Symptom.** With `zeno.db` damaged, the app ended at start without any message, with a good backup beside the file.
+* **Cause.** The store refused the file (by design) and the error ended a program that has no console.
+* **Fix.** See `RECOVERY_GUIDE.md`. Files that are merely in use are never moved. Tested with real damage, then live in the installed app.
+
+## Smaller ones found by live runs
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "could not persist the operation intent" on the second edit of a task | Steps shared a number | Each write gets its own; regression test |
+| PC stayed on Balanced and 40 % brightness after a mode test | Windows hides inactive built-in power plans on this laptop | Plans are also looked up by their fixed ids; modes restore by id |
+| Recycle Bin error 124 | The shell doesn't take `\\?\` paths | Plain path passed; test |
+| "Find domain on this page" searched files | No page search existed, only Ctrl+F | New command; reads the browser's result label |
+| "type Chennai" refused in an empty web field | Edge returns the whole page as the field's text | The field's own value is read |
+| Model answers contained "[ZENO result] …" | The model copied a label from its instructions | Label removed from the instructions and filtered from the stream |
+| Qwen 2.5 answered Tamil with nonsense | The model doesn't know Tamil | Measured; ZENO says so instead of answering |

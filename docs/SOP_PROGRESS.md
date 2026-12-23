@@ -1,7 +1,7 @@
 # ZENO SOP progress audit
 
 Reference: ZENO_AI_SOP.pdf v2.0 (16 pages) and ZENO_AI_Master_Prompt_v2.md, plus the expanded requirement list of 2026-12-21.
-Audited build: **0.3.0** on branch `phase3/live-mic-fixes` (0.2.0 audit started from `353af60`; 0.3.0 work from `03d571f`, 2026-12-22). Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM, RTX 3050 Laptop 4 GB, one 1920×1080 display at 125 %.
+Audited build: **0.4.0** on branch `phase3/live-mic-fixes` (2026-12-23; 0.2.0 audit from `353af60`, 0.3.0 from `03d571f`). Percentages are computed by `scripts/sop-percent.py`. Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM, RTX 3050 Laptop 4 GB, one 1920×1080 display at 125 %.
 
 ## Status classes
 
@@ -24,11 +24,11 @@ Live-test conventions: "live" means the real adapter on this PC (`zeno-cli` harn
 | Phase 1 · Trusted desktop core | 22 | 20 | 2 | 0 | 0 | 0 | 0 | 100 % | 91 % |
 | Phase 2 · Voice and conversation | 44 | 26 | 13 | 3 | 0 | 0 | 2 | 89 % | 59 % |
 | Phase 3 · Windows system control | 149 | 130 | 17 | 0 | 0 | 0 | 2 | 99 % | 87 % |
-| Phase 4 · Autonomous intelligence | 63 | 47 | 16 | 0 | 0 | 0 | 0 | 100 % | 75 % |
+| Phase 4 · Autonomous intelligence | 63 | 48 | 15 | 0 | 0 | 0 | 0 | 100 % | 76 % |
 | UI/UX | 32 | 27 | 4 | 0 | 0 | 0 | 1 | 97 % | 84 % |
 | Phase 5 · Installer, updates, recovery | 34 | 22 | 6 | 1 | 0 | 0 | 5 | 82 % | 65 % |
 | Phase 6 · Testing and release | 15 | 7 | 1 | 6 | 0 | 0 | 1 | 53 % | 47 % |
-| **Total** | **377** | **289** | **66** | **10** | **0** | **0** | **12** | **94 %** | **77 %** |
+| **Total** | **377** | **290** | **65** | **10** | **0** | **0** | **12** | **94 %** | **77 %** |
 
 "Done" counts CV and IU; "Verified" counts CV only. 0.3.0: **85 % implemented, 45 % verified live** (0.2.0: 66 % / 36 %). **The product is not 100 % complete and must not be released**: see `PENDING_TASKS.md`. Master Prompt 3.0 coverage is tracked at the end of this file.
 
@@ -355,7 +355,7 @@ Live-test conventions: "live" means the real adapter on this PC (`zeno-cli` harn
 | I30 | Routines: work/gaming/developer/study/meeting templates | IU | Routine editor templates |
 | I31 | Custom voice phrases | CV | "start <name>" |
 | I32 | User-defined actions | CV | 0.4.0: Live |
-| I33 | Scheduled workflows ("every weekday at nine") | IU | 0.3.0: schedules (days, time, end date, local time), reviewed creation, one run per due time, late runs reported as missed (tests) |
+| I33 | Scheduled workflows ("every weekday at nine") | CV |  0.4.0: Live: a routine scheduled two minutes ahead ran by itself at 11:33:01, reported its result and planned the next day; stopped by name |
 | I34 | Routine editing | CV | 0.4.0: Live |
 | I35 | Routine deletion | CV | — |
 | I36 | Routine previews (dry run) | CV | 0.4.0: Live: unknown step and missing permission shown before saving |

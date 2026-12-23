@@ -104,7 +104,9 @@ pub fn stream(req: &ChatRequest, key: Option<&str>, base: Option<&str>, on: &mut
             let msgs: Vec<Value> = req.messages.iter().map(|t| json!({"role": t.role, "content": t.text})).collect();
             let r = a
                 .post(&format!("{ep}/api/chat"))
-                .send_json(json!({"model": req.model, "messages": msgs, "stream": true, "think": false, "keep_alive": "15m", "options": {"temperature": 0.6, "num_predict": 700, "repeat_penalty": 1.1}}))
+                .send_json(json!({"model": req.model, "messages": msgs, "stream": true, "think": false, "keep_alive": "15m", "options": {"temperature": 0.3, "num_predict": 700,
+                    // Tamil words repeat letter tokens: with 1.1 Gemma 3 cut names short and got basic facts wrong.
+                    "repeat_penalty": 1.0}}))
                 .map_err(|e| http_err(e, "Ollama"))?;
             for line in BufReader::new(r.into_reader()).lines() {
                 let line = line.map_err(|e| e.to_string())?;

@@ -43,7 +43,8 @@
       "volatile",
       "long-term",
       "while",
-      "running"
+      "running",
+      "short-term"
      ]
     },
     {
@@ -154,7 +155,10 @@
       "stop",
       "system",
       "fail",
-      "crash"
+      "crash",
+      "wouldn’t",
+      "wouldn't",
+      "bad idea"
      ]
     }
    ]
@@ -264,7 +268,8 @@
      "say": "RAM-ukkum storage-ukkum enna difference?",
      "lang": "tl",
      "any": [
-      "ram"
+      "ram",
+      "ninaivagam"
      ]
     }
    ]

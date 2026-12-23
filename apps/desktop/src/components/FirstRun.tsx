@@ -1,6 +1,7 @@
 // First-run setup (SOP p. 1): choose the microphone and language, set up the
 // local voice engine (downloads only after a click), grant Notepad only, and
 // try the first command. Can be reopened from Settings > Setup.
+import { modelName } from "@/lib/models";
 import { useEffect, useRef, useState } from "react";
 import { Check, Mic } from "lucide-react";
 import { EverydayCard } from "@/components/EverydayCard";
@@ -224,7 +225,7 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
                 </div>
                 <div className="mt-1">
                   Recommended: speech “{profile.recommendation.speech_model}” on the {profile.recommendation.speech_device === "cuda" ? "GPU" : "CPU"}
-                  {profile.recommendation.conversation_model ? `; conversation model ${profile.recommendation.conversation_model} (Ollama, optional)` : ""}.
+                  {profile.recommendation.conversation_model ? `; conversation model ${modelName(profile.recommendation.conversation_model)} (Ollama, optional)` : ""}.
                 </div>
                 {profile.recommendation.notes.map((n) => (
                   <div key={n} className="text-warn">

@@ -35,8 +35,8 @@ pub fn is_cloud(id: &str) -> bool {
 
 pub fn default_model(id: &str) -> &'static str {
     match id {
-        "ollama" => "llama3.2",
-        "claude" => "claude-sonnet-5-5",
+        "ollama" => crate::local_model::TAMIL_MODEL,
+        "claude" => "claude-sonnet-5-6",
         "openai" => "gpt-4o-mini",
         "gemini" => "gemini-2.0-flash",
         _ => "",
@@ -305,6 +305,6 @@ mod tests {
         assert!(!is_cloud("ollama"));
         assert!(is_cloud("claude") && is_cloud("openai") && is_cloud("gemini"));
         assert!(is_cloud("unknown-provider"), "unknown providers count as cloud (consent needed)");
-        assert_eq!(default_model("claude"), "claude-sonnet-5-5");
+        assert_eq!(default_model("claude"), "claude-sonnet-5-6");
     }
 }
