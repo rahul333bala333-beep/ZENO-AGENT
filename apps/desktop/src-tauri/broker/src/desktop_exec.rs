@@ -1102,6 +1102,7 @@ impl Broker {
                     let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
                     let back = dd.type_in_focused_field(&id, &t, cancel).map_err(|e| match e {
                         crate::adapters::AdapterError::NotEmpty => (StepStatus::Refused, ErrorCode::EditorNotEmpty, "the focused field already has text, so I didn't overwrite it".to_string()),
+                        crate::adapters::AdapterError::NotFocused => (StepStatus::HandedBack, ErrorCode::HandbackRequired, "no text field in that window has the keyboard. Click into one, or say \"go to the … field\"".to_string()),
                         crate::adapters::AdapterError::Other(m) if m.starts_with("handback") => (StepStatus::HandedBack, ErrorCode::HandbackRequired, "that's a password field. Type it yourself".to_string()),
                         other => Self::adapter_err(other),
                     })?;
@@ -1845,11 +1846,18 @@ impl Broker {
             let w = dd.launch(&s2, Some(url), ctx.cancel, 15_000).map_err(Self::adapter_err)?;
             // Page titles load after the window: give the title a moment.
             let mut title = w.title.clone();
-            for _ in 0..10 {
+            // On a slow connection that can take many seconds: wait while the
+            // tab is still nameless, briefly once it has some other name.
+            let (t0, mut named) = (Instant::now(), None);
+            while t0.elapsed() < Duration::from_secs(15) && !ctx.cancel.is_cancelled() {
                 let t = dd.window(&w.identity).map(|x| x.title).unwrap_or_default();
                 let tl = t.to_lowercase();
                 title = t;
                 if tl.contains(&label) || qwords.iter().any(|q| tl.contains(q)) {
+                    break;
+                }
+                let loading = tl.is_empty() || ["untitled", "new tab", "about:blank", "loading"].iter().any(|x| tl.starts_with(x));
+                if !loading && named.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(300));

@@ -1089,6 +1089,12 @@ impl DesktopAdapter for WinDesktop {
                 let key = format!("{}:{}", c.pid, c.process_start);
                 if !out.iter().any(|(k, _)| *k == key) {
                     let label = app_of_window(h).map(|a| a.name.to_string()).unwrap_or_else(|| c.exe.trim_end_matches(".exe").to_string());
+                    // A process we may not look into (another user's, elevated)
+                    // has no file name here: its window title says which it is.
+                    let label = if label.trim().is_empty() { uia::window_title(h).trim().to_string() } else { label };
+                    if label.is_empty() {
+                        continue;
+                    }
                     out.push((key, label));
                 }
             }

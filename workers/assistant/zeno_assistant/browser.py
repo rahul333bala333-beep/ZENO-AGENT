@@ -263,6 +263,9 @@ def handle(b: Browser, req: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True}
         return {"ok": False, "error": f"unknown op {op!r}"}
     except Exception as e:  # noqa: BLE001 - every failure is reported, never raised
+        if type(e).__name__ == "TimeoutError":
+            what = "the page didn't load within half a minute; the connection or the site is slow" if op == "open" else "the page didn't respond in time"
+            return {"ok": False, "error": what}
         return {"ok": False, "error": str(e).splitlines()[0][:300] if str(e) else type(e).__name__}
 
 
