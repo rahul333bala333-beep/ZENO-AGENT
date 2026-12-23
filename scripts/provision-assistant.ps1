@@ -9,9 +9,9 @@
 
   * Finds Python 3.11+ (ZENO's own per-user copy, the py launcher or
     python.exe on PATH; or -Python). With -InstallPython and none found, it
-    downloads the official python.org installer, checks its Authenticode
-    signature (Python Software Foundation) and installs it for this user
-    only into %LOCALAPPDATA%\ZENO\python (no PATH change, no admin).
+    downloads the official Python package from nuget.org, checks the
+    Authenticode signature (Python Software Foundation) and unpacks it into
+    %LOCALAPPDATA%\ZENO\python: no installer, no registry, no PATH change.
   * Creates %LOCALAPPDATA%\ZENO\engine\.venv and installs a private copy
     of the bundled zeno-assistant package from -Source (the install folder
     is never written to) with pinned extras (speech, and
@@ -97,23 +97,34 @@ foreach ($c in $candidates) {
   } catch { }
 }
 if (-not $py -and $InstallPython) {
+  # The official Python package on nuget.org: the same signed program as the
+  # python.org installer, but only files. It registers nothing, so a Python
+  # you already have (or install later) is never touched.
   $pv = "3.12.8"
-  $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
-  $url = "https://www.python.org/ftp/python/$pv/python-$pv-$arch.exe"
-  $tmp = Join-Path $env:TEMP "zeno-python-$pv-$arch.exe"
-  Step "Downloading Python $pv (about 25 MB) from python.org"
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $tmp
-  $sig = Get-AuthenticodeSignature -FilePath $tmp
-  if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Python Software Foundation") {
-    Remove-Item $tmp -ErrorAction SilentlyContinue
-    throw "The Python installer's signature didn't verify; nothing was installed."
-  }
-  Step "Installing Python for this user only"
-  $target = Join-Path $root "python"
-  $proc = Start-Process -FilePath $tmp -Wait -PassThru -ArgumentList @("/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_launcher=0", "Include_test=0", "Include_doc=0", "Include_tcltk=0", "Shortcuts=0", "AssociateFiles=0", "TargetDir=$target")
+  $pkg = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "pythonarm64" } else { "python" }
+  $tmp = Join-Path $env:TEMP "zeno-$pkg-$pv.zip"
+  $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+  Step "Downloading Python $pv (about 15 MB) from nuget.org"
+  & $curl -sSL --fail --retry 5 -C - -o $tmp "https://www.nuget.org/api/v2/package/$pkg/$pv"
+  if ($LASTEXITCODE) { throw "The Python download failed (check the network and run Set up again to resume)." }
+  Step "Unpacking Python into ZENO's own folder"
+  $unpack = Join-Path $root "python.new"
+  if (Test-Path $unpack) { Remove-Item -Recurse -Force $unpack }
+  try { Expand-Archive -LiteralPath $tmp -DestinationPath $unpack -Force }
+  catch { Remove-Item $tmp -ErrorAction SilentlyContinue; throw "The Python package was damaged; run Set up again." }
   Remove-Item $tmp -ErrorAction SilentlyContinue
-  if ($proc.ExitCode -ne 0 -or -not (Test-Path $own)) { throw "Python setup failed (code $($proc.ExitCode))." }
+  foreach ($f in "python.exe", "python312.dll") {
+    $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $unpack "tools\$f")
+    if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Python Software Foundation") {
+      Remove-Item -Recurse -Force $unpack
+      throw "Python's signature didn't verify; nothing was installed."
+    }
+  }
+  $target = Join-Path $root "python"
+  if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+  Move-Item (Join-Path $unpack "tools") $target
+  Remove-Item -Recurse -Force $unpack -ErrorAction SilentlyContinue
+  if (-not (Test-Path $own)) { throw "Python setup failed." }
   $py = @($own)
   $ver = & $own -c "import sys; print('%d.%d' % sys.version_info[:2])"
 }

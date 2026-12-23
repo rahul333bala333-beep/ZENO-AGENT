@@ -85,8 +85,18 @@ _WORDS = {
     "pannu": "பண்ணு", "panren": "பண்றேன்", "pannren": "பண்றேன்", "pannunga": "பண்ணுங்க", "panna": "பண்ண", "panni": "பண்ணி", "pannanum": "பண்ணணும்", "pannalaam": "பண்ணலாம்", "pannalam": "பண்ணலாம்", "pannitten": "பண்ணிட்டேன்", "panniten": "பண்ணிட்டேன்", "pannala": "பண்ணல", "panra": "பண்ற", "panradhu": "பண்றது",
     "sollu": "சொல்லு", "sollunga": "சொல்லுங்க", "solren": "சொல்றேன்", "sonna": "சொன்ன", "paaru": "பாரு", "paarunga": "பாருங்க", "paakalam": "பாக்கலாம்", "paakkalaam": "பாக்கலாம்", "pesuren": "பேசுறேன்", "pesala": "பேசல",
     "aachu": "ஆச்சு", "aagudhu": "ஆகுது", "aagum": "ஆகும்", "mudinjudhu": "முடிஞ்சுது", "mudiyum": "முடியும்", "mudiyaadhu": "முடியாது", "theriyum": "தெரியும்", "theriyala": "தெரியல", "puriyala": "புரியல", "kelunga": "கேளுங்க",
-    "naal": "நாள்", "neram": "நேரம்", "velai": "வேலை", "veedu": "வீடு", "thirandhaachu": "திறந்தாச்சு", "innum": "இன்னும்", "edhuvum": "எதுவும்", "ellam": "எல்லாம்", "ellaam": "எல்லாம்", "mattum": "மட்டும்", "aana": "ஆனா", "aanaa": "ஆனா", "adhaan": "அதான்", "athaan": "அதான்", "dhaan": "தான்", "thaan": "தான்", "than": "தான்", "kitta": "கிட்ட", "kooda": "கூட", "mela": "மேல", "keezha": "கீழ", "munnadi": "முன்னாடி", "pinnadi": "பின்னாடி", "inimel": "இனிமேல்", "onnu": "ஒண்ணு", "rendu": "ரெண்டு", "moonu": "மூணு", "naalu": "நாலு", "anju": "அஞ்சு",
+    "naal": "நாள்", "neram": "நேரம்", "velai": "வேலை", "veedu": "வீடு", "thirandhaachu": "திறந்தாச்சு", "innum": "இன்னும்", "edhuvum": "எதுவும்", "ellam": "எல்லாம்", "ellaam": "எல்லாம்", "mattum": "மட்டும்", "aana": "ஆனா", "aanaa": "ஆனா", "adhaan": "அதான்", "athaan": "அதான்", "dhaan": "தான்", "thaan": "தான்", "than": "தான்", "kitta": "கிட்ட", "kooda": "கூட", "mela": "மேல", "keezha": "கீழ", "munnadi": "முன்னாடி", "pinnadi": "பின்னாடி", "inimel": "இனிமேல்", "onnu": "ஒண்ணு", "rendu": "ரெண்டு", "moonu": "மூணு", "naalu": "நாலு", "anju": "அஞ்சு", "aaru": "ஆறு", "ezhu": "ஏழு", "ettu": "எட்டு", "onbadhu": "ஒன்பது", "pathu": "பத்து", "irupadhu": "இருபது", "muppadhu": "முப்பது", "naapadhu": "நாப்பது", "ambadhu": "அம்பது", "arubadhu": "அறுபது", "ezhubadhu": "எழுபது", "enbadhu": "எண்பது", "thonnooru": "தொண்ணூறு", "nooru": "நூறு",
 }
+# English words people say in Tamil sentences, as they are pronounced. The
+# voice has no English sounds: spelled in Latin letters they come out garbled.
+_LOAN = dict(p.split("=") for p in """
+calculator=கால்குலேட்டர் notepad=நோட்பேட் computer=கம்ப்யூட்டர் laptop=லேப்டாப் pc=பிசி system=சிஸ்டம் window=விண்டோ windows=விண்டோஸ் screen=ஸ்க்ரீன் display=டிஸ்ப்ளே
+open=ஓப்பன் close=க்ளோஸ் check=செக் start=ஸ்டார்ட் stop=ஸ்டாப் save=சேவ் delete=டிலீட் copy=காப்பி paste=பேஸ்ட் type=டைப் click=க்ளிக் search=சர்ச் download=டவுன்லோட் upload=அப்லோட் update=அப்டேட் install=இன்ஸ்டால் move=மூவ் change=சேஞ்ச் set=செட் send=சென்ட் ready=ரெடி continue=கன்டினியூ cancel=கேன்சல் undo=அண்டூ help=ஹெல்ப் explain=எக்ஸ்ப்ளெயின் try=ட்ரை work=வொர்க் run=ரன் play=ப்ளே pause=பாஸ் mute=ம்யூட்
+file=ஃபைல் files=ஃபைல்ஸ் folder=ஃபோல்டர் document=டாக்குமென்ட் documents=டாக்குமென்ட்ஸ் downloads=டவுன்லோட்ஸ் desktop=டெஸ்க்டாப் browser=ப்ரவுசர் chrome=க்ரோம் edge=எட்ஜ் excel=எக்ஸெல் word=வேர்ட் app=ஆப் apps=ஆப்ஸ் page=பேஜ் tab=டேப் link=லிங்க் website=வெப்சைட் internet=இன்டர்நெட் network=நெட்வொர்க் wifi=வைஃபை bluetooth=ப்ளூடூத்
+battery=பேட்டரி percent=பர்சென்ட் charge=சார்ஜ் volume=வால்யூம் sound=சவுண்ட் music=மியூசிக் song=சாங் brightness=ப்ரைட்னஸ் memory=மெமரி ram=ராம் storage=ஸ்டோரேஜ் disk=டிஸ்க் cpu=சிபியு gpu=ஜிபியு speed=ஸ்பீட் slow=ஸ்லோ fast=ஃபாஸ்ட் temporary=டெம்பரரி permanent=பெர்மனென்ட் data=டேட்டா
+email=ஈமெயில் mail=மெயில் message=மெசேஜ் meeting=மீட்டிங் calendar=காலண்டர் reminder=ரிமைண்டர் time=டைம் today=டுடே office=ஆபீஸ் movie=மூவி phone=ஃபோன் photo=ஃபோட்டோ video=வீடியோ project=ப்ராஜெக்ட் error=எர்ரர் problem=ப்ராப்ளம் password=பாஸ்வேர்ட் settings=செட்டிங்ஸ் permission=பர்மிஷன் permissions=பர்மிஷன்ஸ் zeno=ஜீனோ
+okay=ஓகே ok=ஓகே please=ப்ளீஸ் sorry=சாரி super=சூப்பர் hi=ஹாய் hello=ஹலோ bye=பை thanks=தேங்க்ஸ் tired=டயர்ட் rest=ரெஸ்ட் tea=டீ coffee=காஃபி left=லெஃப்ட் right=ரைட் side=சைட் full=ஃபுல் new=நியூ next=நெக்ஸ்ட் number=நம்பர் example=எக்ஸாம்பிள் difference=டிஃபரன்ஸ் model=மாடல் normal=நார்மல்
+""".split())
 _SUFFIX = [("-kku", "க்கு"), ("-ku", "க்கு"), ("-la", "ல"), ("-le", "ல"), ("-a", "அ"), ("-ah", "ஆ"), ("-oda", "ஓட"), ("-um", "உம்"), ("-aa", "ஆ"), ("-nu", "ன்னு"), ("-ai", "ஐ")]
 # Endings that only Tamil words have when written in English letters.
 _TAMIL_END = re.compile(r"(?:nga|kku|udhu|adhu|dhu|thu|aachu|achu|ren|raan|raanga|tten|tta|unga|anum|alaam|alam|kaaga|ukku|illa|oda|ndhu|nnu|kkum|vaa|aama)$")
@@ -135,6 +145,16 @@ def _translit(w: str) -> str:
     return "".join(out)
 
 
+_SIGN = {"அ": "", "ஆ": "ா", "இ": "ி", "உ": "ு", "ஐ": "ை", "ஓ": "ோ"}
+
+
+def _join(head: str, end: str) -> str:
+    """நார்மல் + ஆ = நார்மலா: a final consonant takes the ending's vowel."""
+    if head.endswith("்") and end[0] in _SIGN:
+        return head[:-1] + _SIGN[end[0]] + end[1:]
+    return head + end
+
+
 def tamil_script(text: str) -> str:
     """Tanglish with its Tamil words in Tamil script; the rest unchanged."""
 
@@ -143,12 +163,14 @@ def tamil_script(text: str) -> str:
         low = w.lower()
         if low in _WORDS:
             return _WORDS[low]
+        if low in _LOAN:
+            return _LOAN[low]
         for s, t in _SUFFIX:
             if low.endswith(s) and len(low) > len(s) + 1:
                 stem = w[: -len(s)]
-                head = _WORDS.get(stem.lower(), stem)
-                # "app-la": the English word keeps its spelling, the ending is spoken.
-                return f"{head} {t}" if head == stem else head + t
+                head = _WORDS.get(stem.lower()) or _LOAN.get(stem.lower())
+                # "app-la": an unknown name keeps its spelling, the ending is spoken.
+                return _join(head, t) if head else f"{stem} {t}"
         if "-" in w or w[0].isupper() and m.start() > 0 or _ENGLISH_LIKE.search(low):
             return w
         return _translit(low) if _TAMIL_END.search(low) and len(low) > 3 else w
@@ -174,7 +196,8 @@ def synthesize(text: str, speed: float = 1.0) -> dict:
     text = " ".join(text.split())[:MAX_CHARS]
     if not text:
         raise ValueError("nothing to say")
-    spoken = tamil_script(text) if is_tanglish(text) else text
+    # Tamil script with English words in it gets their pronunciation too.
+    spoken = tamil_script(text) if is_tanglish(text) or re.search(r"[\u0B80-\u0BFF]", text) else text
     t0 = time.perf_counter()
     with _lock:
         voice = _load()

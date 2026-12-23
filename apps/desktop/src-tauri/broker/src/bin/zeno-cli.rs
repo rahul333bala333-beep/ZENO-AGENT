@@ -17,7 +17,7 @@ use zeno_broker::{Broker, BrokerConfig, BrokerEvent};
 
 fn usage() -> ! {
     eprintln!(
-        "zeno-cli <parse|run|session|t01|inspect|windows|probe|stop-latency|db-check|db-restore|db-upgrade-test> [--grant APP]... [--voice] [--db PATH] [--runs N] [--report PATH] [TEXT]"
+        "zeno-cli <parse|run|session|t01|talk-eval|inspect|windows|probe|stop-latency|db-check|db-restore|db-upgrade-test> [--grant APP]... [--voice] [--db PATH] [--runs N] [--report PATH] [TEXT]"
     );
     std::process::exit(2)
 }
@@ -102,6 +102,10 @@ fn make_broker(a: &Args) -> Arc<Broker> {
         let w = zeno_broker::browser::Worker::new(py, vec!["-m".into(), "zeno_assistant.browser".into()], cwd, profile);
         b.set_browser(Some(w.as_fn()));
     }
+    // The conversation model, exactly as the app sets it up (local only here).
+    let chat = zeno_broker::llm::chat_fn(Arc::new(|_: &str| None));
+    b.set_planner(Some(zeno_broker::reasoning::planner_from_chat(chat.clone())));
+    b.set_chat(Some(chat));
     // Apps on this PC's Start menu (so discovered apps can be granted/run).
     b.refresh_apps();
     for g in &a.grants {
@@ -182,6 +186,11 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_secs_f64(n.trim().parse().unwrap_or(1.0)));
                     continue;
                 }
+                // "!alerts {json}": thresholds, as the notification page sets them.
+                if let Some(j) = t.strip_prefix("!alerts ") {
+                    println!("ALERTS {:?}", b.set_alert_config(&serde_json::from_str(j).expect("alert config")).map(|_| "saved"));
+                    continue;
+                }
                 if t == "!notices" {
                     for n in b.notifications(5) {
                         println!("NOTICE {}: {}", n.title, n.body);
@@ -194,6 +203,7 @@ fn main() {
             }
         }
         "t01" => t01(&a),
+        "talk-eval" => talk_eval(&a),
         "stop-latency" => {
             let b = make_broker(&a);
             let mut samples = vec![];
@@ -422,6 +432,100 @@ fn t01(a: &Args) {
     }
     if pass != a.runs {
         std::process::exit(1);
+    }
+}
+
+/// Real-model conversation checks (fixtures/conversation/eval.json): the
+/// broker's own path, a fresh conversation per dialogue. Prints each answer
+/// so a person can judge what the automatic checks can't.
+fn talk_eval(a: &Args) {
+    use parking_lot::Mutex;
+    let file = a.text.clone().unwrap_or_else(|| usage());
+    let fx: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("fixture")).expect("json");
+    let only = std::env::var("ZENO_EVAL_ONLY").unwrap_or_default();
+    let first: Arc<Mutex<Option<Instant>>> = Default::default();
+    let f2 = first.clone();
+    let mk = |f: Arc<Mutex<Option<Instant>>>| {
+        let sink: zeno_broker::EventSink = Arc::new(move |e: BrokerEvent| {
+            if matches!(e, BrokerEvent::ReplyChunk { .. }) {
+                f.lock().get_or_insert_with(Instant::now);
+            }
+        });
+        let b = Broker::new_with_desktop(BrokerConfig::default(), Arc::new(adapters::Unsupported), Arc::new(adapters::Unsupported), Arc::new(adapters::desktop::NoDesktop), 1, sink).expect("broker");
+        let chat = zeno_broker::llm::chat_fn(Arc::new(|_: &str| None));
+        b.set_planner(Some(zeno_broker::reasoning::planner_from_chat(chat.clone())));
+        b.set_chat(Some(chat));
+        for p in &a.prefs {
+            let (k, v) = p.split_once('=').unwrap_or_else(|| usage());
+            b.set_preference(k, v).expect("preference");
+        }
+        b
+    };
+    let list = |v: &serde_json::Value| -> Vec<String> { v.as_array().map(|x| x.iter().filter_map(|s| s.as_str().map(|s| s.to_lowercase())).collect()).unwrap_or_default() };
+    let (mut pass, mut total, mut firsts, mut fulls, mut rows) = (0, 0, vec![], vec![], vec![]);
+    for d in fx["dialogues"].as_array().into_iter().flatten().filter(|d| only.is_empty() || d["id"].as_str().unwrap_or("").contains(&only)) {
+        let b = mk(f2.clone());
+        println!("\n## {}", d["id"].as_str().unwrap_or("?"));
+        for t in d["turns"].as_array().into_iter().flatten() {
+            let say = t["say"].as_str().unwrap_or("");
+            *first.lock() = None;
+            let t0 = Instant::now();
+            let o = b.handle(say, Source::Typed);
+            let full = t0.elapsed().as_millis();
+            let ttft = first.lock().map(|x| x.duration_since(t0).as_millis());
+            let r = o.reply.to_lowercase();
+            let tamil = o.reply.chars().filter(|c| ('\u{0B80}'..='\u{0BFF}').contains(c)).count();
+            let latin = o.reply.chars().filter(|c| c.is_ascii_alphabetic()).count();
+            let foreign = o.reply.chars().any(|c| ('\u{3040}'..='\u{9FFF}').contains(&c) || ('\u{0900}'..='\u{0B7F}').contains(&c) || ('\u{0400}'..='\u{04FF}').contains(&c) || ('\u{0C00}'..='\u{0D7F}').contains(&c));
+            let mut bad = vec![];
+            match t["lang"].as_str() {
+                Some("ta") if tamil <= latin => bad.push("not in Tamil".to_string()),
+                Some("en") if tamil > 0 => bad.push("not in English".into()),
+                Some("tl") if tamil > latin / 4 || zeno_broker::concepts::spoken_language(&o.reply) != zeno_broker::concepts::SpokenLang::Tanglish => bad.push("not in Tanglish".into()),
+                _ => {}
+            }
+            if foreign {
+                bad.push("other script mixed in".into());
+            }
+            let any = list(&t["any"]);
+            if !any.is_empty() && !any.iter().any(|w| r.contains(w.as_str())) {
+                bad.push(format!("none of {any:?}"));
+            }
+            bad.extend(list(&t["none"]).into_iter().filter(|w| r.contains(w.as_str())).map(|w| format!("says {w:?}")));
+            if o.task_id.is_some() || r.is_empty() {
+                bad.push("no conversational answer".into());
+            }
+            total += 1;
+            pass += bad.is_empty() as usize;
+            if let Some(f) = ttft {
+                firsts.push(f);
+                fulls.push(full);
+            }
+            println!("> {say}\n< {}\n  [{}] first words {} ms, all {full} ms", o.reply, if bad.is_empty() { "ok".into() } else { bad.join("; ") }, ttft.map(|f| f.to_string()).unwrap_or("-".into()));
+            rows.push(serde_json::json!({"dialogue": d["id"], "say": say, "reply": o.reply, "problems": bad, "first_ms": ttft, "full_ms": full}));
+        }
+    }
+    // Free wording that must become a ZENO command (parsed and checked; this
+    // harness has no desktop, so nothing can happen).
+    for t in fx["commands"].as_array().into_iter().flatten().filter(|_| only.is_empty() || only == "commands") {
+        let b = mk(f2.clone());
+        let say = t["say"].as_str().unwrap_or("");
+        let t0 = Instant::now();
+        let o = b.handle(say, Source::Typed);
+        let did = b.list_tasks(1).first().map(|t| t.summary.clone()).unwrap_or_default();
+        let ok = list(&t["any"]).iter().any(|w| did.to_lowercase().contains(w.as_str()));
+        total += 1;
+        pass += ok as usize;
+        println!("$ {say}\n  -> {did:?} [{}] {} ms ({})", if ok { "ok" } else { "wrong" }, t0.elapsed().as_millis(), o.reply);
+        rows.push(serde_json::json!({"command": say, "understood": did, "ok": ok, "full_ms": t0.elapsed().as_millis()}));
+    }
+    firsts.sort();
+    fulls.sort();
+    let q = |v: &Vec<u128>, p: f64| v.get(((v.len() as f64 * p).ceil() as usize).saturating_sub(1)).copied().unwrap_or(0);
+    let sum = serde_json::json!({"prefs": a.prefs, "passed": pass, "total": total, "first_words_ms": {"median": q(&firsts, 0.5), "p95": q(&firsts, 0.95)}, "whole_answer_ms": {"median": q(&fulls, 0.5), "p95": q(&fulls, 0.95)}});
+    println!("\n{sum}");
+    if let Some(p) = &a.report {
+        std::fs::write(p, serde_json::to_string_pretty(&serde_json::json!({"summary": sum, "answers": rows})).unwrap()).expect("report");
     }
 }
 

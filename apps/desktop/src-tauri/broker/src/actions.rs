@@ -583,7 +583,7 @@ rx!(REFINE, r"^(?:only|just)\s+(?:show\s+|keep\s+)?(?:the\s+)?(?P<kw>.+?)$");
 rx!(OPEN_RESULT, r"^open\s+(?:result\s+|file\s+|number\s+|the\s+)?(?P<n>[\w -]+?)(?:\s+(?:one|result|file))?$");
 rx!(OPEN_FOLDER, r"^open\s+(?:the\s+|my\s+)?(?P<name>[\w .-]+?)\s+folder$");
 rx!(CREATE_FOLDER, r#"^(?:create|make|new)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called|named)\s+["']?(?P<name>[^"'/\\:*?<>|]+?)["']?(?:\s+in\s+(?:my\s+|the\s+)?(?P<parent>[\w .-]+?))?$"#);
-rx!(DELETE, r"^(?:delete|remove|trash|recycle)\s+(?:result\s+|file\s+|number\s+)?(?P<n>[\w ,-]+?)$");
+rx!(DELETE, r"^(?:delete|remove|trash|recycle)\s+(?:results?\s+|files?\s+|number\s+)?(?P<n>[\w ,-]+?)$");
 rx!(RENAME, r#"^rename\s+(?:result\s+|file\s+|number\s+)?(?P<n>[\w -]+?)\s+to\s+["']?(?P<to>[^"'/\\:*?<>|]+?)["']?$"#);
 rx!(MOVE_FILES, r"^move\s+(?:results?\s+|files?\s+|number\s+)?(?P<n>[\w ,-]+?|them|those|all)\s+(?:to|into)\s+(?:my\s+|the\s+)?(?P<folder>[\w .-]+?)(?:\s+folder)?$");
 rx!(OPEN_SITE, r"^(?:open|go\s+to|visit|navigate\s+to|browse\s+to)\s+(?P<site>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/\S*)?)$");
@@ -992,7 +992,7 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["what does this error mean", "what does that error mean", "explain this error", "explain the error", "why am i getting this error", "what is this error", "help me with this error", "indha error enna", "intha error-ku enna artham", "error explain pannu"], ExplainScreen { error: true }),
         (&["explain my screen", "explain this window", "explain what's on my screen", "what am i seeing", "explain this screen", "screen-a explain pannu"], ExplainScreen { error: false }),
         (&["what apps are open", "what apps are running", "which apps are open", "which apps are running", "what's open", "what is open", "what programs are open", "what programs are running", "list open apps", "list open windows", "what windows are open", "enna apps open-a irukku", "enna app open la irukku"], RunningApps),
-        (&["what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
+        (&["jobs", "my jobs", "what jobs are running", "list jobs", "background jobs", "show jobs", "what is running in the background"], Jobs),
         (&["list routines", "show routines", "what routines do i have", "my routines"], ListRoutines),
         (&["list schedules", "show schedules", "show my schedules", "what's scheduled", "what is scheduled", "what schedules do i have", "my schedules", "schedules list"], ListSchedules),
         (&["read the text i just copied", "read what i copied", "read what i just copied", "read my clipboard", "read the clipboard", "what's in my clipboard", "what is in my clipboard", "what's on my clipboard", "what's on the clipboard", "what did i copy", "what did i just copy", "clipboard-la enna irukku", "clipboard la enna irukku", "copy pannadhu enna"], ReadClipboard),
@@ -1591,7 +1591,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. } | Action::EditText { .. } | Action::DragDrop { .. } | Action::EmailReply { .. } | Action::PrepareEvent { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::MoveResults { .. } | Action::RecycleResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. } | Action::EditText { .. } | Action::DragDrop { .. } | Action::EmailReply { .. } | Action::PrepareEvent { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }

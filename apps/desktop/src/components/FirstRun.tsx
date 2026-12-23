@@ -234,7 +234,7 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
               </div>
             )}
             <ul className="mt-3 space-y-1 text-sm">
-              <li>Python 3.11+: {info?.python ? <Badge tone="ok">{info.python}</Badge> : <Badge tone="warn">Not found: ZENO installs its own copy (python.org, ~25 MB, this user only)</Badge>}</li>
+              <li>Python 3.11+: {info?.python ? <Badge tone="ok">{info.python}</Badge> : <Badge tone="warn">Not found: ZENO installs its own copy (~15 MB, in ZENO's folder only)</Badge>}</li>
               <li>NVIDIA GPU: {info?.nvidia_gpu ? <Badge tone="ok">{info.nvidia_gpu}</Badge> : <Badge tone="neutral">None (CPU, slower)</Badge>}</li>
             </ul>
             <div className="mt-3 space-y-2">

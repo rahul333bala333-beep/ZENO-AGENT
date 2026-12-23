@@ -430,7 +430,13 @@ pub fn recycle(paths: &[PathBuf]) -> Result<(), AdapterError> {
         if !p.is_absolute() {
             return Err(AdapterError::Other("relative path refused".into()));
         }
-        from.extend(p.as_os_str().encode_wide_compat());
+        // The shell refuses the \\?\ form that canonical paths have (found
+        // live: error 124), and it can't recycle longer paths at all.
+        let plain = crate::files::display(p);
+        if plain.encode_utf16().count() >= 260 {
+            return Err(AdapterError::Other("that path is too long for the Recycle Bin, so I left the file where it is".into()));
+        }
+        from.extend(PathBuf::from(plain).as_os_str().encode_wide_compat());
         from.push(0);
     }
     from.push(0);
@@ -457,5 +463,21 @@ impl EncodeWide for std::ffi::OsStr {
     fn encode_wide_compat(&self) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;
         self.encode_wide().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The real shell call, on a file of its own, with the canonical path form
+    /// the broker passes.
+    #[test]
+    fn a_canonical_path_goes_to_the_recycle_bin() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("zeno recycle test.txt");
+        std::fs::write(&f, "x").unwrap();
+        let c = std::fs::canonicalize(&f).unwrap();
+        assert!(c.to_string_lossy().starts_with(r"\\?\"));
+        super::recycle(&[c]).unwrap();
+        assert!(!f.exists());
     }
 }

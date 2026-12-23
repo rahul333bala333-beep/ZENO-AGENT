@@ -2102,6 +2102,8 @@ fn the_new_commands_parse_and_leave_the_old_ones_alone() {
     assert_eq!(one("drag this to display two"), MoveToDisplay { target: Target::This, display: 2 });
     assert_eq!(one("delete result 3"), RecycleResults { indexes: vec![3] });
     assert_eq!(one("replace 'cat' with 'dog'"), ReplaceText { find: "cat".into(), with: "dog".into() });
+    assert_eq!(one("move results 1 and 2 to archive"), MoveResults { indexes: vec![1, 2], folder: "archive".into() });
+    assert_eq!(one("delete results 1, 2 and 4"), RecycleResults { indexes: vec![1, 2, 4] });
     assert_eq!(one("press select all"), Keys { chord: "Ctrl+A".into() });
     assert_eq!(one("select the Save as option"), Click { name: "Save as".into() });
 }

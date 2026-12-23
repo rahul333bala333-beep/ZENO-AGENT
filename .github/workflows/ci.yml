@@ -17,7 +17,7 @@ jobs:
       - run: npm run test -w apps/desktop
       - run: npm run typecheck -w apps/desktop
       - run: npm run build -w apps/desktop
-      - run: cargo test -p zeno-broker
+      - run: cargo test -p zeno-broker -p zeno-desktop --lib --bins --tests
         working-directory: apps/desktop/src-tauri
       - run: cargo build -p zeno-desktop
         working-directory: apps/desktop/src-tauri
