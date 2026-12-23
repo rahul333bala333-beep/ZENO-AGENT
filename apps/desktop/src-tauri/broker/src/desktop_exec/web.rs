@@ -29,6 +29,11 @@ impl Broker {
     }
 
     /// Host of the page in front in the automation browser (for its grant).
+    /// A page is open in ZENO's automation browser.
+    pub(super) fn browser_page_open(&self) -> bool {
+        self.browser_fn.lock().is_some() && self.current_host().is_some()
+    }
+
     fn current_host(&self) -> Option<String> {
         let f = self.browser_fn.lock().clone()?;
         let v = f(json!({"op": "tabs", "allowed": self.site_grants()})).ok()?;

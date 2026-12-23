@@ -11,6 +11,8 @@ pub enum TaskState {
     Clarifying,
     AwaitingApproval,
     Executing,
+    /// A step didn't come through and ZENO is trying the safe way again.
+    Recovering,
     WaitingEvent,
     Paused,
     Verifying,
@@ -30,6 +32,7 @@ impl TaskState {
             TaskState::Clarifying => "clarifying",
             TaskState::AwaitingApproval => "awaiting_approval",
             TaskState::Executing => "executing",
+            TaskState::Recovering => "recovering",
             TaskState::WaitingEvent => "waiting_event",
             TaskState::Paused => "paused",
             TaskState::Verifying => "verifying",
@@ -50,6 +53,7 @@ impl TaskState {
             "clarifying" => Clarifying,
             "awaiting_approval" => AwaitingApproval,
             "executing" => Executing,
+            "recovering" => Recovering,
             "waiting_event" => WaitingEvent,
             "paused" => Paused,
             "verifying" => Verifying,
@@ -90,7 +94,8 @@ impl TaskState {
             Planning => matches!(next, Clarifying | AwaitingApproval | Executing | Succeeded | Unverified),
             Clarifying => matches!(next, Planning),
             AwaitingApproval => matches!(next, Executing | Planning),
-            Executing => matches!(next, WaitingEvent | Paused | Verifying | Planning | Partial | Unverified),
+            Recovering => matches!(next, Executing | Verifying | Partial | Unverified),
+            Executing => matches!(next, Recovering | WaitingEvent | Paused | Verifying | Planning | Partial | Unverified),
             WaitingEvent => matches!(next, Executing | Verifying | Paused | Unverified | Partial),
             Paused => matches!(next, Executing | Planning | Verifying),
             Verifying => matches!(next, Succeeded | Partial | Unverified | Executing),
@@ -105,6 +110,7 @@ pub fn status_label(s: TaskState) -> &'static str {
         TaskState::Queued | TaskState::Planning | TaskState::Clarifying => "Planning",
         TaskState::AwaitingApproval | TaskState::WaitingEvent => "Waiting",
         TaskState::Executing => "Acting",
+        TaskState::Recovering => "Recovering",
         TaskState::Paused => "Paused",
         TaskState::Verifying => "Verifying",
         TaskState::Succeeded => "Verified",
@@ -146,7 +152,7 @@ mod tests {
     #[test]
     fn round_trip_names() {
         use TaskState::*;
-        for s in [Queued, Planning, Clarifying, AwaitingApproval, Executing, WaitingEvent, Paused, Verifying, Succeeded, Partial, Unverified, Failed, Interrupted, Cancelled] {
+        for s in [Queued, Planning, Clarifying, AwaitingApproval, Executing, Recovering, WaitingEvent, Paused, Verifying, Succeeded, Partial, Unverified, Failed, Interrupted, Cancelled] {
             assert_eq!(TaskState::parse(s.as_str()), Some(s));
         }
         assert_eq!(status_label(Succeeded), "Verified");

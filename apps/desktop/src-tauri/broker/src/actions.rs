@@ -257,6 +257,36 @@ pub enum Action {
     /// "Install the dependencies of stayzy" (reviewed; `scripts` = packages
     /// may run their install code).
     InstallDeps { project: String, scripts: bool },
+    /// "Which Notepad windows are open?"
+    ListWindows { app: String },
+    /// "Switch to the other Notepad window" / "… window 2" / "the Notepad
+    /// with budget in the title". `which`: "other", a number or title words.
+    SwitchWindow { app: Option<String>, which: String },
+    /// "Actually, use the other window": the last layout step, again.
+    OtherWindow,
+    /// Double or right click a named element.
+    PointAt { name: String, how: crate::adapters::desktop::Mouse },
+    /// "What fields are on this form?"
+    FormFields,
+    /// "Go to the email field".
+    FocusField { name: String },
+    /// "Paste it here" (reviewed: the text is shown first).
+    Paste,
+    /// "Turn on gaming mode" (reviewed) / "end gaming mode".
+    ModeOn { mode: String },
+    ModeOff,
+    /// "How healthy is my battery?"
+    BatteryReport,
+    Temperatures,
+    AudioInputs,
+    /// "Open the preview": the dev server ZENO started.
+    OpenPreview { project: String },
+    /// "Restore the backup of my Documents" (reviewed; into a new folder).
+    RestoreBackup { folder: String },
+    /// "What folders do I use most?" / "open my usual folder".
+    FrequentFolders { open: bool },
+    /// "What went wrong?"
+    Diagnose,
 }
 
 impl Action {
@@ -391,6 +421,22 @@ impl Action {
             EmailImportant => "Find important email".into(),
             EmailFrom { name } => format!("Find email from {name}"),
             EmailReply { index, .. } => format!("Draft a reply to email {index} (review)"),
+            ListWindows { app } => format!("List the {} windows", app_name(app)),
+            SwitchWindow { app, which } => format!("Switch to {} {} window", if which == "other" { "the other".to_string() } else { format!("\"{which}\"") }, app.as_deref().map(app_name).unwrap_or_default()),
+            OtherWindow => "Use the other window instead".into(),
+            PointAt { name, how } => format!("{} \"{name}\"", if *how == crate::adapters::desktop::Mouse::Double { "Double-click" } else { "Right-click" }),
+            FormFields => "List the form fields".into(),
+            FocusField { name } => format!("Go to the \"{name}\" field"),
+            Paste => "Paste the clipboard text (review)".into(),
+            ModeOn { mode } => format!("Turn on {mode} mode (review)"),
+            ModeOff => "End the performance mode".into(),
+            BatteryReport => "Read the battery's health".into(),
+            Temperatures => "Read the temperatures".into(),
+            AudioInputs => "List the microphones".into(),
+            OpenPreview { .. } => "Open the project preview".into(),
+            RestoreBackup { folder } => format!("Restore the backup of {folder} (review)"),
+            FrequentFolders { open } => if *open { "Open the most used folder".into() } else { "List the most used folders".into() },
+            Diagnose => "Explain what went wrong".into(),
             SelectText { span } => format!("Select {}", span.label()),
             EditText { span, op } => match op {
                 EditOp::Delete => format!("Delete {} (review)", span.label()),
@@ -623,6 +669,16 @@ rx!(OUT_SET2, r"^(?:switch|change)\s+to\s+(?:the\s+|my\s+)?(?P<d>headset|headpho
 rx!(FIX_ERRORS, r"^(?:fix|correct|solve|repair)\s+(?:the\s+|that\s+|this\s+|those\s+)?(?:build\s+|compile\s+|code\s+|compiler\s+)?(?:errors?|bugs?|build|code)(?:\s+(?:in|of|for)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?)(?:\s+project)?)?$|^(?:suggest|propose|show(?:\s+me)?|give\s+me)\s+(?:a\s+|the\s+)?(?:fix|correction)(?:\s+for\s+(?:the\s+|that\s+|this\s+)?(?:build\s+)?(?:errors?|it|that))?(?:\s+(?:in|of|for)\s+(?:the\s+|my\s+)?(?P<p2>[\w .-]+?)(?:\s+project)?)?$|^(?:(?P<p3>[\w .-]+?)\s+)?errors?(?:-?a|-?ah|-?ai)?\s+(?:fix|sari)\s+pannu$");
 rx!(INSTALL_DEPS, r"^(?:install|update|get|download)\s+(?:the\s+|all\s+|all\s+the\s+|my\s+)?(?:project\s+|npm\s+|python\s+|pip\s+)?(?:dependencies|deps|packages|node\s+modules|requirements)(?:\s+(?:in|of|for)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?)(?:\s+project)?)?(?P<s>\s+with\s+(?:the\s+)?install\s+scripts)?$|^(?:run\s+)?npm\s+(?:install|ci)(?:\s+(?:in|for)\s+(?:the\s+|my\s+)?(?P<p2>[\w .-]+?)(?:\s+project)?)?$|^(?P<p3>[\w .-]+?)\s+dependencies\s+install\s+pannu$");
 
+rx!(WIN_LIST, &format!(r"^(?:which|what|list|show(?:\s+me)?)\s+(?:(?:my|the|all)\s+)*{APP}\s+windows(?:\s+are\s+open|\s+do\s+i\s+have(?:\s+open)?)?$"));
+rx!(WIN_OTHER, r"^(?:switch|go|change)\s+to\s+(?:the\s+|my\s+)?(?:other|next|second)\s+(?:(?P<app>[\p{L}\p{M} .]{2,40}?)(?:\s+(?:window|instance))?)$");
+rx!(WIN_NTH, r"^(?:switch|go|change)\s+to\s+(?:the\s+|my\s+)?(?P<app>[\p{L}\p{M} .]{2,40}?)\s+(?:window\s+(?:number\s+)?(?P<n>[\w-]+)|(?:window\s+)?(?:with|called|named|showing|that\s+says)\s+(?P<t>.+?)(?:\s+(?:in\s+(?:the|its)\s+title|open))?)$");
+rx!(POINT, r"(?i)^(?P<how>double|right)[\s-]?click\s+(?:on\s+)?(?:the\s+)?(?P<name>.+?)$");
+rx!(FOCUS_FIELD, r"^(?:go\s+to|jump\s+to|focus(?:\s+on)?|click\s+(?:on\s+|in(?:to)?\s+)?|move\s+to)\s*(?:the\s+)?(?P<name>[\p{L}\p{N} .'-]{2,60}?)\s+(?:field|box|input)$");
+rx!(MODE_ON, r"^(?:turn\s+on|start|enable|activate|switch\s+to|go\s+(?:in)?to|enter|use)\s+(?:the\s+)?(?P<m>gaming|game|performance|productivity|work\s+performance|battery|battery\s+saving|power\s+saving)\s+mode$|^(?P<m2>gaming|game|battery|productivity)\s+mode\s+(?:on(?:\s+pannu)?|podu|start\s+pannu)$");
+rx!(MODE_OFF, r"^(?:turn\s+off|end|stop|exit|leave|disable|quit)\s+(?:the\s+|this\s+)?(?:(?:gaming|game|performance|productivity|battery|battery\s+saving|power\s+saving)\s+)?mode$|^(?:gaming|game|battery|productivity)\s+mode\s+(?:off(?:\s+pannu)?|niruthu|stop\s+pannu)$");
+rx!(PREVIEW, r"^(?:open|show(?:\s+me)?)\s+(?:the\s+|my\s+)?(?:web\s+|project\s+|app\s+|local\s+)?(?:preview|localhost|dev\s+server|local\s+server|local\s+site)(?:\s+(?:page|in\s+(?:the|my)\s+browser))?(?:\s+(?:of|for)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?))?$");
+rx!(RESTORE_BACKUP, r"^restore\s+(?:the\s+|my\s+|a\s+)?(?:(?:latest\s+|last\s+)?back\s*up\s+(?:of|for)\s+(?:my\s+|the\s+)?(?P<a>[\w .-]+?)|(?P<b>[\w .-]+?)\s+(?:folder\s+)?(?:from\s+(?:the\s+|its\s+|my\s+)?(?:last\s+|latest\s+)?)?back\s*up)(?:\s+folder)?$");
+
 fn unit_span(c: &regex::Captures) -> Option<Span> {
     let pos = match (c.name("pos").map(|m| m.as_str().to_lowercase()), c.name("n")) {
         (Some(p), None) => match p.as_str() {
@@ -684,6 +740,68 @@ fn parse_edit(n: &str, raw: &str) -> Option<Action> {
         let span = if c.name("cur").is_some() { Span::Current } else { unit_span(&c)? };
         let t = lit(&c["text"])?;
         return Some(EditText { span, op: if c["where"].eq_ignore_ascii_case("before") { EditOp::InsertBefore(t) } else { EditOp::InsertAfter(t) } });
+    }
+    match n {
+        "paste" | "paste it" | "paste it here" | "paste that" | "paste here" | "paste the text" | "paste what i copied" | "paste the clipboard" | "inga paste pannu" | "paste pannu" => return Some(Paste),
+        "redo" | "redo that" | "redo it" => return Some(Keys { chord: "Ctrl+Y".into() }),
+        "next field" | "go to the next field" => return Some(Keys { chord: "Tab".into() }),
+        "previous field" | "go to the previous field" => return Some(Keys { chord: "Shift+Tab".into() }),
+        "what fields are on this form" | "what fields are there" | "list the fields" | "list the form fields" | "what do i have to fill in" | "what can i fill in" | "show the form fields" => return Some(FormFields),
+        "use the other window" | "the other window" | "not this window" | "not that window" | "wrong window" | "i meant the other window" | "use the other one" | "the other one" | "adha illa andha window" => return Some(OtherWindow),
+        "battery health" | "how healthy is my battery" | "how is my battery health" | "how's my battery health" | "check my battery health" | "check battery health" | "battery report" | "is my battery worn" | "is my battery worn out" | "how worn is my battery" | "how long will my battery last" | "how long does my battery last" | "battery health epdi irukku" | "battery eppadi irukku" => return Some(BatteryReport),
+        "how hot is my pc" | "how hot is my laptop" | "how hot is my computer" | "how hot is my cpu" | "how hot is my gpu" | "is my laptop overheating" | "is my pc overheating" | "temperature" | "cpu temperature" | "gpu temperature" | "what's my cpu temperature" | "what's my gpu temperature" | "check the temperature" | "laptop soodu epdi irukku" | "laptop heat aagudha" => return Some(Temperatures),
+        "what microphones do i have" | "which microphones do i have" | "list my microphones" | "list the microphones" | "which microphone is in use" | "which microphone am i using" => return Some(AudioInputs),
+        "what folders do i use most" | "which folders do i use most" | "my frequent folders" | "show my frequent folders" | "what are my frequent folders" | "list my frequent folders" => return Some(FrequentFolders { open: false }),
+        "open my usual folder" | "open my most used folder" | "open the folder i use most" => return Some(FrequentFolders { open: true }),
+        "what went wrong" | "what happened" | "why did it fail" | "why did that fail" | "why didn't it work" | "why didn't that work" | "why did that not work" | "enna aachu" | "enna problem" | "yen fail aachu" | "yen work aagala" => return Some(Diagnose),
+        _ => {}
+    }
+    if let Some(c) = POINT.captures(r_cmd) {
+        let how = if c["how"].eq_ignore_ascii_case("double") { crate::adapters::desktop::Mouse::Double } else { crate::adapters::desktop::Mouse::Right };
+        return Some(PointAt { name: c["name"].trim().trim_matches(['"', '“', '”']).into(), how });
+    }
+    if let Some(c) = FOCUS_FIELD.captures(n) {
+        return Some(FocusField { name: c["name"].trim().into() });
+    }
+    if let Some(c) = WIN_LIST.captures(n) {
+        if let Some(app) = crate::adapters::desktop::resolve_app(&c["app"]) {
+            return Some(ListWindows { app: app.id.into() });
+        }
+    }
+    if let Some(c) = WIN_OTHER.captures(n) {
+        let a = c["app"].trim_end_matches(" window").trim();
+        if a == "window" {
+            return Some(SwitchWindow { app: None, which: "other".into() });
+        }
+        if let Some(app) = crate::adapters::desktop::resolve_app(a) {
+            return Some(SwitchWindow { app: Some(app.id.into()), which: "other".into() });
+        }
+    }
+    if let Some(c) = WIN_NTH.captures(n) {
+        if let Some(app) = crate::adapters::desktop::resolve_app(&c["app"]) {
+            let which = match (c.name("n"), c.name("t")) {
+                (Some(k), _) => number(k.as_str()).map(|k| k.to_string()),
+                (_, Some(t)) => Some(t.as_str().trim_matches(['"', '\'']).to_string()),
+                _ => None,
+            };
+            if let Some(which) = which {
+                return Some(SwitchWindow { app: Some(app.id.into()), which });
+            }
+        }
+    }
+    if let Some(c) = MODE_ON.captures(n) {
+        let m = c.name("m").or(c.name("m2")).map(|m| m.as_str()).unwrap_or("");
+        let mode = if m.contains("gam") || m == "performance" { "gaming" } else if m.contains("saving") || m == "battery" { "battery" } else { "productivity" };
+        return Some(ModeOn { mode: mode.into() });
+    }
+    if MODE_OFF.is_match(n) {
+        return Some(ModeOff);
+    }
+    if let Some(c) = PREVIEW.captures(n) {
+        return Some(OpenPreview { project: c.name("p").map(|m| m.as_str().trim().to_string()).unwrap_or_default() });
+    }
+    if let Some(c) = RESTORE_BACKUP.captures(n) {
+        return Some(RestoreBackup { folder: c.name("a").or(c.name("b"))?.as_str().trim().trim_end_matches(" from").to_string() });
     }
     if OUT_LIST.is_match(n) {
         return Some(AudioOutputs);
@@ -849,7 +967,7 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         (&["stop the music", "stop playback", "stop the song"], Media { op: MediaOp::Stop }),
         (&["what's playing", "what is playing", "what song is this", "what's this song", "enna paatu"], MediaStatus),
         (&["what's my volume", "what is my volume", "what's the volume", "what is the volume", "how loud is it", "volume level", "current volume", "volume enna"], VolumeStatus),
-        (&["what's the brightness", "what is the brightness", "what's my brightness", "screen brightness", "current brightness"], BrightnessStatus),
+        (&["what's the brightness", "what is the brightness", "what's my brightness", "screen brightness", "current brightness", "brightness level"], BrightnessStatus),
         (&["why is my pc slow", "why is my computer slow", "why is the pc slow", "why is my laptop slow", "what's slowing down my pc", "what is slowing my computer", "my pc is slow", "pc slow-a irukku", "en pc slow", "computer slow-a irukku"], SystemStatus { deep: true }),
         (&["system status", "how is my pc", "how's my pc doing", "pc status", "show system status", "check my system", "cpu usage", "memory usage", "ram usage", "gpu usage", "disk space", "how much disk space do i have", "how much free space", "battery level", "how much battery"], SystemStatus { deep: false }),
         (&["summarize this page", "summarise this page", "summarize the page", "summarise the page", "what's this page about", "what is this page about", "page summary", "summarize this website", "indha page summary sollu", "intha page-a summarize pannu"], PageSummary),

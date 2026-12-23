@@ -114,6 +114,7 @@ pub fn text_field(id: &Identity) -> Result<TextField, AdapterError> {
         name: uia::info(&f.el).name,
         text: doc_text(&f)?,
         selection: selection(&f).filter(|(a, b)| b > a),
+        caret: selection(&f).map(|(a, _)| a),
         writable: true,
     })
 }
@@ -341,6 +342,62 @@ fn named_inside(u: &Uia, id: &Identity, name: &str, area: &Rect) -> usize {
     let Ok(root) = uia_window(u, id) else { return 0 };
     let want = norm_name(name);
     onscreen(u, &root, 4000).iter().filter_map(item).filter(|t| norm_name(&t.name) == want && inside(area, &t.rect)).count()
+}
+
+/// What the window shows, cheaply: enough to notice that a click did something.
+fn look(u: &Uia, id: &Identity) -> (isize, usize, Vec<String>) {
+    let items: Vec<String> = uia_window(u, id).map(|r| onscreen(u, &r, 1500).iter().map(|e| { let i = uia::info(e); format!("{}{}{}", i.name, i.control_type, i.focused) }).collect()).unwrap_or_default();
+    (uia::hwnd_val(uia::foreground()), uia::top_level_windows().into_iter().filter(|h| uia::is_visible(*h)).count(), items)
+}
+
+pub fn point(id: &Identity, t: &UiTarget, how: Mouse, cancel: &CancelToken) -> Result<bool, AdapterError> {
+    let u = Uia::new().map_err(AdapterError::Inaccessible)?;
+    if !alive(id) {
+        return Err(AdapterError::Stale);
+    }
+    if t.password || !t.enabled {
+        return Err(AdapterError::Other("that item can't be clicked".into()));
+    }
+    let h = hwnd(id);
+    if uia::foreground() != h && !force_foreground(h) {
+        return Err(AdapterError::NotFocused);
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    if !still_there(&u, id, t)? {
+        return Err(AdapterError::Stale);
+    }
+    let at = center(&t.rect);
+    if !on_top(&u, at, t) {
+        return Err(AdapterError::Other(format!("\"{}\" is covered by something else, so I didn't click", t.name)));
+    }
+    if cancel.is_cancelled() {
+        return Err(AdapterError::Cancelled);
+    }
+    let before = look(&u, id);
+    let _home = Held { down: false, home: pointer() };
+    move_to(at.0, at.1);
+    std::thread::sleep(Duration::from_millis(60));
+    let p = pointer();
+    if (p.0 - at.0).abs() > 6 || (p.1 - at.1).abs() > 6 || uia::foreground() != h || !on_top(&u, at, t) {
+        return Err(AdapterError::Other("the mouse or the window moved, so I didn't click".into()));
+    }
+    let (down, up, n) = match how {
+        Mouse::Double => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 2),
+        Mouse::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 1),
+    };
+    for _ in 0..n {
+        if !send(mouse(0, 0, down)) || !send(mouse(0, 0, up)) {
+            return Err(AdapterError::Other("Windows blocked the mouse input (a higher-privilege window may be in front)".into()));
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(120));
+        if look(&u, id) != before {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn drag(from: &Identity, a: &UiTarget, to: &Identity, b: &UiTarget, cancel: &CancelToken) -> Result<DragSeen, AdapterError> {

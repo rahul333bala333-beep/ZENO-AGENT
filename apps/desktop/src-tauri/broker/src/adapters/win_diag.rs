@@ -3,7 +3,7 @@
 //! Activity uses the WMI performance classes, whose names are the same on
 //! every Windows language (counter paths are localized and would break).
 
-use super::desktop::{DiskActivity, NetActivity, NetTest, StartupItem, TempFiles};
+use super::desktop::{BatteryHealth, DiskActivity, NetActivity, NetTest, StartupItem, TempFiles};
 use super::AdapterError;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
@@ -99,6 +99,59 @@ pub fn startup_items() -> Result<Vec<StartupItem>, AdapterError> {
         })
         .filter(|s| !s.name.is_empty())
         .collect())
+}
+
+/// Battery wear from Windows' own battery report (no administrator rights).
+pub fn battery_health() -> Result<BatteryHealth, AdapterError> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut p = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut p) }.map_err(|e| AdapterError::Other(e.message()))?;
+    let mut b = BatteryHealth {
+        percent: (p.BatteryLifePercent <= 100 && p.BatteryFlag & 128 == 0).then_some(p.BatteryLifePercent as u32),
+        plugged_in: match p.ACLineStatus {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        },
+        minutes_left: (p.BatteryLifeTime != u32::MAX).then_some(p.BatteryLifeTime / 60),
+        ..Default::default()
+    };
+    if b.percent.is_none() {
+        return Ok(b);
+    }
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let out = std::env::temp_dir().join(format!("{}.xml", crate::ids::new_id("zeno-battery")));
+    let run = std::process::Command::new(PathBuf::from(root).join("System32\\powercfg.exe")).args(["/batteryreport", "/xml", "/output"]).arg(&out).stdin(std::process::Stdio::null()).creation_flags(0x0800_0000).output();
+    let xml = std::fs::read_to_string(&out).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    if run.is_ok_and(|o| o.status.success()) {
+        // Inside <Batteries>: the history further down repeats the names.
+        let part = xml.split("<Batteries>").nth(1).and_then(|x| x.split("</Batteries>").next()).unwrap_or("").to_string();
+        let num = |t: &str| part.split(&format!("<{t}>")).nth(1).and_then(|x| x.split('<').next()).and_then(|x| x.trim().parse::<u64>().ok());
+        b.design_mwh = num("DesignCapacity");
+        b.full_mwh = num("FullChargeCapacity");
+        b.cycles = num("CycleCount").map(|c| c as u32);
+    }
+    Ok(b)
+}
+
+/// Thermal zones Windows can read, and the graphics card's own sensor.
+pub fn temperatures() -> Vec<(String, f64)> {
+    let mut v: Vec<(String, f64)> = run_ps("Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | Select-Object Name,HighPrecisionTemperature | ConvertTo-Json -Compress")
+        .map(|s| json_rows(&s))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let c = r["HighPrecisionTemperature"].as_f64()? / 10.0 - 273.15;
+            // Boards without a sensor report 0 K or a fixed 27 °C-like stub.
+            (10.0..=115.0).contains(&c).then(|| (format!("Thermal zone {}", r["Name"].as_str().unwrap_or("").rsplit(['\\', '.']).next().unwrap_or("")), c))
+        })
+        .collect();
+    if let Some((n, t)) = super::win_system::gpu().and_then(|g| g.temperature_c.map(|t| (g.name, t))) {
+        v.push((format!("Graphics card ({n})"), t as f64));
+    }
+    v
 }
 
 /// Files in the user's TEMP folder older than `min_age_days` (bounded walk).

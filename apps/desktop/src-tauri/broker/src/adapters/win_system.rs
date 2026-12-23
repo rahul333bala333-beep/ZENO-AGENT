@@ -70,8 +70,13 @@ pub fn set_mute(mute: bool) -> Result<AudioState, AdapterError> {
 
 /// Active playback devices, the default one marked.
 pub fn audio_outputs() -> Result<Vec<AudioOutput>, AdapterError> {
-    use windows::Win32::Media::Audio::{IMMDevice, DEVICE_STATE_ACTIVE};
+    audio_devices(false)
+}
+
+pub fn audio_devices(capture: bool) -> Result<Vec<AudioOutput>, AdapterError> {
+    use windows::Win32::Media::Audio::{eCapture, IMMDevice, DEVICE_STATE_ACTIVE};
     com();
+    let flow = if capture { eCapture } else { eRender };
     unsafe {
         let id_of = |d: &IMMDevice| -> Option<String> {
             let p = d.GetId().ok()?;
@@ -80,8 +85,8 @@ pub fn audio_outputs() -> Result<Vec<AudioOutput>, AdapterError> {
             s
         };
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| err("audio devices", e))?;
-        let default = en.GetDefaultAudioEndpoint(eRender, eConsole).ok().and_then(|d| id_of(&d));
-        let all = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).map_err(|e| err("audio devices", e))?;
+        let default = en.GetDefaultAudioEndpoint(flow, eConsole).ok().and_then(|d| id_of(&d));
+        let all = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE).map_err(|e| err("audio devices", e))?;
         let mut out = Vec::new();
         for i in 0..all.GetCount().map_err(|e| err("audio devices", e))? {
             let Ok(d) = all.Item(i) else { continue };
@@ -295,7 +300,7 @@ fn processes() -> Vec<ProcSample> {
     out
 }
 
-fn gpu() -> Option<GpuUse> {
+pub(super) fn gpu() -> Option<GpuUse> {
     let smi = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32\\nvidia-smi.exe"))?;
     if !smi.is_file() {
         return None;

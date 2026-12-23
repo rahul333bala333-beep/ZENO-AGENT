@@ -781,6 +781,18 @@ impl DesktopAdapter for WinDesktop {
     fn drag(&self, from: &Identity, a: &UiTarget, to: &Identity, b: &UiTarget, cancel: &CancelToken) -> Result<DragSeen, AdapterError> {
         super::win_edit::drag(from, a, to, b, cancel)
     }
+    fn point(&self, id: &Identity, t: &UiTarget, how: Mouse, cancel: &CancelToken) -> Result<bool, AdapterError> {
+        super::win_edit::point(id, t, how, cancel)
+    }
+    fn battery_health(&self) -> Result<BatteryHealth, AdapterError> {
+        super::win_diag::battery_health()
+    }
+    fn temperatures(&self) -> Result<Vec<(String, f64)>, AdapterError> {
+        Ok(super::win_diag::temperatures())
+    }
+    fn audio_inputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
+        super::win_system::audio_devices(true)
+    }
     fn audio_outputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
         super::win_system::audio_outputs()
     }

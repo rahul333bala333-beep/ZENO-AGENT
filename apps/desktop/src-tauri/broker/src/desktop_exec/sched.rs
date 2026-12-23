@@ -146,7 +146,7 @@ impl Broker {
                     std::thread::spawn(move || {
                         let Some(b) = me else { return };
                         let intent = crate::parser::desktop_intent(crate::contracts::Source::Typed, vec![Action::RunRoutine { name: name.clone() }]);
-                        let o = b.run_actions(intent, vec![Action::RunRoutine { name: name.clone() }], Instant::now(), None);
+                        let o = crate::cancel::background(|| b.run_actions(intent, vec![Action::RunRoutine { name: name.clone() }], Instant::now(), None));
                         b.record_notice("schedule", None, &format!("Scheduled: {name}"), &format!("{} {}", o.label.unwrap_or("Done:"), o.reply), "your schedule", false, None);
                     });
                 }

@@ -185,6 +185,8 @@ pub struct Broker {
     pub(crate) dialogue: Mutex<crate::dialogue::DialogueState>,
     /// Message draft of this session (never sent by ZENO).
     pub(crate) drafts: Mutex<Option<crate::desktop_exec::more::Draft>>,
+    /// The last layout step and its window ("use the other window").
+    pub(crate) last_layout: Mutex<Option<(crate::actions::Action, Identity)>>,
 }
 
 pub(crate) type StepErr = (StepStatus, ErrorCode, String);
@@ -269,6 +271,7 @@ impl Broker {
             chat: Mutex::new(None),
             dialogue: Mutex::new(crate::dialogue::DialogueState::default()),
             drafts: Mutex::new(None),
+            last_layout: Mutex::new(None),
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
@@ -555,7 +558,7 @@ impl Broker {
     }
 
     /// Long-term personal memory (inspectable, exportable, removable).
-    pub const PERSONAL: &'static [&'static str] = &["preferred_name", "project_aliases", "vocabulary", "voice_name"];
+    pub const PERSONAL: &'static [&'static str] = &["preferred_name", "project_aliases", "vocabulary", "voice_name", "folder_use"];
 
     pub fn memory_disabled(&self) -> bool {
         self.store.lock().get_pref("memory_enabled").ok().flatten().as_deref() == Some("off")
@@ -1209,10 +1212,14 @@ impl Broker {
     }
 
     pub(crate) fn acquire_lease(&self, task_id: &str, cancel: &CancelToken) -> Option<crate::cancel::LeaseGuard<'_>> {
-        let until = Instant::now() + LEASE_WAIT;
-        let mut announced = false;
+        // What the user asks for goes before scheduled work, and scheduled
+        // work can wait longer for its turn.
+        let background = crate::cancel::in_background();
+        let _waiting = self.lease.wait_in_line(background);
+        let until = Instant::now() + if background { Duration::from_secs(120) } else { LEASE_WAIT };
+        let mut announced = background;
         loop {
-            if let Some(g) = self.lease.try_acquire(task_id) {
+            if let Some(g) = self.lease.try_acquire_as(task_id, background) {
                 if announced {
                     self.set_state(task_id, TaskState::Executing, 1);
                 }

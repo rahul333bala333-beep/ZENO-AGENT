@@ -36,6 +36,7 @@ mod filesx;
 mod layout;
 mod model;
 mod plugin_host;
+mod plus;
 mod sched;
 mod watch;
 mod web;
@@ -169,6 +170,7 @@ fn needs_lease(a: &Action) -> bool {
         OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
             | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. } | OpenBeside { .. }
             | Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. } | SelectText { .. } | EditText { .. } | DragDrop { .. }
+            | SwitchWindow { .. } | OtherWindow | PointAt { .. } | FocusField { .. } | Paste | OpenPreview { .. } | FrequentFolders { open: true } | FillField { .. }
     )
 }
 
@@ -408,6 +410,9 @@ impl Broker {
                     if !d.say.is_empty() {
                         said.push(d.say);
                     }
+                    if matches!(a, Action::Snap { .. } | Action::Place { .. } | Action::Resize { .. } | Action::Window { .. } | Action::MoveToDisplay { .. }) {
+                        *self.last_layout.lock() = sess.last.as_ref().map(|(_, id)| (a.clone(), id.clone()));
+                    }
                 }
                 other => {
                     let (state, kind) = match (other, d.kind) {
@@ -421,7 +426,14 @@ impl Broker {
                         (StepStatus::HandedBack, k) => (TaskState::Unverified, k),
                         (_, k) => (if i > 0 { TaskState::Partial } else { TaskState::Failed }, k),
                     };
-                    let msg = progress(&d.say, &said, i, total);
+                    let mut msg = progress(&d.say, &said, i, total);
+                    // A failed step ends with what to try instead, if known.
+                    if kind == ReplyKind::Result && matches!(state, TaskState::Failed | TaskState::Partial | TaskState::Unverified) {
+                        if let Some(a) = self.advice_for(&task_id).filter(|a| !msg.contains(a)) {
+                            msg.push(' ');
+                            msg.push_str(a);
+                        }
+                    }
                     return self.finish(&task_id, state, kind, msg, intent, ack, t0);
                 }
             }
@@ -905,6 +917,10 @@ impl Broker {
             }
             SelectText { .. } | EditText { .. } | DragDrop { .. } | AudioOutputs | SetAudioOutput { .. } => self.exec_edit(ctx, ord, a, sess),
             FixErrors { .. } | InstallDeps { .. } => self.exec_devfix(ctx, ord, a),
+            ListWindows { .. } | SwitchWindow { .. } | OtherWindow | PointAt { .. } | FormFields | FocusField { .. } | Paste | ModeOn { .. } | ModeOff | BatteryReport | Temperatures | AudioInputs | OpenPreview { .. } | RestoreBackup { .. } | FrequentFolders { .. } | Diagnose => {
+                self.exec_plus(ctx, ord, a, sess)
+            }
+            FillField { field, value } if !self.browser_page_open() => self.fill_desktop_field(ctx, ord, field, value, sess),
             ShowNumbers => self.show_numbers(ctx, ord, sess),
             ShowGrid => self.show_grid(ctx, ord, sess),
             GridZoom { cell } => self.grid_zoom(*cell),
@@ -1441,11 +1457,32 @@ impl Broker {
         if let Some(a) = arg {
             args["arg"] = json!(a);
         }
+        let mut tries = 1;
         let res = self.step(ctx, ord, "app.open", None, args, true, |_| {
-            let w = dd.launch(&s2, arg, ctx.cancel, 15_000).map_err(Self::adapter_err)?;
+            let had: Vec<isize> = dd.windows_of(&s2).iter().map(|w| w.identity.top_hwnd).collect();
+            let w = match dd.launch(&s2, arg, ctx.cancel, 15_000) {
+                // A slow or lost start of a plain app: look again, then try
+                // once more. Never with a page or folder (it could open twice).
+                Err(crate::adapters::AdapterError::NoNewWindow(_) | crate::adapters::AdapterError::Timeout(_)) if arg.is_none() && !ctx.cancel.is_cancelled() => {
+                    self.set_state(ctx.task_id, TaskState::Recovering, 1);
+                    std::thread::sleep(Duration::from_millis(1200));
+                    tries = 2;
+                    let late = dd.windows_of(&s2).into_iter().find(|w| !had.contains(&w.identity.top_hwnd)).or_else(|| dd.windows_of(&s2).into_iter().next());
+                    let r = match late {
+                        Some(w) => dd.focus(&w.identity).map(|_| w),
+                        None => dd.launch(&s2, None, ctx.cancel, 15_000),
+                    };
+                    self.set_state(ctx.task_id, TaskState::Executing, 1);
+                    r.map_err(|e| {
+                        let (s, c, m) = Self::adapter_err(e);
+                        (s, c, format!("{m} (tried twice)"))
+                    })?
+                }
+                r => r.map_err(Self::adapter_err)?,
+            };
             let fg = dd.foreground().map(|f| f.identity.top_hwnd);
             let status = if fg == Some(w.identity.top_hwnd) { StepStatus::Verified } else { StepStatus::Unverified };
-            let obs = format!("window \"{}\"{}", w.title, if status == StepStatus::Verified { " is in front" } else { " opened but is not in front" });
+            let obs = format!("window \"{}\"{}{}", w.title, if tries > 1 { " after a second look" } else { "" }, if status == StepStatus::Verified { " is in front" } else { " opened but is not in front" });
             opened = Some(w);
             Ok((status, obs, None))
         });
@@ -1487,6 +1524,9 @@ impl Broker {
                 let r = self.mint(w, ctx.task_id);
                 self.note_window(sess, &r, &w.identity);
             }
+        }
+        if is_dir && res.status == StepStatus::Verified {
+            self.note_folder_use(path);
         }
         let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         Done::from(&res, format!("Opened {name}."), format!("I asked Windows to open {name}, but no window came forward that I could check."))
@@ -2213,6 +2253,22 @@ fn tool_of(a: &Action) -> &'static str {
         CheckErrors { .. } => "project.run_script",
         ExplainBuild => "jobs.list",
         ReplaceText { .. } => "notepad.replace_text",
+        ListWindows { .. } => "apps.running",
+        SwitchWindow { .. } => "app.focus",
+        OtherWindow => "window.place",
+        PointAt { .. } => "ui.point",
+        FormFields => "screen.describe",
+        FocusField { .. } => "ui.invoke",
+        Paste => "text.replace",
+        ModeOn { .. } => "mode.apply",
+        ModeOff => "mode.end",
+        BatteryReport => "device.status",
+        Temperatures => "system.status",
+        AudioInputs => "audio.outputs",
+        OpenPreview { .. } => "project.preview",
+        RestoreBackup { .. } => "files.restore",
+        FrequentFolders { .. } => "files.open",
+        Diagnose => "jobs.list",
         SelectText { .. } => "text.select",
         EditText { .. } => "text.replace",
         DragDrop { .. } => "ui.drag",

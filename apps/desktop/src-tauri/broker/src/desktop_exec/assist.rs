@@ -77,6 +77,7 @@ impl Broker {
 
     /// Persist a notice for the notification center and emit it.
     pub(crate) fn record_notice(&self, rule: &str, key: Option<&str>, title: &str, body: &str, source: &str, queued: bool, job: Option<&crate::jobs::Job>) {
+        let queued = queued || self.notices_held(rule);
         let measured = ids::now_rfc3339();
         let _ = self.store.lock().insert_notification(&ids::new_id("ntf"), rule, key, title, body, source, &measured, queued);
         self.remember_result(&format!("{title}: {body}"));

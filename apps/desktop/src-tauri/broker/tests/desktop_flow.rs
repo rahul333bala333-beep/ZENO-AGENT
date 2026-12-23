@@ -49,6 +49,8 @@ struct Fake {
     items: Mutex<Vec<UiTarget>>,
     drop_works: Mutex<bool>,
     outputs: Mutex<Vec<AudioOutput>>,
+    launch_fails: Mutex<u32>,
+    bright: Mutex<Option<u32>>,
 }
 
 impl Fake {
@@ -80,7 +82,7 @@ impl Fake {
 impl DesktopAdapter for Fake {
     fn text_field(&self, _: &Identity) -> Result<TextField, AdapterError> {
         let d = self.doc.lock().clone().ok_or(AdapterError::Other("this window has no text I can edit".into()))?;
-        Ok(TextField { key: "ed".into(), name: "Text".into(), text: d.0, selection: d.1, writable: true })
+        Ok(TextField { key: "ed".into(), name: "Text".into(), text: d.0, selection: d.1.filter(|(a, b)| b > a), caret: d.1.map(|x| x.0), writable: true })
     }
     fn select_text(&self, _: &Identity, _: &str, text: &str, a: usize, b: usize, _: &CancelToken) -> Result<String, AdapterError> {
         let mut g = self.doc.lock();
@@ -120,6 +122,19 @@ impl DesktopAdapter for Fake {
         }
         Ok(DragSeen { left_source: ok, at_destination: false })
     }
+    fn point(&self, _: &Identity, t: &UiTarget, how: Mouse, _: &CancelToken) -> Result<bool, AdapterError> {
+        self.log(format!("point {how:?} {}", t.name));
+        Ok(true)
+    }
+    fn battery_health(&self) -> Result<BatteryHealth, AdapterError> {
+        Ok(BatteryHealth { percent: Some(80), plugged_in: Some(false), minutes_left: Some(95), design_mwh: Some(50_000), full_mwh: Some(25_000), cycles: Some(400) })
+    }
+    fn temperatures(&self) -> Result<Vec<(String, f64)>, AdapterError> {
+        Ok(vec![])
+    }
+    fn audio_inputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
+        Ok(vec![AudioOutput { id: "m".into(), name: "Mic Array".into(), default: true }])
+    }
     fn audio_outputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
         Ok(self.outputs.lock().clone())
     }
@@ -156,6 +171,13 @@ impl DesktopAdapter for Fake {
     }
     fn launch(&self, app: &AppSpec, arg: Option<&str>, _: &CancelToken, _: u64) -> Result<WinInfo, AdapterError> {
         self.log(format!("launch {} {:?}", app.id, arg));
+        {
+            let mut f = self.launch_fails.lock();
+            if *f > 0 {
+                *f -= 1;
+                return Err(AdapterError::NoNewWindow("no new window appeared".into()));
+            }
+        }
         let h = {
             let mut n = self.next_hwnd.lock();
             *n += 1;
@@ -324,10 +346,13 @@ impl DesktopAdapter for Fake {
         Ok(())
     }
     fn brightness(&self) -> Result<u32, AdapterError> {
-        Err(AdapterError::Other("this display does not report brightness".into()))
+        self.bright.lock().ok_or(AdapterError::Other("this display does not report brightness".into()))
     }
-    fn set_brightness(&self, _: u32) -> Result<u32, AdapterError> {
-        Err(AdapterError::Unsupported)
+    fn set_brightness(&self, v: u32) -> Result<u32, AdapterError> {
+        let mut b = self.bright.lock();
+        b.ok_or(AdapterError::Unsupported)?;
+        *b = Some(v);
+        Ok(v)
     }
     fn system_snapshot(&self, ms: u64, _: &CancelToken) -> Result<SystemSnapshot, AdapterError> {
         self.log("snapshot".into());
@@ -2093,4 +2118,166 @@ fn a_step_that_reads_and_writes_does_not_block_the_next_one() {
     assert!(dir.path().join("plan - summary.txt").exists() && dir.path().join("done").is_dir());
     let steps = r.b.task_steps(&r.b.list_tasks(1)[0].id);
     assert_eq!(steps.len(), 3, "{:?}", steps.iter().map(|s| s.tool.clone()).collect::<Vec<_>>());
+}
+
+// ------------------------------------------------ 0.4.0: partial requirements completed
+
+fn say(r: &Rig, t: &str) -> zeno_broker::broker::Outcome {
+    r.b.handle(t, Source::Typed)
+}
+
+fn approved(r: &Rig, t: &str) -> zeno_broker::broker::Outcome {
+    let h = answer_review(r, true);
+    let o = say(r, t);
+    assert!(h.join().unwrap(), "no review for {t}: {}", o.reply);
+    o
+}
+
+#[test]
+fn a_lost_app_start_is_retried_once_and_shows_recovering() {
+    let r = rig(&[("app", "calculator")]);
+    *r.d.launch_fails.lock() = 1;
+    let o = say(&r, "open calculator");
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.called("launch calculator"), 2);
+    assert!(r.ev.lock().iter().any(|e| matches!(e, BrokerEvent::TaskState { label: "Recovering", .. })));
+    // Never more than twice, and the reply says what to do instead.
+    let r = rig(&[("app", "calculator")]);
+    *r.d.launch_fails.lock() = 9;
+    let o = say(&r, "open calculator");
+    assert_eq!(o.label, Some("Failed"));
+    assert_eq!(r.d.called("launch calculator"), 2);
+    assert!(o.reply.contains("tried twice") && o.reply.contains("Start menu"), "{}", o.reply);
+    let d = say(&r, "what went wrong");
+    assert!(d.reply.contains("Open Calculator") && d.reply.contains("Start menu"), "{}", d.reply);
+    // A page or folder could open twice, so it is not retried.
+    let r = rig(&[("app", "edge"), ("site", "example.com")]);
+    *r.d.launch_fails.lock() = 9;
+    say(&r, "open example.com");
+    assert_eq!(r.d.called("launch edge"), 1);
+}
+
+#[test]
+fn a_mode_is_reviewed_and_ends_with_everything_as_before() {
+    let r = rig(&[("connector", "devices"), ("connector", "display")]);
+    *r.d.bright.lock() = Some(90);
+    let o = approved(&r, "turn on battery saving mode");
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(*r.d.bright.lock(), Some(40));
+    let d = reviews_seen(&r).pop().unwrap().1.join("\n");
+    assert!(d.contains("90% → 40%") && d.contains("stays Balanced"), "no Power saver plan here: {d}");
+    assert!(say(&r, "turn on gaming mode").reply.contains("end battery mode"));
+    let o = say(&r, "end battery mode");
+    assert_eq!((o.label, *r.d.bright.lock()), (Some("Verified"), Some(90)), "{}", o.reply);
+    // Gaming: plan switched, ordinary notices held; a plan the user picks
+    // meanwhile is respected at the end.
+    approved(&r, "gaming mode on");
+    assert!(r.d.plans.lock()[1].active);
+    r.d.set_power_plan("381b4222-f694-41f0-9685-ff5bb260df2e").unwrap();
+    r.d.set_power_plan("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c").unwrap();
+    assert_eq!(say(&r, "end gaming mode").label, Some("Verified"));
+    assert!(r.d.plans.lock()[0].active, "back to Balanced");
+    approved(&r, "gaming mode on");
+    r.d.set_power_plan("381b4222-f694-41f0-9685-ff5bb260df2e").unwrap();
+    assert!(say(&r, "end gaming mode").reply.contains("you changed the power plan yourself"));
+}
+
+#[test]
+fn the_right_window_of_several_and_the_other_one_after_a_correction() {
+    let r = rig(&[("app", "notepad"), ("app", "calculator")]);
+    r.d.add(win(12, 100, "notepad", "budget.txt - Notepad"), false);
+    r.d.add(win(11, 100, "notepad", "ideas.txt - Notepad"), true);
+    assert!(say(&r, "which notepad windows are open").reply.starts_with("2 Notepad windows"));
+    assert_eq!(say(&r, "switch to the other notepad window").reply, "Switched to \"budget.txt - Notepad\".");
+    assert_eq!(say(&r, "switch to the notepad with ideas in the title").reply, "Switched to \"ideas.txt - Notepad\".");
+    assert_eq!(say(&r, "switch to notepad window 7").label, Some("Cancelled"));
+    r.d.per.lock().insert(11, Rect { left: 5, top: 5, right: 505, bottom: 405 });
+    assert_eq!(say(&r, "snap this left").label, Some("Verified"));
+    let o = say(&r, "Actually, use the other window");
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(r.d.per.lock()[&12].left, 0, "the other one is snapped");
+    assert_eq!(r.d.per.lock()[&11].left, 5, "the first is back: {}", o.reply);
+}
+
+#[test]
+fn forms_double_clicks_and_paste_stay_inside_the_rules() {
+    let r = rig(&[("app", "notepad"), ("app", "explorer")]);
+    r.d.add(win(10, 100, "notepad", "form"), true);
+    let f = |k: &str, n: &str, pw| UiTarget { kind: "text field".into(), password: pw, ..ut(k, n, 10, 10) };
+    *r.d.ui.lock() = vec![f("1", "Full name", false), f("2", "Email", false), f("3", "Password", true), ut("4", "OK", 10, 90)];
+    let o = say(&r, "what fields are on this form");
+    assert!(o.reply.starts_with("3 field(s): Full name"), "{}", o.reply);
+    assert_eq!(say(&r, "go to the email field").reply, "In the \"Email\" field.");
+    assert!(say(&r, "go to the password field").reply.contains("stays with you"));
+    let o = say(&r, "fill the name field with Asha Kumar");
+    assert_eq!((o.label, r.d.field.lock().as_str()), (Some("Verified"), "Asha Kumar"), "{}", o.reply);
+    // Double click on a named thing; never one with a lasting effect.
+    *r.d.items.lock() = vec![ut("5", "Chart", 50, 50), ut("6", "Delete all", 50, 90)];
+    assert_eq!(say(&r, "double click the chart").label, Some("Verified"));
+    assert!(say(&r, "double-click delete all").reply.contains("click it yourself"));
+    assert_eq!(r.d.called("point"), 1);
+    // Paste: needs the clipboard grant, shows the text, refuses secrets.
+    *r.d.doc.lock() = Some(("Dear team,".into(), Some((10, 10))));
+    *r.d.clip.lock() = Some(Clip::Text(" the report is ready.".into()));
+    assert!(say(&r, "paste it here").reply.contains("not in your grants"));
+    r.b.set_grant("connector", "clipboard", true).unwrap();
+    let o = approved(&r, "paste it here");
+    assert_eq!((o.label, text_of(&r).as_str()), (Some("Verified"), "Dear team, the report is ready."), "{}", o.reply);
+    *r.d.clip.lock() = Some(Clip::Text("ghp_abcdefghijklmnopqrstuv123456".into()));
+    assert!(say(&r, "paste it here").reply.contains("looks like a password"));
+}
+
+#[test]
+fn a_backup_is_restored_beside_the_current_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (docs, store) = (dir.path().join("Plans"), dir.path().join("Safe"));
+    std::fs::create_dir_all(docs.join("sub")).unwrap();
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(docs.join("a.txt"), "old").unwrap();
+    std::fs::write(docs.join("sub/b.txt"), "b").unwrap();
+    let r = rig(&[("folder", &dir.path().to_string_lossy())]);
+    assert!(say(&r, "restore the backup of my plans").reply.contains("can't find a backup"));
+    assert_eq!(approved(&r, "back up my plans to safe").label, Some("Verified"));
+    std::fs::write(docs.join("a.txt"), "new").unwrap();
+    let o = approved(&r, "restore my plans from the backup");
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    let back = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.path()).find(|p| p.to_string_lossy().contains("Plans restored")).unwrap();
+    assert_eq!(std::fs::read_to_string(back.join("a.txt")).unwrap(), "old");
+    assert!(back.join("sub/b.txt").exists());
+    assert_eq!(std::fs::read_to_string(docs.join("a.txt")).unwrap(), "new", "the current folder is untouched");
+    // Folders opened often are remembered, and forgotten with memory off.
+    for _ in 0..2 {
+        say(&r, "open the plans folder");
+    }
+    assert!(say(&r, "what folders do i use most").reply.contains("Plans (2×)"));
+    r.b.set_preference("memory_enabled", "off").unwrap();
+    assert!(say(&r, "what folders do i use most").reply.contains("Memory is off"));
+    assert!(!r.b.preferences().iter().any(|(k, _)| k == "folder_use"));
+}
+
+#[test]
+fn the_preview_of_a_server_zeno_started_opens_without_a_site_grant() {
+    let (r, _d) = project_rig(&[("package.json", r#"{"scripts":{"dev":"node s.js"}}"#), ("s.js", "const s=require('http').createServer((q,a)=>a.end('<title>localhost demo</title>'));s.listen(0,'127.0.0.1',()=>console.log('http://localhost:'+s.address().port+'/'))")]);
+    assert!(say(&r, "open the preview").reply.contains("No project server"));
+    approved(&r, "run dev in demo");
+    let t0 = Instant::now();
+    while notices(&r, "Server ready") == 0 && t0.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(say(&r, "open the preview").reply.contains("No browser"));
+    r.b.set_grant("app", "edge", true).unwrap();
+    let o = say(&r, "open the preview");
+    // The double titles the window with the host; the real one with the page.
+    assert!(o.reply.contains("localhost"), "{}", o.reply);
+    assert_eq!(r.d.called("launch edge Some(\"http://localhost:"), 1);
+    assert_eq!(say(&r, "stop the server").label, Some("Verified"));
+}
+
+#[test]
+fn device_facts_are_only_what_windows_reports() {
+    let r = rig(&[("connector", "devices"), ("connector", "system"), ("connector", "audio")]);
+    let b = say(&r, "how healthy is my battery").reply;
+    assert!(b.contains("80%, on battery") && b.contains("1 h 35 min") && b.contains("(50%)") && b.contains("400 charge cycles"), "{b}");
+    assert!(say(&r, "how hot is my laptop").reply.contains("won't guess"));
+    assert!(say(&r, "which microphones do I have").reply.contains("Mic Array"));
 }

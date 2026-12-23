@@ -7,13 +7,13 @@ export const SCHEMA_VERSION = "1.0.0" as const;
 export type Source = "typed" | "voice";
 
 export type TaskState =
-  | "queued" | "planning" | "clarifying" | "awaiting_approval" | "executing"
+  | "queued" | "planning" | "clarifying" | "awaiting_approval" | "executing" | "recovering"
   | "waiting_event" | "paused" | "verifying" | "succeeded" | "partial"
   | "unverified" | "failed" | "interrupted" | "cancelled";
 
 /** User-facing status words (SOP section 13). */
 export type StatusLabel =
-  | "Idle" | "Listening" | "Planning" | "Acting" | "Waiting" | "Paused" | "Verifying"
+  | "Idle" | "Listening" | "Planning" | "Acting" | "Recovering" | "Waiting" | "Paused" | "Verifying"
   | "Verified" | "Partial" | "Unverified" | "Failed" | "Cancelled";
 
 export type StepStatus = "verified" | "unverified" | "failed" | "refused" | "cancelled" | "handed_back" | "skipped";

@@ -287,7 +287,52 @@ pub struct TextField {
     pub name: String,
     pub text: String,
     pub selection: Option<(usize, usize)>,
+    /// Where typing would go (None = unknown).
+    pub caret: Option<usize>,
     pub writable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mouse {
+    Double,
+    Right,
+}
+
+/// Battery wear and use as Windows reports it (None = not reported).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct BatteryHealth {
+    pub percent: Option<u32>,
+    pub plugged_in: Option<bool>,
+    pub minutes_left: Option<u32>,
+    pub design_mwh: Option<u64>,
+    pub full_mwh: Option<u64>,
+    pub cycles: Option<u32>,
+}
+
+impl BatteryHealth {
+    pub fn describe(&self) -> String {
+        let Some(p) = self.percent else { return "This PC has no battery that Windows can see.".into() };
+        let mut s = match self.plugged_in {
+            Some(true) => format!("Battery at {p}%, plugged in."),
+            Some(false) => format!("Battery at {p}%, on battery."),
+            None => format!("Battery at {p}%."),
+        };
+        if let Some(m) = self.minutes_left.filter(|_| self.plugged_in == Some(false)) {
+            s.push_str(&format!(" Windows estimates {} h {:02} min left.", m / 60, m % 60));
+        }
+        if let (Some(d), Some(f)) = (self.design_mwh.filter(|d| *d > 0), self.full_mwh) {
+            let h = f as f64 * 100.0 / d as f64;
+            s.push_str(&format!(" A full charge holds {:.1} of the original {:.1} Wh ({h:.0}%).", f as f64 / 1000.0, d as f64 / 1000.0));
+            if h < 60.0 {
+                s.push_str(" That's quite worn: a new battery would last clearly longer.");
+            }
+        }
+        if let Some(c) = self.cycles.filter(|c| *c > 0) {
+            s.push_str(&format!(" {c} charge cycles so far."));
+        }
+        s
+    }
 }
 
 /// What was observed after a drag.
@@ -508,6 +553,22 @@ pub trait DesktopAdapter: Send + Sync {
     /// the same element in the same place and not covered; the user taking
     /// the mouse, or a stop, abandons the drag with Esc.
     fn drag(&self, _from: &Identity, _a: &UiTarget, _to: &Identity, _b: &UiTarget, _cancel: &CancelToken) -> Result<DragSeen, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Double or right click exactly this element (same checks as `drag`).
+    /// Returns whether the window's content or the foreground changed.
+    fn point(&self, _id: &Identity, _t: &UiTarget, _how: Mouse, _cancel: &CancelToken) -> Result<bool, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn battery_health(&self) -> Result<BatteryHealth, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// (sensor, °C), only what the hardware reports.
+    fn temperatures(&self) -> Result<Vec<(String, f64)>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Active microphones (listed, never opened).
+    fn audio_inputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
         Err(AdapterError::Unsupported)
     }
     fn audio_outputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {

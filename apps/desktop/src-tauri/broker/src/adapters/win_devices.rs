@@ -199,6 +199,20 @@ pub fn power_plans() -> Result<Vec<PowerPlan>, AdapterError> {
             out.push(PowerPlan { guid: guid_str(&g), name: friendly_name(&g), active: Some(g) == active });
         }
     }
+    // Modern-standby laptops list only the active and Balanced plans, but the
+    // built-in ones stay installed and can be activated (found live: after
+    // leaving High performance it vanished from the list, so it couldn't be
+    // put back). A plan that has a name is there.
+    const BUILT_IN: [u128; 3] = [0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c, 0xa1841308_3541_4fab_bc81_f71556f20b4a, 0x381b4222_f694_41f0_9685_ff5bb260df2e];
+    for g in BUILT_IN.map(GUID::from_u128) {
+        let id = guid_str(&g);
+        if !out.iter().any(|p| p.guid == id) {
+            let name = friendly_name(&g);
+            if !name.is_empty() {
+                out.push(PowerPlan { guid: id, name, active: Some(g) == active });
+            }
+        }
+    }
     if out.is_empty() {
         return Err(AdapterError::Other("Windows didn't list any power plans (modern standby PCs may expose only power modes in Settings)".into()));
     }
@@ -208,7 +222,7 @@ pub fn power_plans() -> Result<Vec<PowerPlan>, AdapterError> {
 pub fn set_power_plan(guid: &str) -> Result<Vec<PowerPlan>, AdapterError> {
     use windows::Win32::System::Power::PowerSetActiveScheme;
     let plans = power_plans()?;
-    // Only a plan Windows itself listed can be activated.
+    // Only a plan that is installed can be activated.
     let target = plans.iter().find(|p| p.guid == guid).ok_or_else(|| AdapterError::Other("that power plan isn't installed".into()))?;
     let g = GUID::try_from(target.guid.trim_matches(|c| c == '{' || c == '}')).map_err(|_| AdapterError::Other("invalid plan id".into()))?;
     let r = unsafe { PowerSetActiveScheme(None, Some(&g)) };

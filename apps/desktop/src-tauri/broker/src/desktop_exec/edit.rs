@@ -48,7 +48,7 @@ fn short(s: &str) -> String {
 
 impl Broker {
     /// The window and its editable text, inside the grant.
-    fn text_target(&self, ctx: &Ctx, sess: &Session, span: &textedit::Span) -> Result<(String, Identity, TextField), Done> {
+    pub(super) fn text_target(&self, ctx: &Ctx, sess: &Session, span: &textedit::Span) -> Result<(String, Identity, TextField), Done> {
         // "Replace it" is about the text selected last, even if another
         // window came to the front meanwhile.
         let t = if *span == textedit::Span::Current { Target::It } else { Target::This };
@@ -63,6 +63,31 @@ impl Broker {
             Err(crate::adapters::AdapterError::Other(m)) if m.starts_with("handback") => Err(Done { status: StepStatus::HandedBack, say: "That's a password field, so it stays with you.".into(), kind: ReplyKind::Handback }),
             Err(e) => Err(Done::refuse(cap(&e.to_string()))),
         }
+    }
+
+    /// One reviewed text change: select, compare, replace, read everything back.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_edit(&self, ctx: &Ctx, ord: u32, (r, id, f): (String, Identity, TextField), e: textedit::Edit, title: &str, say: &str, sess: &mut Session) -> Done {
+        let d = self.desktop.clone();
+        let mut details = vec![format!("In: {} (\"{}\")", app_name(&id.app), short(&id.document))];
+        details.extend(textedit::preview(&f.text, &e));
+        // The exact texts are part of what is approved.
+        let args = json!({"what": title.chars().take(200).collect::<String>(), "old_sha": sha(&e.old), "new_sha": sha(&e.new), "doc_sha": sha(&f.text)});
+        let res = self.reviewed_on(ctx, ord, "text.replace", Some((r.clone(), id.clone())), args, format!("{title} in {}?", app_name(&id.app)), details, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let got = d.select_text(&id, &f.key, &f.text, e.start, e.end, ctx.cancel).map_err(Self::adapter_err)?;
+            if got != e.old {
+                return Err((StepStatus::Refused, ErrorCode::TargetStale, "I couldn't select exactly that text, so I changed nothing".into()));
+            }
+            let seen = d.replace_selection(&id, &f.key, &f.text, &e.old, &e.new, ctx.cancel).map_err(Self::adapter_err)?;
+            let ok = seen == e.after;
+            Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, format!("replaced {} with {} characters; the whole text reads back as expected: {ok}", e.old.chars().count(), e.new.chars().count()), None))
+        });
+        if res.status == StepStatus::Verified {
+            self.note_window(sess, &r, &id);
+            self.push_undo(UndoEntry::Text { identity: id, key: f.key, before: f.text, after: e.after, start: e.start, old: e.old, new: e.new });
+        }
+        Done::from(&res, say, "I made the change, but the text doesn't read back the way I expected. Please check it; Ctrl+Z undoes it.")
     }
 
     pub(super) fn exec_edit(&self, ctx: &Ctx, ord: u32, a: &Action, sess: &mut Session) -> Done {
@@ -102,28 +127,9 @@ impl Broker {
                 if e.old == e.new {
                     return Done::ok("It already says that; nothing changed.");
                 }
-                let mut details = vec![format!("In: {} (\"{}\")", app_name(&id.app), short(&id.document))];
-                details.extend(textedit::preview(&f.text, &e));
-                let title = format!("Change {} in {}?", span.label().chars().take(80).collect::<String>(), app_name(&id.app));
-                // The exact texts are part of what is approved.
-                let args = json!({"what": span.label().chars().take(200).collect::<String>(), "old_sha": sha(&e.old), "new_sha": sha(&e.new), "doc_sha": sha(&f.text)});
-                let mut seen = String::new();
-                let res = self.reviewed_on(ctx, ord, "text.replace", Some((r.clone(), id.clone())), args, title, details, |id| {
-                    let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
-                    let got = d.select_text(&id, &f.key, &f.text, e.start, e.end, ctx.cancel).map_err(Self::adapter_err)?;
-                    if got != e.old {
-                        return Err((StepStatus::Refused, ErrorCode::TargetStale, "I couldn't select exactly that text, so I changed nothing".into()));
-                    }
-                    seen = d.replace_selection(&id, &f.key, &f.text, &e.old, &e.new, ctx.cancel).map_err(Self::adapter_err)?;
-                    let ok = seen == e.after;
-                    Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, format!("replaced {} with {} characters; the whole text reads back as expected: {ok}", e.old.chars().count(), e.new.chars().count()), None))
-                });
-                if res.status == StepStatus::Verified {
-                    self.note_window(sess, &r, &id);
-                    self.push_undo(UndoEntry::Text { identity: id, key: f.key.clone(), before: f.text.clone(), after: e.after.clone(), start: e.start, old: e.old.clone(), new: e.new.clone() });
-                }
+                let title = format!("Change {}", span.label().chars().take(80).collect::<String>());
                 let say = if e.new.is_empty() { format!("Deleted {}.", span.label()) } else { format!("Changed {}. The rest is as it was.", span.label()) };
-                Done::from(&res, say, "I made the change, but the text doesn't read back the way I expected. Please check it; Ctrl+Z undoes it.")
+                self.apply_edit(ctx, ord, (r, id, f), e, &title, &say, sess)
             }
             DragDrop { item, dest } => self.drag_drop(ctx, ord, item, dest, sess),
             AudioOutputs => {
@@ -177,7 +183,7 @@ impl Broker {
     }
 
     /// Exactly one visible element with this name, or a question.
-    fn one_item(&self, id: &Identity, name: &str) -> Result<Option<UiTarget>, Done> {
+    pub(super) fn one_item(&self, id: &Identity, name: &str) -> Result<Option<UiTarget>, Done> {
         let hits = self.desktop.find_items(id, name).map_err(|e| Done::refuse(cap(&e.to_string())))?;
         match hits.as_slice() {
             [] => Ok(None),

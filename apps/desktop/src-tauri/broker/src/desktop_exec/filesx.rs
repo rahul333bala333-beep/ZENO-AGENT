@@ -70,7 +70,7 @@ fn sha256_file(p: &Path) -> Option<String> {
     Some(hex::encode(h.finalize()))
 }
 
-fn dir_size(p: &Path, budget: &mut usize) -> u64 {
+pub(super) fn dir_size(p: &Path, budget: &mut usize) -> u64 {
     let mut total = 0;
     let Ok(rd) = std::fs::read_dir(p) else { return 0 };
     for e in rd.flatten() {
@@ -101,7 +101,7 @@ pub(crate) fn human_size(b: u64) -> String {
 }
 
 /// A free name in `dir`: "name.ext", else "name (2).ext", …
-fn free_name(dir: &Path, name: &str) -> PathBuf {
+pub(super) fn free_name(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() {
         return p;
@@ -113,7 +113,7 @@ fn free_name(dir: &Path, name: &str) -> PathBuf {
     (2..1000).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(p)
 }
 
-fn copy_tree(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> std::io::Result<()> {
+pub(super) fn copy_tree(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)?.flatten() {
         let m = e.metadata()?;
@@ -169,12 +169,12 @@ impl Broker {
         }
     }
 
-    fn roots_now(&self) -> Vec<(String, PathBuf)> {
+    pub(super) fn roots_now(&self) -> Vec<(String, PathBuf)> {
         files::roots(&self.policy.lock().grants().to_vec(), ids::now())
     }
 
     /// One folder inside the grants by spoken name (None = the only grant).
-    fn granted_dir(&self, spoken: Option<&str>) -> Result<(String, PathBuf), Done> {
+    pub(super) fn granted_dir(&self, spoken: Option<&str>) -> Result<(String, PathBuf), Done> {
         let roots = self.roots_now();
         let dir = match spoken {
             Some(p) => match files::resolve_folder(&roots, p).as_slice() {

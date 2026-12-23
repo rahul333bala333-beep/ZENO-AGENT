@@ -55,6 +55,34 @@ impl CancelToken {
 #[derive(Debug, Default)]
 pub struct ForegroundLease {
     holder: Mutex<Option<String>>,
+    /// The user's own requests waiting for their turn.
+    waiting: std::sync::atomic::AtomicUsize,
+}
+
+thread_local! {
+    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run scheduled work: its steps let the user's requests go first.
+pub fn background<T>(f: impl FnOnce() -> T) -> T {
+    BACKGROUND.with(|b| b.set(true));
+    let r = f();
+    BACKGROUND.with(|b| b.set(false));
+    r
+}
+
+pub fn in_background() -> bool {
+    BACKGROUND.with(|b| b.get())
+}
+
+pub struct InLine<'a>(Option<&'a ForegroundLease>);
+
+impl Drop for InLine<'_> {
+    fn drop(&mut self) {
+        if let Some(l) = self.0 {
+            l.waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 pub struct LeaseGuard<'a> {
@@ -62,6 +90,20 @@ pub struct LeaseGuard<'a> {
 }
 
 impl ForegroundLease {
+    pub fn wait_in_line(&self, background: bool) -> InLine<'_> {
+        if background {
+            return InLine(None);
+        }
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        InLine(Some(self))
+    }
+    /// Background work steps back while a request of the user waits.
+    pub fn try_acquire_as(&self, task_id: &str, background: bool) -> Option<LeaseGuard<'_>> {
+        if background && self.waiting.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        self.try_acquire(task_id)
+    }
     pub fn try_acquire(&self, task_id: &str) -> Option<LeaseGuard<'_>> {
         let mut h = self.holder.lock();
         if h.is_some() {
@@ -107,6 +149,19 @@ mod tests {
         a.cancel();
         assert!(a.is_cancelled());
         assert!(!b.is_cancelled());
+    }
+
+    #[test]
+    fn the_users_request_goes_before_background_work() {
+        let l = ForegroundLease::default();
+        let line = l.wait_in_line(false);
+        assert!(l.try_acquire_as("scheduled", true).is_none(), "someone is waiting");
+        let g = l.try_acquire_as("asked", false).unwrap();
+        drop(line);
+        assert!(l.try_acquire_as("scheduled", true).is_none(), "still one owner at a time");
+        drop(g);
+        assert!(l.try_acquire_as("scheduled", true).is_some());
+        assert!(background(in_background) && !in_background());
     }
 
     #[test]
