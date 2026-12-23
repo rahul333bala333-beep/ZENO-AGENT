@@ -447,8 +447,19 @@ impl Broker {
         }
     }
 
-    /// Change a grant. Only called from the trusted Permissions UI.
+    /// Change a grant. Only called from the trusted Permissions UI: what the
+    /// owner removes by hand stays removed, whatever a preset would add.
     pub fn set_grant(&self, scope_kind: &str, scope_value: &str, allow: bool) -> Result<(), String> {
+        let value = Self::normalize_scope(scope_kind, scope_value).unwrap_or_else(|_| scope_value.trim().to_ascii_lowercase());
+        let had = self.grants().iter().any(|g| g.scope_kind == scope_kind && g.scope_value == value);
+        self.change_grant(scope_kind, scope_value, allow)?;
+        if allow || had {
+            self.note_manual_grant(scope_kind, &value, allow);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn change_grant(&self, scope_kind: &str, scope_value: &str, allow: bool) -> Result<(), String> {
         let value = match Self::normalize_scope(scope_kind, scope_value) {
             Ok(v) => v,
             // Revoking a folder that no longer exists must still work.
@@ -518,7 +529,7 @@ impl Broker {
             "setup_done",
             "contacts",
             "reply_language",
-            "everyday_controls",
+            // Not "everyday_controls": only the owner's confirmation turns it on.
             "everyday_exclusions",
             "overlay_position",
             "email_host",
@@ -538,6 +549,8 @@ impl Broker {
         if key == "memory_enabled" && value == "off" {
             self.forget_personal();
         }
+        let merged = if key == "everyday_exclusions" { Some(self.merge_exclusions(value)?) } else { None };
+        let value = merged.as_deref().unwrap_or(value);
         self.store.lock().set_pref(key, value).map_err(|e| e.to_string())
     }
 

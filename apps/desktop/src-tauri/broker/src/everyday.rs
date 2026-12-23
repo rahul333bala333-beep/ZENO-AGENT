@@ -11,15 +11,25 @@
 //! per app:
 //! * every discovered or built-in app that is not sensitive (admin consoles,
 //!   security, remote access, password managers stay manual),
-//! * the connectors for audio, media, display, devices, system status,
-//!   screen reading of approved windows and power (power actions are still
-//!   reviewed),
-//! * the user's Desktop, Documents, Downloads, Pictures, Music and Videos.
+//! * the connectors for audio, media, display, devices, system status and
+//!   power (power actions are still reviewed).
+//!
+//! Private folders, screen reading (capture), connected accounts, the
+//! clipboard, websites, the microphone and cloud processing are never part of
+//! it: each is its own permission (0.4.0; the 0.3.0 preset also covered
+//! folders and screen reading, and grants it made then are kept until the
+//! owner removes them).
+//!
+//! It cannot turn itself on. Only `set_everyday_controls(true)` adds grants,
+//! and the shell calls it only for a click in ZENO's main window that names
+//! the exact list shown (`EverydayReport::digest`). Preferences, voice, model
+//! output, plugins and app discovery cannot reach it; newly found apps are
+//! listed, never granted. An app the owner removes by hand is an explicit
+//! exclusion and stays removed.
 //!
 //! Nothing about risk changes: moving, deleting, renaming, running code,
 //! sending, settings and power still need a trusted local review, and
-//! passwords/payments are still handed back. The clipboard and websites stay
-//! manual. Turning the preset off removes exactly the grants it added (grants
+//! passwords/payments are still handed back. Turning the preset off removes exactly the grants it added (grants
 //! the user made by hand stay).
 
 use crate::adapters::desktop::{self, Discovered};
@@ -27,29 +37,44 @@ use crate::broker::Broker;
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-/// Connectors in the preset. Not "clipboard" (reads whatever was copied).
-pub const EVERYDAY_CONNECTORS: &[&str] = &["audio", "media", "display", "devices", "system", "screen_reading", "power"];
+/// Connectors in the preset.
+pub const EVERYDAY_CONNECTORS: &[&str] = &["audio", "media", "display", "devices", "system", "power"];
 
-/// Personal folders in the preset (Windows known folders of this user).
-pub const EVERYDAY_FOLDERS: &[&str] = &["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"];
+/// Permissions that are always asked for on their own, never by a preset.
+pub const SEPARATE_CONNECTORS: &[&str] = &["screen_reading", "clipboard", "calendar", "email"];
+
+/// Personal folders the Permissions page offers one by one (Windows known
+/// folders of this user). Never part of the preset.
+pub const PERSONAL_FOLDERS: &[&str] = &["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"];
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct EverydayReport {
     pub enabled: bool,
     pub apps: Vec<String>,
     pub connectors: Vec<String>,
+    /// Personal folders on this PC, offered separately (not granted by the preset).
     pub folders: Vec<String>,
     /// Apps left out because they are sensitive (grant them by hand if wanted).
     pub sensitive_skipped: Vec<String>,
-    /// Apps the user excluded from the preset.
+    /// Apps and capabilities the owner excluded or removed by hand.
     pub excluded: Vec<String>,
+    /// Covered by the preset but not granted yet (apps found since it was
+    /// turned on). Only the owner can add them.
+    pub new_apps: Vec<String>,
+    /// Grants an older preset made that today's preset no longer covers
+    /// (folders, screen reading). Kept until the owner removes them.
+    pub kept_from_older: Vec<String>,
+    /// When and where it was turned on ("2026-12-23T08:00:00Z, setup").
+    pub chosen: Option<String>,
+    /// Identifies exactly this list: turning the preset on must name it.
+    pub digest: String,
 }
 
 /// The user's known folders that exist on this PC.
 pub fn personal_folders() -> Vec<std::path::PathBuf> {
     let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) else { return vec![] };
     let mut out = Vec::new();
-    for f in EVERYDAY_FOLDERS {
+    for f in PERSONAL_FOLDERS {
         // OneDrive-redirected folders (Desktop/Documents/Pictures) first.
         let od = std::env::var_os("OneDrive").map(|o| std::path::PathBuf::from(o).join(f));
         let p = od.filter(|p| p.is_dir()).unwrap_or_else(|| home.join(f));
@@ -64,6 +89,16 @@ fn scope_key(kind: &str, value: &str) -> String {
     format!("{kind}:{value}")
 }
 
+fn plan_digest(r: &EverydayReport) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for v in r.apps.iter().chain(&r.connectors) {
+        h.update(v.as_bytes());
+        h.update([0]);
+    }
+    hex::encode(&h.finalize()[..12])
+}
+
 impl Broker {
     /// Load the cached app list (instant); call `refresh_apps` to re-list.
     pub fn load_discovered_apps(&self) -> usize {
@@ -75,9 +110,10 @@ impl Broker {
         desktop::set_discovered(&items)
     }
 
-    /// Ask Windows for the Start-menu apps, update the catalog and the cache,
-    /// and extend Everyday PC Controls to new everyday apps. Returns the
-    /// number of discovered apps (0 keeps the previous list).
+    /// Ask Windows for the Start-menu apps and update the catalog and the
+    /// cache. Never changes a permission: new everyday apps are only listed
+    /// (`EverydayReport::new_apps`). Returns the number of discovered apps
+    /// (0 keeps the previous list).
     pub fn refresh_apps(&self) -> usize {
         let items = self.desktop.discover_apps();
         if items.is_empty() {
@@ -86,9 +122,6 @@ impl Broker {
         let n = desktop::set_discovered(&items);
         if let Ok(j) = serde_json::to_string(&items) {
             let _ = self.store.lock().set_pref("discovered_apps", &j);
-        }
-        if self.everyday_enabled() {
-            let _ = self.apply_everyday();
         }
         n
     }
@@ -124,6 +157,34 @@ impl Broker {
             .collect()
     }
 
+    /// The owner removed (or allowed again) this grant by hand. Removing is an
+    /// explicit exclusion the preset must respect; allowing makes the grant
+    /// theirs, so turning the preset off leaves it.
+    pub(crate) fn note_manual_grant(&self, kind: &str, value: &str, allow: bool) {
+        if !matches!(kind, "app" | "connector") {
+            return;
+        }
+        let mut excl = self.everyday_exclusions();
+        let name = if kind == "app" { value.to_string() } else { scope_key(kind, value) };
+        let changed = if allow { excl.remove(&name) } else { excl.insert(name) };
+        if changed {
+            let _ = self.store.lock().set_pref("everyday_exclusions", &serde_json::to_string(&excl).unwrap_or_default());
+        }
+        let mut added = self.everyday_added();
+        if added.remove(&scope_key(kind, value)) {
+            let _ = self.store.lock().set_pref("everyday_granted", &serde_json::to_string(&added).unwrap_or_default());
+        }
+    }
+
+    /// Exclusions arriving as a preference can only add to the list: leaving
+    /// one out must not bring back something the owner removed.
+    pub(crate) fn merge_exclusions(&self, value: &str) -> Result<String, String> {
+        let new: Vec<String> = serde_json::from_str(value).map_err(|_| "exclusions must be a list".to_string())?;
+        let mut all = self.everyday_exclusions();
+        all.extend(new.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()));
+        serde_json::to_string(&all).map_err(|e| e.to_string())
+    }
+
     /// Grants the preset added (so turning it off removes only those).
     fn everyday_added(&self) -> BTreeSet<String> {
         self.store
@@ -138,7 +199,8 @@ impl Broker {
     /// What the preset covers on this PC right now (nothing is changed).
     pub fn everyday_plan(&self) -> EverydayReport {
         let excl = self.everyday_exclusions();
-        let mut r = EverydayReport { enabled: self.everyday_enabled(), ..Default::default() };
+        let enabled = self.everyday_enabled();
+        let mut r = EverydayReport { enabled, ..Default::default() };
         for a in desktop::catalog() {
             if !self.desktop.is_installed(&a) {
                 continue;
@@ -151,61 +213,114 @@ impl Broker {
                 r.apps.push(a.id.to_string());
             }
         }
-        r.connectors = EVERYDAY_CONNECTORS.iter().map(|s| s.to_string()).collect();
+        for c in EVERYDAY_CONNECTORS {
+            if excl.contains(&scope_key("connector", c)) {
+                r.excluded.push(c.to_string());
+            } else {
+                r.connectors.push(c.to_string());
+            }
+        }
         r.folders = personal_folders().iter().filter_map(|p| crate::files::folder_key(p)).collect();
+        let have = self.granted_keys();
+        if enabled {
+            r.new_apps = r.apps.iter().filter(|a| !have.contains(&scope_key("app", a))).cloned().collect();
+        }
+        r.kept_from_older = self
+            .everyday_added()
+            .into_iter()
+            .filter(|k| have.contains(k))
+            .filter(|k| match k.split_once(':') {
+                Some(("folder", _)) => true,
+                Some(("connector", c)) => !EVERYDAY_CONNECTORS.contains(&c),
+                _ => false,
+            })
+            .collect();
+        r.chosen = self.store.lock().get_pref("everyday_chosen").ok().flatten().filter(|_| enabled);
+        r.digest = plan_digest(&r);
         r
+    }
+
+    fn granted_keys(&self) -> BTreeSet<String> {
+        self.grants().iter().map(|g| scope_key(&g.scope_kind, &g.scope_value)).collect()
+    }
+
+    /// The owner confirmed the preset in ZENO's own window. `digest` names the
+    /// exact list they were shown; if apps changed since, nothing is granted
+    /// and they look again.
+    pub fn confirm_everyday_controls(&self, digest: &str, place: &str) -> Result<EverydayReport, String> {
+        if self.everyday_plan().digest != digest {
+            return Err("the list of apps changed since you saw it. Check it again, then turn it on".into());
+        }
+        let place: String = place.chars().filter(|c| c.is_ascii_alphanumeric()).take(20).collect();
+        self.enable_everyday(&place)
     }
 
     /// Turn the preset on or off (owner's choice in Permissions / setup).
     pub fn set_everyday_controls(&self, on: bool) -> Result<EverydayReport, String> {
         if on {
-            self.store.lock().set_pref("everyday_controls", "on").map_err(|e| e.to_string())?;
-            self.apply_everyday()
-        } else {
-            let added = self.everyday_added();
-            for k in &added {
-                if let Some((kind, value)) = k.split_once(':') {
-                    let _ = self.set_grant(kind, value, false);
-                }
-            }
-            let _ = self.store.lock().delete_pref("everyday_granted");
-            self.store.lock().set_pref("everyday_controls", "off").map_err(|e| e.to_string())?;
-            Ok(EverydayReport { enabled: false, ..self.everyday_plan() })
+            return self.enable_everyday("owner");
         }
+        for k in &self.everyday_added() {
+            if let Some((kind, value)) = k.split_once(':') {
+                let _ = self.change_grant(kind, value, false);
+            }
+        }
+        {
+            let st = self.store.lock();
+            let _ = st.delete_pref("everyday_granted");
+            let _ = st.delete_pref("everyday_chosen");
+            st.set_pref("everyday_controls", "off").map_err(|e| e.to_string())?;
+        }
+        Ok(self.everyday_plan())
     }
 
-    /// Add the preset's grants that are missing; remember which ones it added.
-    fn apply_everyday(&self) -> Result<EverydayReport, String> {
+    /// Add the preset's missing grants and remember which ones it added.
+    fn enable_everyday(&self, place: &str) -> Result<EverydayReport, String> {
+        let was_on = self.everyday_enabled();
         let plan = self.everyday_plan();
-        let have: BTreeSet<String> = self.grants().iter().map(|g| scope_key(&g.scope_kind, &g.scope_value)).collect();
+        let have = self.granted_keys();
         let mut added = self.everyday_added();
-        let mut want: Vec<(&str, String)> = Vec::new();
-        want.extend(plan.apps.iter().map(|a| ("app", a.clone())));
-        want.extend(plan.connectors.iter().map(|c| ("connector", c.clone())));
-        want.extend(plan.folders.iter().map(|f| ("folder", f.clone())));
+        let want = plan.apps.iter().map(|a| ("app", a)).chain(plan.connectors.iter().map(|c| ("connector", c)));
+        let mut n = 0;
         for (kind, value) in want {
-            let key = scope_key(kind, &value);
-            if have.contains(&key) {
-                continue;
-            }
-            if self.set_grant(kind, &value, true).is_ok() {
-                // The stored value is the normalized one.
-                let norm = Broker::normalize_scope(kind, &value).unwrap_or(value);
-                added.insert(scope_key(kind, &norm));
+            let key = scope_key(kind, value);
+            if !have.contains(&key) && self.change_grant(kind, value, true).is_ok() {
+                added.insert(key);
+                n += 1;
             }
         }
-        // Apps the user excluded since: take back what the preset gave.
+        // Excluded since: take back what the preset gave.
         let excl = self.everyday_exclusions();
-        for k in added.clone() {
-            if let Some(app) = k.strip_prefix("app:") {
-                if excl.contains(app) {
-                    let _ = self.set_grant("app", app, false);
-                    added.remove(&k);
+        added.retain(|k| {
+            let gone = excl.contains(k.strip_prefix("app:").unwrap_or(k));
+            if gone {
+                if let Some((kind, value)) = k.split_once(':') {
+                    let _ = self.change_grant(kind, value, false);
                 }
             }
+            !gone
+        });
+        {
+            let st = self.store.lock();
+            st.set_pref("everyday_granted", &serde_json::to_string(&added).unwrap_or_default()).map_err(|e| e.to_string())?;
+            st.set_pref("everyday_controls", "on").map_err(|e| e.to_string())?;
+            if !was_on {
+                let _ = st.set_pref("everyday_chosen", &format!("{}, {place}", crate::ids::now_rfc3339()));
+            }
         }
-        let _ = self.store.lock().set_pref("everyday_granted", &serde_json::to_string(&added).unwrap_or_default());
-        Ok(EverydayReport { enabled: true, ..plan })
+        if !was_on {
+            // Leaves a visible trace: if it wasn't you, turn it off.
+            self.record_notice(
+                "permissions",
+                None,
+                "Everyday PC Controls turned on",
+                &format!("{n} permissions were added from ZENO's window. If this wasn't you, turn it off in Permissions; that removes exactly these."),
+                "permission change",
+                false,
+                None,
+            );
+        }
+        Ok(self.everyday_plan())
     }
 
     /// Optional capabilities and whether this PC has them now (for the

@@ -200,7 +200,7 @@ export const zeno = {
   systemProfile: () => call<SystemProfile>("system_profile"),
   ollamaStatus: () => call<{ running: boolean; models: string[]; error?: string }>("ollama_status"),
   everydayPlan: () => call<EverydayReport>("everyday_plan"),
-  setEverydayControls: (on: boolean) => call<EverydayReport>("set_everyday_controls", { on }),
+  setEverydayControls: (on: boolean, digest?: string, place?: string) => call<EverydayReport>("set_everyday_controls", { on, digest, place }),
   overlayDrag: () => call<[string, number, number] | null>("overlay_drag"),
   overlayResetPosition: () => call<void>("overlay_reset_position"),
   overlayMic: () => call<void>("overlay_mic"),
@@ -248,6 +248,12 @@ export interface EverydayReport {
   folders: string[];
   sensitive_skipped: string[];
   excluded: string[];
+  /** Found since the preset was turned on; not allowed until the owner adds them. */
+  new_apps: string[];
+  /** Grants an older preset made that today's doesn't cover. */
+  kept_from_older: string[];
+  chosen: string | null;
+  digest: string;
 }
 
 export interface DbBackup {

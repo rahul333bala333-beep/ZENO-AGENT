@@ -3,6 +3,7 @@
 // try the first command. Can be reopened from Settings > Setup.
 import { useEffect, useRef, useState } from "react";
 import { Check, Mic } from "lucide-react";
+import { EverydayCard } from "@/components/EverydayCard";
 import { Badge, Button, Card, Switch } from "@/components/ui/primitives";
 import { inTauri, zeno, type SystemProfile } from "@/lib/zeno";
 import type { Prefs } from "@/components/SettingsPanel";
@@ -83,13 +84,33 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
   const [granted, setGranted] = useState(false);
   const [tryOut, setTryOut] = useState<string | null>(null);
   const [profile, setProfile] = useState<SystemProfile | null>(null);
-  const [everyday, setEveryday] = useState(false);
+  // Nothing is chosen for the owner: no option adds a permission by itself.
+  const [choice, setChoice] = useState<"talk" | "everyday" | "custom">("talk");
+  const [existing, setExisting] = useState(0);
+
+  // Show what is really allowed, not what this wizard assumes.
+  const refreshGrants = () => {
+    if (!inTauri) return;
+    zeno
+      .grants()
+      .then((g) => {
+        setExisting(g.length);
+        setGranted(g.some((x) => x.scope_kind === "app" && x.scope_value === "notepad"));
+      })
+      .catch(() => {});
+  };
 
   const refresh = () => {
     if (inTauri) setupInfo().then(setInfo).catch(() => setInfo(null));
   };
   useEffect(() => {
     refresh();
+    refreshGrants();
+    if (inTauri)
+      zeno
+        .everydayPlan()
+        .then((p) => p.enabled && setChoice("everyday"))
+        .catch(() => {});
     if (inTauri)
       zeno
         .systemProfile()
@@ -265,45 +286,46 @@ export function FirstRun({ prefs, onPrefs, onDone }: { prefs: Prefs; onPrefs: (p
 
         {step === 3 && (
           <div>
-            <h2 className="font-display text-xl font-semibold">Start with one app</h2>
-            <p className="mt-2 text-sm text-muted">
-              The SOP's first run grants Notepad only. Add Calculator, browsers, folders and capabilities later in Permissions; each one
-              can be removed at any time.
-            </p>
-            <label className="mt-4 flex items-center justify-between rounded-xl border border-line p-3 text-sm">
-              Allow ZENO to use Notepad (new notes, typing with exact read-back)
-              <Switch
-                label="Allow Notepad"
-                checked={granted}
-                onCheckedChange={async (v) => {
-                  await zeno.setGrant("app", "notepad", v).catch(() => {});
-                  setGranted(v);
-                }}
-              />
-            </label>
-            <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-line p-3 text-sm">
-              <span>
-                Everyday PC Controls <span className="text-muted">(recommended for the PC's owner)</span>
-                <span className="block text-xs text-muted">
-                  Allows everyday apps, sound, media, display, devices, system status and your personal folders in one step, so routine requests
-                  don't stop for a permission each time. Moving or deleting files, running code, sending, settings and power still ask you every
-                  time; passwords and payments are always yours. You can turn it off in Permissions.
-                </span>
-              </span>
-              <Switch
-                label="Everyday PC Controls"
-                checked={everyday}
-                onCheckedChange={async (v) => {
-                  try {
-                    await zeno.setEverydayControls(v);
-                    setEveryday(v);
-                    if (v) setGranted(true);
-                  } catch {
-                    /* stays off */
-                  }
-                }}
-              />
-            </label>
+            <h2 className="font-display text-xl font-semibold">What may ZENO do?</h2>
+            <fieldset className="mt-3 space-y-2 text-sm">
+              <legend className="sr-only">Starting permissions</legend>
+              {(
+                [
+                  ["talk", "Conversation only", "Answers questions. Controls nothing on this PC."],
+                  ["everyday", "Everyday PC controls", "Opens and arranges everyday apps, sound, media and status. You see the list before anything is allowed."],
+                  ["custom", "Custom", "Start with Notepad, then choose apps, folders and capabilities one by one in Permissions."],
+                ] as const
+              ).map(([v, name, note]) => (
+                <label key={v} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${choice === v ? "border-gold" : "border-line"}`}>
+                  <input type="radio" name="fr-choice" className="mt-1" checked={choice === v} onChange={() => setChoice(v)} />
+                  <span>
+                    <span className="font-semibold">{name}</span>
+                    <span className="block text-muted">{note}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {choice === "everyday" && (
+              <div className="mt-3">
+                <EverydayCard place="setup" onChanged={refreshGrants} />
+              </div>
+            )}
+            {choice === "custom" && (
+              <label className="mt-3 flex items-center justify-between rounded-xl border border-line p-3 text-sm">
+                Allow ZENO to use Notepad (new notes, typing with exact read-back)
+                <Switch
+                  label="Allow Notepad"
+                  checked={granted}
+                  onCheckedChange={async (v) => {
+                    await zeno.setGrant("app", "notepad", v).catch(() => {});
+                    refreshGrants();
+                  }}
+                />
+              </label>
+            )}
+            {existing > 0 && choice === "talk" && (
+              <p className="mt-3 text-xs text-warn">{existing} permissions from earlier are still on. Choosing this doesn&apos;t remove them; review them in Permissions.</p>
+            )}
             <label className="mt-3 flex items-center justify-between rounded-xl border border-line p-3 text-sm">
               Start ZENO minimized when I sign in to Windows
               <Switch

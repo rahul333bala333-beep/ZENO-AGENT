@@ -412,13 +412,27 @@ fn list_schedules(state: State<'_, AppState>) -> Value {
     json!(state.broker.schedules())
 }
 
+/// Permissions and settings change only from ZENO's main window, never from
+/// the overlay or the marks layer.
+fn main_only(window: &tauri::Window) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("only ZENO's main window can change this".into())
+    }
+}
+
 /// The owner's choice in Permissions or the setup wizard.
 #[tauri::command]
-fn set_everyday_controls(window: tauri::Window, state: State<'_, AppState>, on: bool) -> Result<Value, String> {
-    if window.label() != "main" {
-        return Err("only the main window can change permissions".into());
-    }
-    state.broker.set_everyday_controls(on).map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+fn set_everyday_controls(window: tauri::Window, state: State<'_, AppState>, on: bool, digest: Option<String>, place: Option<String>) -> Result<Value, String> {
+    main_only(&window)?;
+    let r = if on {
+        // Turning it on names the exact list the owner was shown.
+        state.broker.confirm_everyday_controls(digest.as_deref().unwrap_or(""), place.as_deref().unwrap_or("permissions"))
+    } else {
+        state.broker.set_everyday_controls(false)
+    };
+    r.map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
 }
 
 #[tauri::command]
@@ -533,7 +547,8 @@ fn list_grants(state: State<'_, AppState>) -> Vec<Grant> {
 /// Called only by the Permissions view (trusted local UI). Agent tools never
 /// operate ZENO's own window, so they cannot reach this control.
 #[tauri::command]
-fn set_grant(state: State<'_, AppState>, scope_kind: String, scope_value: String, allow: bool) -> Result<(), String> {
+fn set_grant(window: tauri::Window, state: State<'_, AppState>, scope_kind: String, scope_value: String, allow: bool) -> Result<(), String> {
+    main_only(&window)?;
     state.broker.set_grant(&scope_kind, &scope_value, allow)
 }
 
@@ -550,7 +565,8 @@ fn get_preferences(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
-fn set_preference(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+fn set_preference(window: tauri::Window, state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    main_only(&window)?;
     state.broker.set_preference(&key, &value)
 }
 

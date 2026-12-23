@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { Catalog, Grant } from "@zeno/contracts";
 import { Trash2 } from "lucide-react";
 import { Badge, Button, Card, SectionTitle, Switch } from "@/components/ui/primitives";
-import { zeno, type EverydayReport, type PluginView } from "@/lib/zeno";
+import { EverydayCard } from "@/components/EverydayCard";
+import { zeno, type PluginView } from "@/lib/zeno";
 
 const APP_NOTES: Record<string, string> = {
   notepad: "New notes, typing with exact read-back, dictation, window arrangement.",
@@ -34,25 +35,16 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
   const [folder, setFolder] = useState("");
   const [site, setSite] = useState("");
 
-  const [everyday, setEveryday] = useState<EverydayReport | null>(null);
+  const [presetKey, setPresetKey] = useState(0);
+  const [personal, setPersonal] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
   const load = () => zeno.grants().then(setGrants).catch((e) => setError(String(e)));
   const loadCatalog = () => zeno.catalog().then(setCatalog).catch((e) => setError(String(e)));
   useEffect(() => {
     load();
     loadCatalog();
-    zeno.everydayPlan().then(setEveryday).catch(() => {});
+    zeno.everydayPlan().then((p) => setPersonal(p.folders)).catch(() => {});
   }, []);
-  const setPreset = async (on: boolean) => {
-    setError(null);
-    try {
-      setEveryday(await zeno.setEverydayControls(on));
-      await load();
-      onChanged();
-    } catch (e) {
-      setError(String(e));
-    }
-  };
   const apps = (catalog?.apps ?? []).filter((a) => showAll || !a.discovered || has("app", a.id));
 
   const has = (kind: string, id: string) => grants.some((g) => g.scope_kind === kind && g.scope_value === id);
@@ -61,6 +53,7 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
     try {
       await zeno.setGrant(kind, value, v);
       await load();
+      setPresetKey((k) => k + 1);
       onChanged();
     } catch (e) {
       setError(String(e));
@@ -77,22 +70,16 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
           {error}
         </p>
       )}
-      <Card className="mb-8 p-4">
-        <div className="flex items-center gap-4">
-          <div className="flex-1">
-            <div className="font-semibold">Everyday PC Controls</div>
-            <p className="text-sm text-muted">
-              One switch for routine use: {everyday ? `${everyday.apps.length} everyday apps on this PC` : "everyday apps"}, sound, media, display, devices, system
-              status, reading approved windows, and your Desktop, Documents, Downloads, Pictures, Music and Videos. Moving, deleting, running code, sending,
-              settings and power still ask you to review each time; passwords and payments are always yours. The clipboard and websites stay manual.
-            </p>
-            {everyday && everyday.sensitive_skipped.length > 0 && (
-              <p className="mt-1 text-xs text-muted">Left out as sensitive (allow them one by one below if you want): {everyday.sensitive_skipped.length} apps.</p>
-            )}
-          </div>
-          <Switch label="Everyday PC Controls" checked={!!everyday?.enabled} onCheckedChange={(v) => void setPreset(v)} />
-        </div>
-      </Card>
+      <div className="mb-8">
+        <EverydayCard
+          key={presetKey}
+          place="permissions"
+          onChanged={() => {
+            void load();
+            onChanged();
+          }}
+        />
+      </div>
 
       <div className="mb-2 flex items-center gap-3">
         <h3 className="font-semibold">Apps</h3>
@@ -104,7 +91,10 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
           onClick={() =>
             void zeno
               .refreshApps()
-              .then(() => loadCatalog())
+              .then(() => {
+                void loadCatalog();
+                setPresetKey((k) => k + 1);
+              })
               .catch((e) => setError(String(e)))
           }
         >
@@ -160,6 +150,17 @@ export function PermissionsView({ onChanged }: { onChanged: () => void }) {
               </li>
             ))}
         </ul>
+        {personal.some((f) => !has("folder", f)) && (
+          <div className="mb-3 flex flex-wrap gap-2">
+            {personal
+              .filter((f) => !has("folder", f))
+              .map((f) => (
+                <Button key={f} size="sm" title={f} onClick={() => void toggle("folder", f, true)}>
+                  Allow {f.split("\\").pop()?.replace(/^\w/, (c) => c.toUpperCase())}
+                </Button>
+              ))}
+          </div>
+        )}
         <form
           className="flex gap-2"
           onSubmit={async (e) => {
