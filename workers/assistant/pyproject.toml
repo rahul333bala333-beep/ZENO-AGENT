@@ -1,6 +1,6 @@
 [project]
 name = "zeno-assistant"
-version = "0.3.0"
+version = "0.4.0"
 description = "ZENO assistant sidecar: local Faster-Whisper speech and optional schema-constrained planning"
 requires-python = ">=3.11"
 license = "LicenseRef-Proprietary"
@@ -15,6 +15,9 @@ dev = ["pytest==8.3.4"]
 # ZENO's automation browser: Playwright driving the installed Microsoft Edge
 # (channel "msedge"), so no browser download is needed (~40 MB wheel).
 browser = ["playwright==1.49.1"]
+# Local neural voice for Tamil and Tanglish replies. Piper is GPL-3.0; it is
+# installed from PyPI into the user's own environment, not shipped with ZENO.
+voice = ["piper-tts==1.9.2"]
 # NVIDIA GPU acceleration (CUDA 12 cuBLAS + cuDNN 9 for CTranslate2 4.x).
 # ~1.1 GB download. Without it the sidecar uses the CPU (int8).
 gpu = ["nvidia-cublas-cu12==12.9.2.10", "nvidia-cudnn-cu12==9.29.0.40"]

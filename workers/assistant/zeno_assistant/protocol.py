@@ -15,12 +15,12 @@ MAX_LINE = 1024 * 1024
 REQUEST_ID = re.compile(r"^req_[0-9a-f]{32}$")
 TYPES = {
     "hello", "hello_ok", "transcribe", "transcript", "plan", "plan_result",
-    "cancel", "cancelled", "error", "shutdown", "warm", "warm_ok",
+    "cancel", "cancelled", "error", "shutdown", "warm", "warm_ok", "speak", "speech",
 }
 ALLOWED_FIELDS = {
     "v", "request_id", "type", "audio_path", "audio_b64", "language", "text", "detected_language",
     "language_probability", "intent", "capabilities", "error", "timeout_ms", "numbers", "hotwords", "timings", "mode",
-    "planner",
+    "planner", "speed",
 }
 PLANNER_FIELDS = {"provider", "model", "endpoint", "credential", "examples"}
 PROVIDERS = {"ollama", "claude", "openai", "gemini"}
@@ -73,6 +73,8 @@ def parse_line(raw: bytes | str) -> dict[str, Any]:
         raise ProtocolError("invalid audio_path")
     if "audio_b64" in msg and (not isinstance(msg["audio_b64"], str) or len(msg["audio_b64"]) > MAX_AUDIO_B64):
         raise ProtocolError("invalid audio_b64")
+    if "speed" in msg and (not isinstance(msg["speed"], (int, float)) or not 0.5 <= msg["speed"] <= 2.0):
+        raise ProtocolError("speed out of range")
     if "numbers" in msg and msg["numbers"] not in NUMBER_STYLES:
         raise ProtocolError("numbers must be 'words' or 'digits'")
     if "mode" in msg and msg["mode"] not in MODES:

@@ -29,6 +29,7 @@ pub mod everyday;
 pub mod files;
 pub mod jobs;
 pub mod llm;
+pub mod local_model;
 pub mod fuzzy;
 pub mod hardware;
 pub mod keys;

@@ -5,4 +5,4 @@ the desktop: it only turns audio into text and (optionally) text into a
 *proposed* intent that the broker validates and authorises independently.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.4.0"

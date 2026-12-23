@@ -31,7 +31,9 @@
         "error",
         "shutdown",
         "warm",
-        "warm_ok"
+        "warm_ok",
+        "speak",
+        "speech"
       ]
     },
     "audio_path": {
@@ -76,7 +78,12 @@
     "audio_b64": {
       "type": "string",
       "maxLength": 1000000,
-      "description": "In-memory 16 kHz mono 16-bit WAV, base64. Never written to disk."
+      "description": "In-memory mono 16-bit WAV, base64 (16 kHz speech to transcribe, or a spoken reply). Never written to disk."
+    },
+    "speed": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 2
     },
     "numbers": {
       "enum": [

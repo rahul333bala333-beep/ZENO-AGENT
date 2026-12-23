@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 
-from . import __version__
+from . import __version__, tts
 from .planner import PlannerRejected, ProviderError, configured_adapter, plan, suggest
 from .protocol import ProtocolError, encode, parse_line, reply
 from .speech import Transcriber, availability, check_audio_path, read_wav_16k_mono, read_wav_b64
@@ -165,7 +165,7 @@ def main() -> int:
                 "reason": a.reason, "languages": a.languages,
                 "planner": configured_adapter() is not None,
                 "warm_up": _warm["state"], "device": _warm["device"],
-                "audio_in_memory": True, "number_styles": ["words", "digits"],
+                "audio_in_memory": True, "tts": tts.status(), "number_styles": ["words", "digits"],
             }))
         elif typ == "warm" and "timeout_ms" in msg:
             # Keep-warm while the user speaks (GPU only). Answers at once.
@@ -183,6 +183,17 @@ def main() -> int:
             )
         elif typ == "transcribe":
             pool.submit(handle_transcribe, transcriber, msg, time.perf_counter())
+        elif typ == "speak":
+            # Off the speech worker: ZENO can listen while it prepares speech.
+            def _speak(r=rid, m=msg):
+                try:
+                    out = tts.synthesize(m.get("text", ""), float(m.get("speed", 1.0)))
+                    if not is_cancelled(r):
+                        send(reply(r, "speech", **out))
+                except Exception as e:
+                    if not is_cancelled(r):
+                        send(reply(r, "error", error=f"no speech: {str(e)[:200]}"))
+            threading.Thread(target=_speak, name="zeno-tts", daemon=True).start()
         elif typ == "plan" and "planner" in msg:
             # Network I/O off the speech worker so transcription never waits.
             def _suggest(r=rid, m=msg):
