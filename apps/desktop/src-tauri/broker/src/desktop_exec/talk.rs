@@ -27,6 +27,9 @@ impl Broker {
     /// Routes that must win over command parsing. None = parse as a command.
     pub(crate) fn route_first(&self, input: &str, source: crate::contracts::Source, t0: Instant) -> Option<Outcome> {
         self.dialogue.lock().expire();
+        if let Some(a) = dialogue::about_me(input) {
+            return Some(self.about_me(input, source, a, t0));
+        }
         let route = dialogue::classify_pre(input);
         let mut intent = crate::parser::parse(input, source);
         match route {
@@ -55,6 +58,7 @@ impl Broker {
                     SpokenLang::Tamil => "சரி, பேசுவதை நிறுத்தினேன். வேலை தொடர்கிறது.",
                     SpokenLang::Tanglish => "Seri, pesala. Work continue aagudhu.",
                 };
+                self.talk_turn.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // a reply being written stops too
                 (self.sink)(BrokerEvent::Quiet);
                 let mut o = self.simple(intent, ReplyKind::Info, String::new(), t0);
                 o.reply = text.into();
@@ -105,7 +109,17 @@ impl Broker {
         if let Route::Converse(kind, lang) = dialogue::classify_post(input) {
             return self.converse(input, intent, kind, lang, t0);
         }
+        // With a conversation model: a remark is talk; something that sounds
+        // like a request goes to the planner first, and if that finds no
+        // command the model answers in words instead of "rephrase that".
+        let can_talk = self.chat.lock().is_some() && self.pref_s("ai_provider").is_some_and(|p| p != "none");
+        if can_talk && !dialogue::sounds_like_request(input) {
+            return self.converse(input, intent, ConvKind::Question, None, t0);
+        }
         if let Some(o) = self.try_model(input, &intent, t0) {
+            if can_talk && o.task_id.is_none() && o.kind == ReplyKind::Clarify && o.intent.kind == IntentKind::Unknown {
+                return self.converse(input, intent, ConvKind::Question, None, t0);
+            }
             return o;
         }
         let o = self.handle_intent(intent, t0);
@@ -177,7 +191,7 @@ impl Broker {
             }
         }
         // Minimal context: recent turns (incl. verified results), nothing else.
-        let mut messages = vec![Turn { role: "system".into(), text: dialogue::system_prompt(lang, self.pref_s("preferred_name").as_deref()) }];
+        let mut messages = vec![Turn { role: "system".into(), text: dialogue::chat_prompt(lang, &self.background(), dialogue::wants_detail(input)) }];
         messages.extend(self.dialogue.lock().turns.iter().cloned());
         let user = match kind {
             ConvKind::Retell => format!("{input}\n(Retell your previous answer in the requested language, briefly. Do not repeat any task; do not add new facts.)"),
@@ -188,14 +202,19 @@ impl Broker {
         messages.push(Turn { role: "user".into(), text: user });
         let req = ChatRequest { provider: provider.clone(), model, endpoint: if crate::reasoning::is_cloud(&provider) { None } else { self.pref_s("ai_endpoint") }, messages };
         let turn_id = ids::turn_id();
-        let epoch = self.stop.epoch();
+        let epoch = crate::cancel::epoch_when_asked(&self.stop);
         let sink = self.sink.clone();
         let stop = self.stop.clone();
+        // A newer question (or "quiet") ends the reply still being written.
+        let mine = self.talk_turn.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let turn_now = self.talk_turn.clone();
+        let mut written = String::new();
         let tid = turn_id.clone();
         let mut on_chunk = |piece: &str| -> bool {
-            if stop.epoch() != epoch {
+            if stop.epoch() != epoch || turn_now.load(std::sync::atomic::Ordering::SeqCst) != mine {
                 return false; // "stop everything" cancels the stream
             }
+            written.push_str(piece);
             sink(BrokerEvent::ReplyChunk { turn_id: tid.clone(), text: piece.to_string() });
             true
         };
@@ -207,12 +226,98 @@ impl Broker {
                 o.turn_id = Some(turn_id);
                 o
             }
+            Err(e) if e == "stopped" => {
+                // Interrupted: what was said so far stays part of the
+                // conversation; nothing more is shown or spoken.
+                if !written.trim().is_empty() {
+                    self.remember_exchange(input, &format!("{} […interrupted]", written.trim()), false);
+                }
+                let mut o = self.simple(intent, ReplyKind::Info, String::new(), t0);
+                o.conversation = true;
+                o.turn_id = Some(turn_id);
+                o
+            }
             Err(e) => {
                 let base = dialogue::offline_notice(kind, lang);
                 let text = format!("{base} ({name}: {})", e.chars().take(100).collect::<String>());
                 self.reply_out(intent, ReplyKind::Info, text, t0)
             }
         }
+    }
+
+    /// What the model may know besides the words of this conversation.
+    fn background(&self) -> dialogue::Background {
+        let now = ids::now().to_offset(super::assist::local_offset());
+        let mut running: Vec<String> = self.running_tasks().into_iter().map(|(_, s)| s).collect();
+        running.extend(self.jobs.lock().values().filter(|j| j.running()).map(|j| j.title.clone()));
+        dialogue::Background {
+            name: self.pref_s("preferred_name"),
+            about: if self.memory_disabled() { vec![] } else { self.facts() },
+            now: format!("{}, {} {} {}, {:02}:{:02}", now.weekday(), now.day(), now.month(), now.year(), now.hour(), now.minute()),
+            running,
+        }
+    }
+
+    fn facts(&self) -> Vec<String> {
+        self.pref_s("about_me").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Personal facts: kept only when asked, shown and removed on request.
+    fn about_me(&self, input: &str, source: crate::contracts::Source, a: dialogue::AboutMe, t0: Instant) -> Outcome {
+        use dialogue::AboutMe::*;
+        let intent = crate::parser::parse(input, source);
+        let lang = self.answer_lang(input);
+        let mut facts = self.facts();
+        let save = |f: &[String]| {
+            let st = self.store.lock();
+            if f.is_empty() { st.delete_pref("about_me").map(|_| ()) } else { st.set_pref("about_me", &serde_json::to_string(f).unwrap_or_default()) }
+        };
+        let say = |en: String, ta: String, tl: String| match lang {
+            SpokenLang::English => en,
+            SpokenLang::Tamil => ta,
+            SpokenLang::Tanglish => tl,
+        };
+        let text = match a {
+            Remember(_) if self.memory_disabled() => "Memory is off, so I won't keep that. Turn it on in Settings › Memory.".to_string(),
+            Remember(f) if crate::clip::looks_secret(&f).is_some() || ["password", "pin is", "otp", "cvv", "card number"].iter().any(|w| f.to_lowercase().contains(w)) => "That sounds like a password or code, so I won't keep it. A password manager is the right place.".to_string(),
+            Remember(f) => {
+                let f: String = f.chars().take(160).collect();
+                if !facts.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
+                    facts.push(f);
+                }
+                while facts.len() > 20 {
+                    facts.remove(0);
+                }
+                match save(&facts) {
+                    Ok(_) => say("Okay, I'll remember that. You can see or remove it in Settings › Memory.".into(), "சரி, நினைவில் வைத்துக்கொள்கிறேன். Settings › Memory-ல் பார்க்கலாம், நீக்கலாம்.".into(), "Seri, naan nyabagam vechukkaren. Settings › Memory-la paakkalaam, delete pannalaam.".into()),
+                    Err(e) => format!("I couldn't save that: {e}."),
+                }
+            }
+            Forget(None) => {
+                let _ = save(&[]);
+                say("Done. I've forgotten what you told me about yourself.".into(), "சரி, உங்களைப் பற்றிச் சொன்னதை மறந்துவிட்டேன்.".into(), "Seri, unga pathi sonnadha ellam marandhutten.".into())
+            }
+            Forget(Some(f)) => {
+                let n = facts.len();
+                let w = f.to_lowercase();
+                facts.retain(|x| !x.to_lowercase().contains(&w) && !w.contains(&x.to_lowercase()));
+                if facts.len() == n {
+                    "I don't have that in my memory.".to_string()
+                } else {
+                    let _ = save(&facts);
+                    "Okay, I've forgotten that.".to_string()
+                }
+            }
+            Show => {
+                let name = self.pref_s("preferred_name").map(|n| format!("Your name is {n}. ")).unwrap_or_default();
+                if facts.is_empty() && name.is_empty() {
+                    say("Nothing yet. Say \"remember that …\" and I will.".into(), "இன்னும் ஒன்றும் இல்லை.".into(), "Innum edhuvum illa. \"Remember that …\" nu sonna vechukkaren.".into())
+                } else {
+                    format!("{name}{}", if facts.is_empty() { String::new() } else { format!("You told me: {}.", facts.join("; ")) })
+                }
+            }
+        };
+        self.reply_out(intent, ReplyKind::Info, text, t0)
     }
 
     /// "Why did you open that?": from the last task's own record.

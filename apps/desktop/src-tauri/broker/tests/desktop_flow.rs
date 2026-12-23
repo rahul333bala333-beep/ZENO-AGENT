@@ -2281,3 +2281,78 @@ fn device_facts_are_only_what_windows_reports() {
     assert!(say(&r, "how hot is my laptop").reply.contains("won't guess"));
     assert!(say(&r, "which microphones do I have").reply.contains("Mic Array"));
 }
+
+// ------------------------------------------------ 0.4.0: conversation
+
+#[test]
+fn remarks_get_an_answer_and_personal_facts_are_used_only_if_asked_to_keep() {
+    let r = rig(&[]);
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    r.b.set_preference("preferred_name", "Asha").unwrap();
+    let seen: Arc<Mutex<Vec<String>>> = Default::default();
+    let s2 = seen.clone();
+    r.b.set_chat(Some(Arc::new(move |q: &zeno_broker::dialogue::ChatRequest, on: &mut dyn FnMut(&str) -> bool| {
+        s2.lock().push(q.messages[0].text.clone());
+        on("That sounds hard.");
+        Ok("That sounds hard.".into())
+    })));
+    r.b.set_planner(Some(Arc::new(|_: &zeno_broker::reasoning::PlanRequest| Ok(Default::default()))));
+    let o = r.b.handle("I'm really tired today", Source::Voice);
+    assert!(o.conversation && o.reply == "That sounds hard.", "{}", o.reply);
+    assert!(seen.lock()[0].contains("Asha") && seen.lock()[0].contains("It is now"));
+    // A request the planner can't map is answered in words, not refused.
+    let o = r.b.handle("bring me a cup of coffee", Source::Voice);
+    assert!(o.conversation, "{}", o.reply);
+    assert!(r.b.handle("remember that I'm vegetarian", Source::Voice).reply.contains("remember"));
+    assert!(r.b.handle("remember that my password is hunter2", Source::Voice).reply.contains("won't keep it"));
+    r.b.handle("what should I eat tonight", Source::Voice);
+    assert!(seen.lock().last().unwrap().contains("I'm vegetarian"));
+    assert!(r.b.handle("what do you know about me", Source::Voice).reply.contains("vegetarian"));
+    r.b.handle("forget everything about me", Source::Voice);
+    r.b.handle("what should I eat tomorrow", Source::Voice);
+    assert!(!seen.lock().last().unwrap().contains("vegetarian"));
+    assert_eq!(r.d.called(""), 0, "talking changed nothing");
+}
+
+#[test]
+fn a_new_question_interrupts_the_old_answer_and_tasks_run_meanwhile() {
+    let r = rig(&[("connector", "audio"), ("connector", "system")]);
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    let last: Arc<Mutex<Vec<zeno_broker::dialogue::Turn>>> = Default::default();
+    let l2 = last.clone();
+    r.b.set_chat(Some(Arc::new(move |q: &zeno_broker::dialogue::ChatRequest, on: &mut dyn FnMut(&str) -> bool| {
+        *l2.lock() = q.messages.clone();
+        if q.messages.last().unwrap().text.contains("story") {
+            for _ in 0..400 {
+                if !on("once ") {
+                    return Err("stopped".into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            return Ok("the end".into());
+        }
+        on("Paris.");
+        Ok("Paris.".into())
+    })));
+    let b2 = r.b.clone();
+    let story = std::thread::spawn(move || b2.handle("tell me a long story", Source::Voice));
+    std::thread::sleep(Duration::from_millis(80));
+    // A command runs while the answer is still being written.
+    assert_eq!(r.b.handle("set the volume to 30", Source::Voice).label, Some("Verified"));
+    assert!(!story.is_finished(), "commands don't cut the answer off");
+    let o = r.b.handle("what is the capital of France?", Source::Voice);
+    assert_eq!(o.reply, "Paris.");
+    let s = story.join().unwrap();
+    assert!(s.reply.is_empty(), "the old answer ended quietly: {}", s.reply);
+    // It stays in the conversation as interrupted.
+    r.b.handle("what is the capital of Italy?", Source::Voice);
+    assert!(last.lock().iter().any(|t| t.text.contains("[…interrupted]")), "{:?}", last.lock());
+    // "Quiet" also stops a reply that is still being written.
+    let b2 = r.b.clone();
+    let story = std::thread::spawn(move || b2.handle("tell me another long story", Source::Voice));
+    std::thread::sleep(Duration::from_millis(60));
+    r.b.handle("stop talking", Source::Voice);
+    let t0 = Instant::now();
+    story.join().unwrap();
+    assert!(t0.elapsed() < Duration::from_millis(250));
+}

@@ -234,6 +234,97 @@ pub struct ChatRequest {
 /// to cancel. Returns the full text.
 pub type ChatFn = Arc<dyn Fn(&ChatRequest, &mut dyn FnMut(&str) -> bool) -> Result<String, String> + Send + Sync>;
 
+/// What the model may know besides the conversation itself. Everything here
+/// is the owner's own data on this PC and shown in Settings › Memory.
+#[derive(Debug, Clone, Default)]
+pub struct Background {
+    pub name: Option<String>,
+    /// Facts the owner asked ZENO to remember about them.
+    pub about: Vec<String>,
+    /// "Wednesday, 23 December 2026, 14:05".
+    pub now: String,
+    /// What ZENO is doing right now, if anything.
+    pub running: Vec<String>,
+}
+
+/// More than a couple of sentences only when the question asks for it.
+pub fn wants_detail(raw: &str) -> bool {
+    let l = lower(raw);
+    ["step by step", "steps", "in detail", "detailed", "explain", "plan", "compare", "why", "how do", "how does", "how would", "story", "list", "write", "essay", "recipe", "pros and cons", "calculate", "solve", "viriva", "vilak", "விளக்", "விரிவ", "படிப்படி", "கதை", "eppadi", "epdi"]
+        .iter()
+        .any(|w| l.contains(w))
+}
+
+pub fn chat_prompt(lang: SpokenLang, b: &Background, detail: bool) -> String {
+    let mut p = system_prompt(lang, b.name.as_deref());
+    if detail {
+        p = p.replace("Keep answers short and speakable: one to three sentences unless the user asks for more.", "The user wants a fuller answer: think it through in order, check the numbers and facts, then give the result clearly in at most eight short, speakable sentences. No tables, no markdown.");
+    }
+    p.push_str(" Talk like a warm, attentive person: react to what the user says and feels, and ask at most one short question back when it helps. If you don't know something or it needs the internet, say so instead of guessing.");
+    if !b.now.is_empty() {
+        p.push_str(&format!(" It is now {} (this PC's clock).", b.now));
+    }
+    if !b.about.is_empty() {
+        p.push_str(&format!(" The user asked you to remember about them: {}. Use it when it fits; don't recite it.", b.about.join("; ")));
+    }
+    if !b.running.is_empty() {
+        p.push_str(&format!(" ZENO is working on this in the background right now: {}.", b.running.join("; ")));
+    }
+    p
+}
+
+/// Something ZENO should do rather than talk about ("can you make it dark in
+/// here"): worth asking the planner for a command first.
+pub fn sounds_like_request(raw: &str) -> bool {
+    let l = lower(raw.trim());
+    let c = concepts::extract(raw);
+    if c.has(C::Neg) {
+        return false;
+    }
+    let first = l.trim_start_matches("please ").trim_start_matches("can you ").trim_start_matches("could you ").trim_start_matches("will you ").trim_start_matches("zeno ").trim_start_matches("zeno, ").split_whitespace().next().unwrap_or("").trim_matches(',').to_string();
+    const VERBS: &[&str] = &[
+        "open", "close", "launch", "start", "stop", "run", "move", "put", "snap", "switch", "turn", "set", "make", "mute", "unmute", "pause", "play", "resume", "scroll", "click", "press", "type", "find", "search", "show", "hide",
+        "minimize", "maximize", "resize", "arrange", "organize", "copy", "rename", "delete", "zip", "extract", "download", "remind", "lock", "restart", "shut", "increase", "decrease", "lower", "raise", "dim", "connect", "disconnect", "install", "save", "bring", "get",
+    ];
+    if VERBS.contains(&first.as_str()) {
+        return true;
+    }
+    c.any(&[C::Open, C::Move, C::Put, C::Arrange, C::Scroll, C::Zoom, C::Restart]) && (c.tanglish || c.tamil_script)
+}
+
+/// "Remember that I'm vegetarian" / "forget that I'm vegetarian" /
+/// "what do you know about me?"
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AboutMe {
+    Remember(String),
+    Forget(Option<String>),
+    Show,
+}
+
+pub fn about_me(raw: &str) -> Option<AboutMe> {
+    let t = raw.trim().trim_end_matches(['.', '!', '?']).trim();
+    let l = lower(t);
+    let l = l.strip_prefix("please ").unwrap_or(&l).to_string();
+    if matches!(l.as_str(), "what do you know about me" | "what do you remember about me" | "what have i told you about me" | "en-na pathi enna theriyum" | "enna pathi enna theriyum" | "ennai pathi enna theriyum" | "என்னைப் பற்றி என்ன தெரியும்") {
+        return Some(AboutMe::Show);
+    }
+    if matches!(l.as_str(), "forget everything about me" | "forget what you know about me" | "forget all about me" | "enna pathi ellathayum marandhudu" | "என்னைப் பற்றி எல்லாவற்றையும் மறந்துவிடு") {
+        return Some(AboutMe::Forget(None));
+    }
+    let tail = |p: &str| l.starts_with(p).then(|| t.chars().rev().take(l.chars().count() - p.chars().count()).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+    for p in ["remember that ", "keep in mind that ", "don't forget that "] {
+        if let Some(f) = tail(p) {
+            // Reminders have a time and their own command.
+            let f = f.trim().to_string();
+            return (f.split_whitespace().count() >= 2).then_some(AboutMe::Remember(f));
+        }
+    }
+    if let Some(f) = tail("forget that ") {
+        return Some(AboutMe::Forget(Some(f.trim().to_string())));
+    }
+    None
+}
+
 pub fn system_prompt(lang: SpokenLang, name: Option<&str>) -> String {
     let style = match lang {
         SpokenLang::English => "Reply in natural, clear English (Indian English is fine).",
@@ -286,6 +377,28 @@ mod tests {
         assert_eq!(classify_post("What is the difference between RAM and storage?"), Route::Converse(ConvKind::Question, None));
         assert_eq!(classify_post("RAM-ukkum storage-ukkum enna difference?"), Route::Converse(ConvKind::Question, None));
         assert_eq!(classify_post("Good morning Zeno, eppadi irukka?"), Route::Converse(ConvKind::Greeting, None));
+    }
+
+    #[test]
+    fn remarks_are_talk_and_requests_are_requests() {
+        for t in ["I'm really tired today", "My sister got a new job!", "Naan romba tired-ah irukken", "இன்னைக்கு ரொம்ப சோர்வா இருக்கேன்", "That's funny", "don't open anything"] {
+            assert!(!sounds_like_request(t), "{t}");
+        }
+        for t in ["could you make the screen a bit easier on my eyes", "bring my music back", "please turn it down a notch"] {
+            assert!(sounds_like_request(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn personal_facts_are_kept_only_when_asked() {
+        assert_eq!(about_me("Remember that I'm vegetarian."), Some(AboutMe::Remember("I'm vegetarian".into())));
+        assert_eq!(about_me("what do you know about me?"), Some(AboutMe::Show));
+        assert_eq!(about_me("forget that I'm vegetarian"), Some(AboutMe::Forget(Some("I'm vegetarian".into()))));
+        assert_eq!(about_me("I'm vegetarian"), None, "said in passing: not stored");
+        let b = Background { name: Some("Asha".into()), about: vec!["I'm vegetarian".into()], now: "Wednesday, 23 December 2026, 14:05".into(), running: vec!["PC check (30 s)".into()] };
+        let p = chat_prompt(SpokenLang::English, &b, wants_detail("plan my trip step by step"));
+        assert!(p.contains("Asha") && p.contains("vegetarian") && p.contains("14:05") && p.contains("PC check") && p.contains("eight short"));
+        assert!(!wants_detail("good morning"));
     }
 
     #[test]

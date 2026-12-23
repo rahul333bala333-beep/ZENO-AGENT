@@ -375,6 +375,7 @@ const MEMORY_LABELS: Record<string, string> = {
   vocabulary: "Names to recognise",
   voice_name: "Reply voice",
   folder_use: "Folders you open most",
+  about_me: "What you asked me to remember",
 };
 
 function MemoryPanel({ prefs, onChange }: { prefs: Prefs; onChange: (p: Prefs) => void }) {

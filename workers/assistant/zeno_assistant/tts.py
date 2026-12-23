@@ -45,9 +45,21 @@ def find_voice() -> Path | None:
     return next((p for p in sorted(d.glob("ta_IN-*.onnx")) if p.with_suffix(".onnx.json").is_file()), None)
 
 
+def _piper():
+    """The Piper package (renamed piper_tts in 1.9; the old name goes in 2.0)."""
+    try:
+        import piper_tts
+
+        return piper_tts
+    except ImportError:
+        import piper
+
+        return piper
+
+
 def status() -> dict:
     try:
-        import piper  # noqa: F401
+        _piper()
     except Exception:
         return {"tamil_voice": False, "reason": "the voice engine isn't installed"}
     v = find_voice()
@@ -153,9 +165,7 @@ def _load():
     if path is None:
         raise RuntimeError("the Tamil voice isn't downloaded (Settings > Voice)")
     if _voice is None or _voice_path != path:
-        from piper import PiperVoice
-
-        _voice = PiperVoice.load(str(path))
+        _voice = _piper().PiperVoice.load(str(path))
         _voice_path = path
     return _voice
 
@@ -185,9 +195,4 @@ def synthesize(text: str, speed: float = 1.0) -> dict:
 
 def _run(voice, text: str, out: wave.Wave_write, speed: float) -> None:
     length = 1.0 / min(2.0, max(0.6, speed))
-    try:
-        from piper import SynthesisConfig  # piper-tts 1.3+
-    except ImportError:
-        voice.synthesize(text, out, length_scale=length)
-        return
-    voice.synthesize_wav(text, out, syn_config=SynthesisConfig(length_scale=length))
+    voice.synthesize_wav(text, out, syn_config=_piper().SynthesisConfig(length_scale=length))

@@ -61,6 +61,17 @@ pub struct ForegroundLease {
 
 thread_local! {
     static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ASKED_AT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Remember the stop epoch at the moment a request arrived on this thread,
+/// so a Stop pressed while it was still being understood counts too.
+pub fn request_arrived(s: &StopSwitch) {
+    ASKED_AT.with(|a| a.set(Some(s.epoch())));
+}
+
+pub fn epoch_when_asked(s: &StopSwitch) -> u64 {
+    ASKED_AT.with(|a| a.get()).unwrap_or_else(|| s.epoch())
 }
 
 /// Run scheduled work: its steps let the user's requests go first.

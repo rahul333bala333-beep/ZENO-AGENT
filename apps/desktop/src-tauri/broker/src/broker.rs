@@ -187,6 +187,8 @@ pub struct Broker {
     pub(crate) drafts: Mutex<Option<crate::desktop_exec::more::Draft>>,
     /// The last layout step and its window ("use the other window").
     pub(crate) last_layout: Mutex<Option<(crate::actions::Action, Identity)>>,
+    /// Number of the newest conversation turn: an older one stops writing.
+    pub(crate) talk_turn: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub(crate) type StepErr = (StepStatus, ErrorCode, String);
@@ -272,6 +274,7 @@ impl Broker {
             dialogue: Mutex::new(crate::dialogue::DialogueState::default()),
             drafts: Mutex::new(None),
             last_layout: Mutex::new(None),
+            talk_turn: Arc::default(),
         }))
         .map(|b: Arc<Broker>| {
             *b.self_ref.lock() = Arc::downgrade(&b);
@@ -558,7 +561,7 @@ impl Broker {
     }
 
     /// Long-term personal memory (inspectable, exportable, removable).
-    pub const PERSONAL: &'static [&'static str] = &["preferred_name", "project_aliases", "vocabulary", "voice_name", "folder_use"];
+    pub const PERSONAL: &'static [&'static str] = &["preferred_name", "project_aliases", "vocabulary", "voice_name", "folder_use", "about_me"];
 
     pub fn memory_disabled(&self) -> bool {
         self.store.lock().get_pref("memory_enabled").ok().flatten().as_deref() == Some("off")
@@ -801,6 +804,7 @@ impl Broker {
     /// worker thread. Controls (stop/pause) may be sent concurrently.
     pub fn handle(&self, input: &str, source: Source) -> Outcome {
         let t0 = Instant::now();
+        crate::cancel::request_arrived(&self.stop);
         // "Meanwhile open my project": the work already running continues;
         // the rest is the request.
         let cleaned = crate::parser::strip_discourse(input);
