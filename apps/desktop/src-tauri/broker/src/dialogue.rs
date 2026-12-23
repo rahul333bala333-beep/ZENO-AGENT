@@ -481,6 +481,28 @@ pub fn system_prompt(lang: SpokenLang, name: Option<&str>) -> String {
     )
 }
 
+/// Local models that can't hold a Tamil conversation. qwen2.5:3b was tried on
+/// this project's evaluation: broken Tamil, wrong basic facts, and it doesn't
+/// understand Tamil questions either. The Llama 3 and older Qwen makers don't
+/// list Tamil among the supported languages. Unknown models get a chance.
+pub fn knows_tamil(provider: &str, model: &str) -> bool {
+    if provider != "ollama" {
+        return true;
+    }
+    let m = model.to_lowercase();
+    let m = m.rsplit('/').next().unwrap_or(&m);
+    !["qwen2", "qwen:", "llama3", "llama-3", "llama2", "tinyllama", "phi", "mistral", "smollm", "deepseek-r1", "gemma:", "gemma2"].iter().any(|w| m.starts_with(w))
+}
+
+/// Better an honest sentence than confident nonsense.
+pub fn no_tamil_notice(lang: SpokenLang, model: &str) -> String {
+    match lang {
+        SpokenLang::English => format!("The conversation model {model} doesn't know Tamil well enough."),
+        SpokenLang::Tamil => format!("இப்போது உள்ள உரையாடல் model ({model}) தமிழ் சரியாகப் பேசாது, அதனால் தவறாகச் சொல்ல விரும்பவில்லை. ஆங்கிலத்தில் கேளுங்கள், அல்லது Settings › AI provider-ல் தமிழ் தெரிந்த model-ஐ அமையுங்கள். PC வேலைகளைத் தமிழிலேயே சொல்லலாம்."),
+        SpokenLang::Tanglish => format!("Ippo irukkura conversation model ({model}) Tamil sariya pesaadhu, thappa solla virumbala. English-la kelunga, illa Settings › AI provider-la Tamil therinja model setup pannunga. PC velaigala Tamil-laye sollalaam."),
+    }
+}
+
 /// Short messages ZENO itself says when no conversation model is available
 /// (system notices, not answers to the user's question).
 pub fn offline_notice(kind: ConvKind, lang: SpokenLang) -> String {
@@ -572,6 +594,8 @@ mod tests {
         }
         assert_eq!(without_labels(r"C:\work"), r"C:\work", "paths stay");
         assert!(!system_prompt(SpokenLang::English, None).contains('['));
+        assert!(!knows_tamil("ollama", "qwen2.5:3b") && !knows_tamil("ollama", "llama3.2") && !knows_tamil("ollama", "hf.co/x/Qwen2.5-3B-GGUF:Q4"));
+        assert!(knows_tamil("ollama", "gemma3:4b") && knows_tamil("claude", "any") && knows_tamil("ollama", "my-model"));
         for q in ["What can you do?", "Zeno, help", "unnala enna panna mudiyum?", "உங்களால் என்ன செய்ய முடியும்?"] {
             assert!(help_question(q), "{q}");
         }

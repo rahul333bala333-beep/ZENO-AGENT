@@ -265,12 +265,25 @@ impl Broker {
     }
 
     fn focus_field(&self, ctx: &Ctx, ord: u32, name: &str, sess: &mut Session) -> Done {
-        let (r, id, fields) = match self.fields(ctx, sess) {
+        let (r, id, mut fields) = match self.fields(ctx, sess) {
             Ok(x) => x,
             Err(d) => return d,
         };
         let want = name.to_lowercase();
         let clean = |s: &str| s.to_lowercase().trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+        // Browsers describe a page's controls only after the first question.
+        if matches!(id.app.as_str(), "edge" | "chrome") {
+            for _ in 0..3 {
+                if fields.iter().any(|t| t.name.to_lowercase().contains(&want)) || ctx.cancel.is_cancelled() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(600));
+                match self.fields(ctx, sess) {
+                    Ok((_, again, f)) if again == id => fields = f,
+                    _ => break,
+                }
+            }
+        }
         let typed: Vec<&UiTarget> = fields.iter().filter(|t| t.kind == "text field" || t.kind == "combo box").collect();
         let mut hits: Vec<&UiTarget> = typed.iter().filter(|t| clean(&t.name) == want).copied().collect();
         if hits.is_empty() {

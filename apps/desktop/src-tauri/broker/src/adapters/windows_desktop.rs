@@ -744,7 +744,8 @@ impl DesktopAdapter for WinDesktop {
         if ct != UIA_EditControlTypeId && ct != UIA_ComboBoxControlTypeId && ct != UIA_DocumentControlTypeId {
             return Err(AdapterError::Other(format!("the focused control is a {} , not a text field", kind_name(i.control_type).trim())));
         }
-        let current = uia::element_text(&f).unwrap_or_default();
+        let read = |f: &IUIAutomationElement| if ct == UIA_DocumentControlTypeId { uia::element_text(f) } else { uia::field_text(f) };
+        let current = read(&f).unwrap_or_default();
         if !current.trim().is_empty() {
             return Err(AdapterError::NotEmpty);
         }
@@ -753,7 +754,7 @@ impl DesktopAdapter for WinDesktop {
         }
         uia::set_value(&f, text).map_err(AdapterError::Inaccessible)?;
         std::thread::sleep(Duration::from_millis(100));
-        uia::element_text(&f).map_err(AdapterError::Inaccessible)
+        read(&f).map_err(AdapterError::Inaccessible)
     }
 
     fn invoke_named(&self, id: &Identity, name: &str, cancel: &CancelToken) -> Result<Invoked, AdapterError> {
@@ -811,7 +812,15 @@ impl DesktopAdapter for WinDesktop {
         let c = Control { kind: now.kind.clone(), name: now.name.clone() };
         if now.kind == "text field" || now.kind == "combo box" {
             uia::set_focus(&e).map_err(AdapterError::Inaccessible)?;
-            return Ok(Invoked { kind: c.kind, name: c.name, pattern: "focus".into() });
+            // Done only when the keyboard is really there.
+            let t0 = Instant::now();
+            while !unsafe { e.CurrentHasKeyboardFocus() }.map(|b| b.as_bool()).unwrap_or(false) {
+                if t0.elapsed() > Duration::from_millis(800) {
+                    return Err(AdapterError::NotFocused);
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            return Ok(Invoked { kind: c.kind, name: c.name, pattern: "focus, keyboard confirmed there".into() });
         }
         press(&e, &c)
     }

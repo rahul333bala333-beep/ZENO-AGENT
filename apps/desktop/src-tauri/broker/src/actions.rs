@@ -597,7 +597,7 @@ rx!(WEB_SEARCH, r"^(?:search\s+the\s+web\s+for|web\s+search|google|search\s+onli
 rx!(OPEN_PROJECT, r"^(?:open|start|load)\s+(?:the\s+|my\s+)?(?:project\s+)?(?P<name>[\w .-]+?)(?:\s+project)?\s+in\s+(?P<app>vs\s*code|visual\s+studio\s+code|antigravity|the\s+editor|my\s+editor|code)$");
 rx!(OPEN_PROJECT2, r"^open\s+(?:the\s+|my\s+)?project\s+(?P<name>[\w .-]+?)$");
 rx!(OPEN_PROJECT3, r"^(?:open|start|load)\s+(?:up\s+)?(?:the\s+|my\s+)?(?P<name>[\w .-]{0,40}?)\s*(?:project|workspace|code\s*base|repo|repository)(?:\s+folder)?$|^(?:en\s+|my\s+)?(?P<name2>[\w .-]{0,40}?)\s*project-?a?\s+(?:open\s+pannu|thira)$");
-rx!(RUN_SCRIPT, r"^(?:run|start)\s+(?:the\s+)?(?:npm\s+)?(?:script\s+)?(?P<script>[a-z0-9:_-]+)(?:\s+script)?\s+(?:in|for|on)\s+(?:the\s+|my\s+)?(?:project\s+)?(?P<project>[\w .-]+?)(?:\s+project)?$");
+rx!(RUN_SCRIPT, r"^(?:run|start)\s+(?:the\s+)?(?:npm\s+)?(?:script\s+)?(?P<script>[a-z0-9:_-]+)(?:\s+(?:script|server))?\s+(?:in|for|on|of)\s+(?:the\s+|my\s+)?(?:project\s+)?(?P<project>[\w .-]+?)(?:\s+project)?$");
 rx!(STOP_JOB, r"^(?:stop|kill|end|cancel)\s+(?:the\s+)?(?P<which>server|build|job|script|dev\s+server|download\s+alert|diagnostics|measurement)(?:\s+.*)?$");
 rx!(RUN_ROUTINE, r#"^(?:start|run|begin|do|activate)\s+["']?(?P<name>[\w .'-]{2,40}?)["']?(?:\s+routine)?$"#);
 rx!(SET_POWER_PLAN, r"^(?:switch|change|set|put)\s+(?:the\s+|my\s+)?(?:pc\s+|computer\s+|laptop\s+)?(?:power\s+(?:plan|mode)\s+)?(?:to|on)\s+(?:the\s+)?(?P<name>balanced|high\s+performance|power\s+saver|ultimate\s+performance|best\s+performance|battery\s+saver|power\s+saving)(?:\s+(?:mode|plan|power\s+plan))?$|^use\s+(?:the\s+)?(?P<name2>balanced|high\s+performance|power\s+saver|ultimate\s+performance)\s+(?:power\s+)?(?:plan|mode)$");
@@ -1355,7 +1355,8 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         return Some(OpenProject { name, app: None });
     }
     if let Some(c) = RUN_SCRIPT.captures(n) {
-        return Some(RunScript { project: c["project"].trim().to_string(), script: c["script"].to_string() });
+        let script = if &c["script"] == "server" { "dev" } else { &c["script"] };
+        return Some(RunScript { project: c["project"].trim().to_string(), script: script.to_string() });
     }
     if let Some(c) = OPEN_SITE.captures(n) {
         return Some(OpenSite { site: c["site"].to_string() });
@@ -1935,6 +1936,9 @@ mod tests {
         assert_eq!(p("open github.com in zeno's browser"), vec![BrowseAuto { site: "github.com".into() }]);
         assert_eq!(p("summarize this page"), vec![PageSummary]);
         assert_eq!(p("list my tabs"), vec![BrowserTabs]);
+        for q in ["start the dev server in stayzy", "run dev in stayzy", "start the server for stayzy"] {
+            assert_eq!(p(q), vec![RunScript { project: "stayzy".into(), script: "dev".into() }], "{q}");
+        }
         assert_eq!(p("Find Refund Policy on this page"), vec![FindOnPage { text: "Refund Policy".into() }]);
         assert_eq!(p("search for the word tamil in the website"), vec![FindOnPage { text: "tamil".into() }]);
         assert_eq!(p("page-la price thedu"), vec![FindOnPage { text: "price".into() }]);

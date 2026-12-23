@@ -350,6 +350,14 @@ pub fn slot_command(l: &str) -> Option<String> {
         return None;
     }
     let words: Vec<&str> = l.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    // "Get the calculator and a notepad onto my screen so I can …".
+    static ON_SCREEN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:please\s+)?(?:get|bring|pull|put|have)\s+(?:me\s+)?(?:up\s+)?(?P<apps>[\p{L}\p{N} ,]{3,60}?)\s+(?:up\s+)?(?:on|onto|to)\s+(?:my|the)\s+screen(?:\s+(?:so|for|because|to)\b.*)?$").unwrap());
+    if let Some(c) = ON_SCREEN.captures(l) {
+        let apps: Vec<String> = c["apps"].replace(" and ", ",").split(',').map(|a| ["the ", "a ", "an ", "my "].iter().fold(a.trim().to_string(), |x, p| x.strip_prefix(p).map(str::to_string).unwrap_or(x))).filter(|a| !a.is_empty()).collect();
+        if !apps.is_empty() && apps.len() <= 4 && apps.iter().all(|a| crate::adapters::desktop::resolve_app(a).is_some()) {
+            return Some(apps.iter().map(|a| format!("open {a}")).collect::<Vec<_>>().join(" and "));
+        }
+    }
     if words.is_empty() || words.len() > 14 {
         return None;
     }
@@ -368,6 +376,11 @@ pub fn slot_command(l: &str) -> Option<String> {
     let state_loud = l.contains("too loud") || l.contains("jaasthi irukku") || l.contains("jaasthi ah irukku");
     let state_quiet = l.contains("too quiet") || l.contains("too low") || l.contains("can't hear") || l.contains("cannot hear");
     let asks = has(&["what", "what's", "how", "enna", "evvalavu", "level", "current", "tell", "check"]);
+    // Sound back after a mute.
+    let l_short = l.trim_end_matches(" please").trim_end_matches(" again").trim_end_matches(" now");
+    if matches!(l_short, "make it audible" | "make the sound audible" | "bring the sound back" | "bring back the sound" | "sound back on" | "turn the sound back on" | "put the sound back on" | "i want sound" | "sound on" | "sound vara vai" | "saththam vara vai") {
+        return Some("unmute".into());
+    }
     // "… bring it down to twenty": the level they named, not a step.
     let level = words.iter().rposition(|w| matches!(*w, "to" | "at")).and_then(|i| {
         let rest: Vec<&str> = words[i + 1..].iter().copied().filter(|w| *w != "percent").collect();
@@ -540,6 +553,9 @@ mod tests {
         assert_eq!(slot_command("could you make the screen a bit easier on my eyes").as_deref(), Some("lower the brightness"));
         assert_eq!(slot_command("which one should i upgrade if my laptop is slow with many browser tabs"), None);
         assert_eq!(slot_command("my laptop is slow today").as_deref(), Some("why is my pc slow"));
+        assert_eq!(slot_command("make it audible again").as_deref(), Some("unmute"));
+        assert_eq!(slot_command("get the calculator and a notepad onto my screen so i can work out my expenses").as_deref(), Some("open calculator and open notepad"));
+        assert_eq!(slot_command("put this on the screen"), None);
     }
 
     #[test]

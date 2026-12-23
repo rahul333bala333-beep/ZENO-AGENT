@@ -138,6 +138,17 @@ pub fn element_text(e: &IUIAutomationElement) -> Result<String, String> {
     Err("element exposes neither TextPattern nor ValuePattern".into())
 }
 
+/// What a single input field holds. Its value first: in a browser the text
+/// pattern of a field covers the whole page.
+pub fn field_text(e: &IUIAutomationElement) -> Result<String, String> {
+    if let Ok(vp) = unsafe { e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) } {
+        if let Ok(b) = unsafe { vp.CurrentValue() } {
+            return Ok(b.to_string());
+        }
+    }
+    element_text(e)
+}
+
 pub fn set_value(e: &IUIAutomationElement, text: &str) -> Result<(), String> {
     unsafe {
         let vp = e

@@ -192,6 +192,11 @@ impl Broker {
         };
         let name = crate::reasoning::provider_name(&provider);
         let model = self.pref_s("ai_model").unwrap_or_else(|| crate::reasoning::default_model(&provider).to_string());
+        if lang != SpokenLang::English && !dialogue::knows_tamil(&provider, &model) {
+            let text = dialogue::no_tamil_notice(lang, &model);
+            self.remember_exchange(input, &text, false);
+            return self.reply_out(intent, ReplyKind::Info, text, t0);
+        }
         if crate::reasoning::is_cloud(&provider) && self.pref_s("ai_cloud_consent").as_deref() != Some("always") {
             if let Err(o) = self.cloud_consent(input, name, &model, &intent, t0) {
                 return o;
