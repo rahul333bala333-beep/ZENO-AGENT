@@ -1,0 +1,35 @@
+/* Portrait viewport of the supplied 1585 × 992 design: (690, 76), 895 × 916.
+   The rotor covers (318, 600), 184 × 184 inside it. Every position is a share
+   of the portrait, so the core stays centred at any window size. */
+.zeno-ivory {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 895 / 916;
+  pointer-events: none;
+  user-select: none;
+}
+.zeno-ivory__body {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* Wide fade beside the head, a close one along the arm: no visible edge. */
+  -webkit-mask: url("./edge.svg") center / 100% 100% no-repeat;
+  mask: url("./edge.svg") center / 100% 100% no-repeat;
+}
+.zeno-ivory__rotor {
+  position: absolute;
+  display: block;
+  left: calc(100% * 318 / 895);
+  top: calc(100% * 600 / 916);
+  width: calc(100% * 184 / 895);
+  height: calc(100% * 184 / 916);
+  object-fit: fill;
+  -webkit-mask-image: radial-gradient(closest-side, black 94%, transparent 99%);
+  mask-image: radial-gradient(closest-side, black 94%, transparent 99%);
+  opacity: 0;
+}
+.zeno-ivory__rotor[data-playing="true"] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .zeno-ivory__rotor { display: none; }
+}

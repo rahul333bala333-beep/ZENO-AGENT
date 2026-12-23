@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 895 916" width="895" height="916" preserveAspectRatio="none">
+  <defs>
+    <filter id="wide" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="42"/></filter>
+    <filter id="near" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="6"/></filter>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".016" stop-color="#fff"/></linearGradient>
+    <mask id="top"><rect width="895" height="916" fill="url(#t)"/></mask>
+  </defs>
+  <g mask="url(#top)" fill="#fff">
+    <path filter="url(#wide)" d="M215 -160 H1100 V1100 H130 V620 L170 520 Z"/>
+    <path filter="url(#near)" d="M205 455 L118 505 L66 566 L44 650 L46 712 L29 798 L15 861 L13 960 H970 V400 H300 Z"/>
+  </g>
+</svg>

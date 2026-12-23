@@ -32,7 +32,8 @@
   "bundle": {
     "active": true,
     "targets": [
-      "nsis"
+      "nsis",
+      "msi"
     ],
     "resources": {
       "../../../workers/assistant/zeno_assistant/*.py": "assistant/zeno_assistant/",
@@ -40,7 +41,7 @@
       "../../../scripts/provision-assistant.ps1": "scripts/provision-assistant.ps1",
       "../../../examples/plugins/focus-time/plugin.json": "examples/plugins/focus-time/plugin.json"
     },
-    "copyright": "ZENO. Internal test build. Not for distribution.",
+    "copyright": "ZENO 0.4.0. Unsigned test build.",
     "publisher": "ZENO",
     "icon": [
       "icons/32x32.png",

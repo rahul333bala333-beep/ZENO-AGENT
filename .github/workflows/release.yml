@@ -1,0 +1,36 @@
+# Builds the Windows installers from a version tag and attaches them to a
+# GitHub pre-release. The build is unsigned: Windows warns before installing.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows-installers:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Tag matches the app version
+        shell: pwsh
+        run: |
+          $v = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} but the app is $v" }
+      - run: npm run test -w apps/desktop
+      - run: npm run tauri:build -w apps/desktop
+      - name: Collect the installers and their checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item apps/desktop/src-tauri/target/release/bundle/msi/*.msi, apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe out
+          Get-ChildItem out | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content out/SHA256SUMS.txt -Encoding ascii
+          Get-Content out/SHA256SUMS.txt
+      - name: Publish
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "${{ github.ref_name }}" (Get-ChildItem out).FullName --prerelease --title "ZENO ${{ github.ref_name }} (test build)" --notes-file docs/RELEASE_NOTES.md

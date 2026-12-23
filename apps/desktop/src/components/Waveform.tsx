@@ -10,7 +10,7 @@ export function Waveform({ analyser, active }: { analyser: AnalyserNode | null; 
     if (!c) return;
     const g = c.getContext("2d");
     if (!g) return;
-    const gold = getComputedStyle(document.documentElement).getPropertyValue("--gold").trim() || "#ffbd30";
+    const gold = getComputedStyle(c).getPropertyValue("--gold").trim() || "#ffc400";
     const BARS = 72;
     const data = new Uint8Array(analyser ? analyser.fftSize : 256);
     const levels = new Float32Array(BARS);
@@ -20,7 +20,7 @@ export function Waveform({ analyser, active }: { analyser: AnalyserNode | null; 
       const dpr = window.devicePixelRatio || 1;
       const w = c.clientWidth;
       const h = c.clientHeight;
-      if (c.width !== Math.round(w * dpr)) {
+      if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
         c.width = Math.round(w * dpr);
         c.height = Math.round(h * dpr);
       }
@@ -43,16 +43,34 @@ export function Waveform({ analyser, active }: { analyser: AnalyserNode | null; 
         const edge = Math.sin((Math.PI * (i + 0.5)) / BARS);
         const amp = Math.min(1, levels[i] * 3.2) * edge;
         const bh = Math.max(2, amp * h * 0.92);
-        g.globalAlpha = 0.35 + 0.65 * edge;
-        g.fillStyle = gold;
-        g.fillRect(i * gap + gap * 0.3, (h - bh) / 2, Math.max(1.5, gap * 0.4), bh);
+        const bw = Math.max(1.5, gap * 0.46);
+        const x = i * gap + (gap - bw) / 2;
+        const y = (h - bh) / 2;
+        const metal = g.createLinearGradient(0, y, 0, y + bh);
+        metal.addColorStop(0, "#d4a85b");
+        metal.addColorStop(0.3, gold);
+        metal.addColorStop(0.7, gold);
+        metal.addColorStop(1, "#d4a85b");
+        g.globalAlpha = 0.25 + 0.75 * edge;
+        g.fillStyle = metal;
+        g.beginPath();
+        g.roundRect(x, y, bw, bh, bw / 2);
+        g.fill();
       }
       g.globalAlpha = 1;
       if (analyser && active) raf = requestAnimationFrame(draw);
     };
     draw();
-    return () => cancelAnimationFrame(raf);
+    // The still baseline follows the window size too.
+    const size = new ResizeObserver(() => {
+      if (!raf) draw();
+    });
+    size.observe(c);
+    return () => {
+      cancelAnimationFrame(raf);
+      size.disconnect();
+    };
   }, [analyser, active]);
 
-  return <canvas ref={ref} className="h-24 w-full" role="img" aria-label={active ? "Live microphone level" : "Microphone off"} />;
+  return <canvas ref={ref} className="zeno-wave" role="img" aria-label={active ? "Live microphone level" : "Microphone off"} />;
 }

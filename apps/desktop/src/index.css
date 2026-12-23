@@ -85,91 +85,10 @@ textarea {
   outline-offset: 2px;
 }
 
-/* High contrast (Windows forced colors) */
-@media (forced-colors: active) {
-  .robot-art {
-    display: none;
-  }
-}
-
-/* Subtle backdrop: diagonal sheen like the concept, no continuous rendering. */
-.zeno-backdrop {
-  background:
-    linear-gradient(115deg, transparent 0 18%, rgb(255 255 255 / 0.035) 18% 30%, transparent 30% 100%),
-    radial-gradient(1200px 700px at 70% 40%, rgb(255 255 255 / 0.04), transparent 70%),
-    var(--bg);
-}
-.light .zeno-backdrop {
-  background:
-    linear-gradient(115deg, transparent 0 18%, rgb(0 0 0 / 0.03) 18% 30%, transparent 30% 100%),
-    var(--bg);
-}
-
 .brand-raster {
   /* Supplied raster crops sit on near-black; lighten blends them into dark UI. */
   mix-blend-mode: lighten;
 }
-
-/* Robot rig (components/Robot.tsx). Mechanical movement = short moves with
-   holds (steps / sharp easing), never a smooth float. Amplitudes are tiny. */
-.robot-rig {
-  height: 100%;
-  -webkit-mask-image: linear-gradient(to right, transparent, black 22%);
-  mask-image: linear-gradient(to right, transparent, black 22%);
-}
-.robot-head { will-change: transform; }
-.robot-ear-light {
-  --lvl: 0;
-  width: 7.5%;
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  background: radial-gradient(circle, rgb(255 189 48 / 0.55) 0%, rgb(255 189 48 / 0.18) 45%, transparent 70%);
-  mix-blend-mode: screen;
-  opacity: 0.15;
-  transition: opacity 220ms steps(4, end);
-}
-[data-robot-state="idle"] .robot-head { animation: zeno-idle 9s cubic-bezier(.7,0,.3,1) infinite; }
-[data-robot-state="idle"] .robot-ear-light { opacity: 0.12; }
-
-[data-robot-state="listening"] .robot-head { animation: zeno-attend 4.8s cubic-bezier(.8,0,.2,1) infinite; }
-[data-robot-state="listening"] .robot-ear-light { opacity: calc(0.35 + var(--lvl) * 0.65); transition: none; }
-
-[data-robot-state="thinking"] .robot-head { animation: zeno-scan 2.4s steps(6, jump-none) infinite; }
-[data-robot-state="thinking"] .robot-ear-light { animation: zeno-sweep 1.8s ease-in-out infinite; }
-
-[data-robot-state="executing"] .robot-head { animation: zeno-square 3s cubic-bezier(.9,0,.1,1) infinite; }
-[data-robot-state="executing"] .robot-ear-light { opacity: 0.8; }
-
-[data-robot-state="speaking"] .robot-head { transform: rotate(-0.25deg); }
-[data-robot-state="speaking"] .robot-ear-light { opacity: 0.55; }
-
-/* Servo-like moves: travel, then hold. */
-@keyframes zeno-idle {
-  0%, 38% { transform: rotate(0deg) translate(0, 0); }
-  44%, 78% { transform: rotate(0.35deg) translate(0.5px, 0.5px); }
-  84%, 100% { transform: rotate(-0.15deg) translate(0, 0); }
-}
-@keyframes zeno-attend {
-  0%, 12% { transform: rotate(0deg); }
-  18%, 55% { transform: rotate(-0.9deg) translate(-1px, 0.5px); }
-  60%, 88% { transform: rotate(-0.6deg) translate(-0.5px, 0.5px); }
-  94%, 100% { transform: rotate(0deg); }
-}
-@keyframes zeno-scan {
-  0% { transform: rotate(-0.4deg); }
-  50% { transform: rotate(0.4deg); }
-  100% { transform: rotate(-0.4deg); }
-}
-@keyframes zeno-square {
-  0%, 90% { transform: rotate(-0.2deg) translateY(0.5px); }
-  95% { transform: rotate(-0.1deg) translateY(0.5px); }
-  100% { transform: rotate(-0.2deg) translateY(0.5px); }
-}
-@keyframes zeno-sweep {
-  0%, 100% { opacity: 0.25; }
-  50% { opacity: 0.75; }
-}
-.robot-still .robot-head { animation: none !important; transform: none !important; }
 
 @keyframes zeno-dots {
   0%, 20% { opacity: 0.25; }

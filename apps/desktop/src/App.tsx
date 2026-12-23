@@ -36,7 +36,6 @@ export default function App() {
   prefsRef.current = prefs;
   const uiRef = useRef(ui);
   uiRef.current = ui;
-  const [speechWord, setSpeechWord] = useState(0);
 
   const voice = useVoiceLoop({
     mic,
@@ -127,7 +126,6 @@ export default function App() {
                   dispatch({ type: "speaking", speaking: s });
                   voiceRef.current.onSpeaking(s);
                 },
-                onBoundary: () => setSpeechWord((w) => w + 1),
               },
               p.language === "ta" ? "ta" : langOf(toSay),
               p.voice_name || undefined,
@@ -301,7 +299,6 @@ export default function App() {
             label={label}
             analyser={mic.analyser}
             robot={robotState(ui)}
-            speechWord={speechWord}
             handsFree={prefs.hands_free === "on"}
             voicePhase={voice.phase}
             followUpEndsAt={voice.followUpEndsAt}

@@ -10,6 +10,7 @@ const now = "2026-12-23T04:00:00Z";
 let prefs: Record<string, string> = { setup_done: "on" };
 const calls: string[] = [];
 let broken: string | null = null;
+const media: string[] = [];
 
 const ANSWERS: Record<string, () => unknown> = {
   get_status: () => ({
@@ -87,6 +88,14 @@ beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   HTMLCanvasElement.prototype.getContext = (() => null) as never;
   Element.prototype.scrollIntoView = () => {};
+  HTMLMediaElement.prototype.play = function () {
+    media.push(`play ${this.className}`);
+    Object.defineProperty(this, "paused", { value: false, configurable: true });
+    return Promise.resolve();
+  };
+  HTMLMediaElement.prototype.pause = function () {
+    media.push(`pause ${this.className}`);
+  };
 });
 
 beforeEach(() => {
@@ -141,6 +150,25 @@ describe("every page renders with real-shaped data", () => {
     expect(text()).not.toContain("couldn't be shown");
     expect(calls).not.toContain("set_grant");
     expect(calls).not.toContain("set_everyday_controls");
+  });
+
+  it("the chest core turns on the Assistant page in every state, muted and looping", async () => {
+    await open();
+    const core = () => host.querySelector<HTMLVideoElement>(".zeno-ivory__rotor");
+    expect(core()).toMatchObject({ muted: true, loop: true });
+    expect(core()!.dataset.playing).toBe("true");
+    expect(host.querySelector("h1")!.textContent).toBe("Ready");
+    await press("System");
+    expect(core()).toBeNull();
+    await press("Assistant");
+    expect(core()!.dataset.playing).toBe("true");
+  });
+
+  it("reduced motion shows the still robot", async () => {
+    prefs = { setup_done: "on", reduced_motion: "on" };
+    await open();
+    expect(host.querySelector<HTMLElement>(".zeno-ivory__rotor")!.dataset.playing).toBeUndefined();
+    expect(media.at(-1)).toContain("pause");
   });
 
   it("a page that fails leaves the rest of the window usable", async () => {

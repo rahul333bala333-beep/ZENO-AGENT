@@ -1,0 +1,176 @@
+/* The Assistant page and header, drawn to the ZENO Ivory reference
+   (1585 × 992). --u is one reference pixel: it follows the smaller side of the
+   scene, so proportions hold from 960 × 620 to 4K at any display scaling.
+   Text and targets never go below a readable, clickable size. */
+.ivory,
+.dark .ivory-in-dark {
+  --bg: #08080a;
+  --bg-2: #111113;
+  --surface: #111113;
+  --surface-2: #1b1b1e;
+  --line: rgb(255 255 255 / 0.18);
+  --line-strong: rgb(255 255 255 / 0.34);
+  --text: #ffffff;
+  --muted: #b4b4b8;
+  --gold: #ffc400;
+  --gold-ink: #ffc400;
+  --metal: #d4a85b;
+  --on-gold: #0b0b0c;
+  --focus: #ffd95c;
+  color: var(--text);
+  color-scheme: dark;
+}
+
+/* ---- header */
+.zeno-header {
+  --u: min(calc(100vw / 1585), calc(100vh / 992));
+  display: flex;
+  align-items: center;
+  position: relative;
+  z-index: 20;
+  flex-shrink: 0;
+  height: max(52px, calc(72 * var(--u)));
+  padding-left: calc(42 * var(--u));
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.zeno-header__logo { display: flex; align-items: center; }
+/* In light mode the other tabs keep a light header; the white mark needs ink. */
+.light .ivory-in-dark .zeno-header__logo { border-radius: 6px; background: #0b0b0c; padding: 3px 10px 3px 6px; }
+.zeno-header__emblem { height: max(28px, calc(47.5 * var(--u))); width: auto; }
+.zeno-header__wordmark { height: max(14px, calc(23 * var(--u))); width: auto; margin-left: calc(19 * var(--u)); margin-top: calc(3 * var(--u)); }
+.zeno-header__rule { width: 1px; height: max(20px, calc(30 * var(--u))); background: var(--line-strong); }
+.zeno-header__tabs { display: flex; align-self: stretch; gap: calc(68 * var(--u)); margin-left: calc(44 * var(--u)); }
+.zeno-header__tab {
+  position: relative;
+  white-space: nowrap;
+  font-size: max(14px, calc(23.5 * var(--u)));
+  color: color-mix(in srgb, var(--text) 86%, transparent);
+  transition: color 120ms;
+}
+.zeno-header__tab:hover { color: var(--text); }
+.zeno-header__tab[aria-selected="true"] { color: var(--text); font-weight: 600; }
+.zeno-header__tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto -2px max(3px, calc(5 * var(--u)));
+  height: max(2px, calc(4 * var(--u)));
+  background: var(--gold);
+}
+.zeno-header__icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: max(36px, calc(48 * var(--u)));
+  width: max(36px, calc(54 * var(--u)));
+  border-radius: 8px;
+  color: var(--text);
+}
+.zeno-header__icon:hover { background: var(--surface-2); }
+.zeno-header__icon svg { width: max(18px, calc(30 * var(--u))); height: max(18px, calc(30 * var(--u))); stroke-width: 1.6; }
+.zeno-header__window { width: max(40px, calc(64 * var(--u))); align-self: stretch; height: auto; border-radius: 0; }
+.zeno-header__window svg { width: max(15px, calc(23 * var(--u))); height: max(15px, calc(23 * var(--u))); stroke-width: 1.7; }
+.zeno-header__close:hover { background: var(--bad); color: #fff; }
+
+/* ---- scene */
+.zeno-scene {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  container-type: size;
+  background: var(--bg);
+}
+.zeno-stage {
+  --u: min(calc(100cqw / 1585), calc(100cqh / 920));
+  /* The portrait's width: the reference share, or what the height allows. */
+  --robot: min(56.47cqw, 97.7cqh);
+  position: absolute;
+  inset: 0;
+}
+/* The studio light behind the robot, continued into the page. */
+.zeno-stage::before {
+  content: "";
+  position: absolute;
+  right: calc(var(--robot) * -0.1);
+  bottom: calc(var(--robot) * -0.1);
+  width: calc(var(--robot) * 1.45);
+  height: calc(var(--robot) * 1.15);
+  background: radial-gradient(closest-side, rgb(212 168 91 / 0.13), rgb(212 168 91 / 0.045) 62%, transparent);
+  pointer-events: none;
+}
+.zeno-portrait { position: absolute; right: 0; bottom: 0; width: var(--robot); pointer-events: none; }
+
+.zeno-panel {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  top: 0;
+  bottom: calc(108 * var(--u));
+  width: calc(772 * var(--u));
+  overflow: hidden auto;
+}
+.zeno-column {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  padding: calc(100 * var(--u)) calc(30 * var(--u)) calc(16 * var(--u)) calc(75 * var(--u));
+}
+.zeno-inset { padding-left: calc(21 * var(--u)); }
+.zeno-device { display: flex; align-items: center; gap: calc(16 * var(--u)); height: calc(36 * var(--u)); font-size: max(14px, calc(24 * var(--u))); }
+.zeno-device svg { width: max(18px, calc(34 * var(--u))); height: max(18px, calc(34 * var(--u))); stroke-width: 1.4; }
+.zeno-status { margin-top: calc(18 * var(--u)); font-size: calc(75 * var(--u)); line-height: 1.12; font-weight: 700; letter-spacing: -0.012em; white-space: nowrap; }
+.zeno-status .status-dot { display: inline-block; width: 0.22em; height: 0.22em; margin-left: 0.13em; border-radius: 50%; background: var(--gold); }
+.zeno-wave { display: block; width: 100%; height: calc(100 * var(--u)); margin-top: calc(24 * var(--u)); }
+.zeno-hint { display: flex; align-items: center; gap: 16px; height: calc(30 * var(--u)); font-size: max(12px, calc(17 * var(--u))); color: var(--muted); }
+
+.zeno-command { position: sticky; top: calc(14 * var(--u)); z-index: 20; }
+.zeno-command__bar {
+  display: flex;
+  align-items: center;
+  height: max(50px, calc(80 * var(--u)));
+  padding: 0 calc(14 * var(--u)) 0 calc(16 * var(--u));
+  border: 1px solid rgb(255 255 255 / 0.72);
+  border-radius: calc(26 * var(--u));
+  background: linear-gradient(90deg, #1b1b1c, #131315);
+}
+.zeno-command__bar:focus-within { border-color: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.35); }
+.zeno-command__plus { display: grid; place-items: center; flex-shrink: 0; width: max(36px, calc(58 * var(--u))); height: max(36px, calc(58 * var(--u))); border-radius: 50%; }
+.zeno-command__plus:hover { background: rgb(255 255 255 / 0.08); }
+.zeno-command__plus svg { width: max(20px, calc(36 * var(--u))); height: max(20px, calc(36 * var(--u))); stroke-width: 1.5; }
+.zeno-command__rule { flex-shrink: 0; width: 1px; height: calc(36 * var(--u)); margin: 0 calc(26 * var(--u)) 0 calc(9 * var(--u)); background: rgb(255 255 255 / 0.34); }
+.zeno-command__input { min-width: 0; flex: 1; height: 100%; background: transparent; color: var(--text); font-size: max(15px, calc(24 * var(--u))); outline: none; }
+.zeno-command__input::placeholder { color: var(--muted); opacity: 1; }
+.zeno-command__mic { display: grid; place-items: center; flex-shrink: 0; width: max(38px, calc(60 * var(--u))); height: max(38px, calc(60 * var(--u))); border-radius: 50%; background: var(--gold); color: var(--on-gold); transition: filter 120ms; }
+.zeno-command__mic:hover { filter: brightness(1.07); }
+.zeno-command__mic svg { width: max(20px, calc(37 * var(--u))); height: max(20px, calc(37 * var(--u))); }
+.zeno-command__mic svg rect { fill: currentColor; }
+.zeno-command__mic[aria-pressed="true"] { box-shadow: 0 0 0 max(3px, calc(5 * var(--u))) rgb(255 196 0 / 0.28); }
+.zeno-command__mic[data-off] { border: 1px solid var(--line-strong); background: transparent; color: var(--muted); }
+
+.zeno-controls { display: flex; align-items: center; min-height: calc(44 * var(--u)); margin-top: calc(31 * var(--u)); padding-left: calc(17 * var(--u)); font-size: max(14px, calc(23 * var(--u))); }
+.zeno-controls__stop { display: inline-flex; min-height: 34px; align-items: center; gap: calc(20 * var(--u)); white-space: nowrap; }
+.zeno-controls__stop::before { content: ""; width: max(12px, calc(21 * var(--u))); height: max(12px, calc(21 * var(--u))); border-radius: 2px; background: var(--gold); }
+.zeno-controls__esc { border: 1px solid rgb(255 255 255 / 0.55); border-radius: calc(7 * var(--u)); padding: calc(3 * var(--u)) calc(11 * var(--u)); font: inherit; font-size: 0.86em; line-height: 1.35; }
+.zeno-controls__right { display: flex; align-items: center; gap: calc(10 * var(--u)); margin-left: calc(128 * var(--u)); }
+.zeno-controls__icon { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: max(36px, calc(56 * var(--u))); height: max(36px, calc(48 * var(--u))); padding: 0 calc(8 * var(--u)); border-radius: 999px; font-size: max(13px, calc(18 * var(--u))); white-space: nowrap; }
+.zeno-controls__icon:hover { background: rgb(255 255 255 / 0.08); }
+.zeno-controls__icon:disabled { opacity: 0.4; }
+.zeno-controls__icon svg { width: max(20px, calc(36 * var(--u))); height: max(20px, calc(36 * var(--u))); stroke-width: 1.5; }
+.zeno-controls__icon.is-on { color: var(--gold); }
+.zeno-controls__icon.is-minor svg { width: max(18px, calc(26 * var(--u))); height: max(18px, calc(26 * var(--u))); }
+
+/* What ZENO is doing and saying, under the controls when there is something. */
+.zeno-talk { display: flex; flex-direction: column; gap: calc(16 * var(--u)); margin-top: calc(26 * var(--u)); font-size: max(14px, calc(18 * var(--u))); line-height: 1.5; }
+.zeno-talk:empty { display: none; }
+
+.zeno-profile { position: absolute; z-index: 10; left: calc(46 * var(--u)); bottom: calc(49 * var(--u)); display: flex; align-items: center; gap: calc(22 * var(--u)); border-radius: 999px; padding-right: 14px; font-size: max(14px, calc(24 * var(--u))); }
+.zeno-profile:hover { background: rgb(255 255 255 / 0.06); }
+.zeno-profile__avatar { display: grid; place-items: center; width: max(32px, calc(47 * var(--u))); height: max(32px, calc(47 * var(--u))); border-radius: 50%; background: #4a4849; font-weight: 600; }
+.zeno-profile svg { width: max(15px, calc(24 * var(--u))); height: max(15px, calc(24 * var(--u))); margin-left: calc(-6 * var(--u)); }
+
+/* Windows high contrast: the decorative artwork steps aside. */
+@media (forced-colors: active) {
+  .zeno-portrait, .zeno-stage::before { display: none; }
+}
