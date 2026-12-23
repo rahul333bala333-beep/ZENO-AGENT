@@ -189,6 +189,8 @@ pub enum Action {
     PageSummary,
     /// "Read the web page" (automation browser).
     PageRead,
+    /// "Find refund on this page": the browser in use, automation or your own.
+    FindOnPage { text: String },
     /// "List my tabs".
     BrowserTabs,
     /// "Switch to tab 2".
@@ -450,6 +452,7 @@ impl Action {
             ExplainScreen { error } => if *error { "Explain the error on screen".into() } else { "Explain the window in front".into() },
             PageSummary => "Summarize the page".into(),
             PageRead => "Read the page".into(),
+            FindOnPage { text } => format!("Find \"{text}\" on the page"),
             BrowserTabs => "List the browser tabs".into(),
             SwitchTab { n } => format!("Switch to tab {n}"),
             CloseTab { n } => format!("Close tab {n}"),
@@ -640,6 +643,7 @@ rx!(BROWSE_AUTO, r"^(?:open|go\s+to|visit|browse(?:\s+to)?|load)\s+(?P<site>(?:h
 rx!(SWITCH_TAB, r"^(?:switch\s+to|go\s+to|show(?:\s+me)?|open)\s+(?:the\s+)?(?:tab\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|fifth|sixth|last)\s+tab)$");
 rx!(CLOSE_TAB, r"^close\s+(?:the\s+)?(?:tab\s+(?:number\s+)?(?P<n>[\w-]+)|(?P<ord>first|second|third|fourth|fifth|sixth|last)\s+tab)$");
 rx!(FILL_FIELD, r"(?is)^fill\s+(?:in\s+|out\s+)?(?:the\s+)?(?P<field>[\p{L}\p{N} .'-]{2,40}?)(?:\s+(?:field|box|input|bar))?\s+with\s+(?P<value>.+)$|^(?:enter|put)\s+(?P<value2>.+?)\s+in(?:to)?\s+the\s+(?P<field2>[\p{L}\p{N} .'-]{2,40}?)\s+(?:field|box|input|bar)$");
+rx!(FIND_ON_PAGE, r#"(?is)^(?:find|search(?:\s+for)?|look\s+for|show(?:\s+me)?|where\s+is)\s+(?:the\s+(?:word|words|text|phrase)\s+)?["'“]?(?P<t>.+?)["'”]?\s+(?:on|in)\s+(?:this|the)\s+(?:web\s*)?(?:page|site|website|webpage)$|^(?:indha\s+)?(?:web\s*)?page-?la\s+(?P<t2>.+?)\s+(?:thedu|thedunga|find\s+pannu|search\s+pannu)$|^(?:இந்த\s+)?(?:page-ல்|பக்கத்தில்|பேஜ்ல)\s+(?P<t3>.+?)\s+(?:தேடு|தேடுங்க)$"#);
 rx!(PAGE_DOWNLOAD, r"^download\s+(?:the\s+)?(?P<name>[\p{L}\p{N} .'()-]{2,80}?)(?:\s+(?:link|file|pdf|button))?(?:\s+(?:from\s+this\s+page|on\s+this\s+page))?$");
 rx!(GIT_STATUS, r"^(?:git\s+status|show\s+(?:the\s+)?git\s+status|what(?:'s|\s+has|\s+have\s+i)?\s+changed)(?:\s+(?:of|for|in|on)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?)(?:\s+project)?)?$");
 rx!(PROJECT_INFO, r"^(?:what(?:'s|\s+is)\s+in|describe|analy[sz]e|tell\s+me\s+about)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]*?)\s*(?:project|code\s*base|repo|repository)(?:\s+structure)?$");
@@ -715,6 +719,12 @@ fn parse_edit(n: &str, raw: &str) -> Option<Action> {
     let lit = |s: &str| Some(crate::parser::clean_literal(s)).filter(|t| !t.trim().is_empty() && t.chars().count() <= 2000);
     if matches!(n, "select all the text" | "select everything" | "select all text" | "select the whole text" | "ellathayum select pannu") {
         return Some(SelectText { span: Span::All });
+    }
+    if let Some(c) = FIND_ON_PAGE.captures(r_cmd) {
+        let t = c.name("t").or(c.name("t2")).or(c.name("t3"))?.as_str().trim();
+        if t.chars().count() <= 100 {
+            return Some(FindOnPage { text: t.into() });
+        }
     }
     if matches!(n, "select all" | "select all of it" | "ellam select pannu") {
         return Some(Keys { chord: "Ctrl+A".into() });
@@ -1902,6 +1912,10 @@ mod tests {
         assert_eq!(p("open github.com in zeno's browser"), vec![BrowseAuto { site: "github.com".into() }]);
         assert_eq!(p("summarize this page"), vec![PageSummary]);
         assert_eq!(p("list my tabs"), vec![BrowserTabs]);
+        assert_eq!(p("Find Refund Policy on this page"), vec![FindOnPage { text: "Refund Policy".into() }]);
+        assert_eq!(p("search for the word tamil in the website"), vec![FindOnPage { text: "tamil".into() }]);
+        assert_eq!(p("page-la price thedu"), vec![FindOnPage { text: "price".into() }]);
+        assert!(!matches!(p("find invoice files in documents").as_slice(), [FindOnPage { .. }]));
         assert_eq!(p("switch to tab 2"), vec![SwitchTab { n: 2 }]);
         assert_eq!(p("go to the third tab"), vec![SwitchTab { n: 3 }]);
         assert_eq!(p("close tab two"), vec![CloseTab { n: 2 }]);

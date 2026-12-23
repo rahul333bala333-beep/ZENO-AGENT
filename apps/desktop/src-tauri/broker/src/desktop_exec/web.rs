@@ -6,6 +6,23 @@
 
 use super::*;
 
+/// "1/3" or "1 of 3" → (1, 3); a label without numbers ("No results") → None.
+fn find_label(s: &str) -> Option<(u32, u32)> {
+    let n: Vec<u32> = s.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
+    Some((*n.first()?, *n.get(1)?))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn find_bar_labels() {
+        assert_eq!(super::find_label("1/3"), Some((1, 3)));
+        assert_eq!(super::find_label("2 of 14 matches"), Some((2, 14)));
+        assert_eq!(super::find_label("0/0"), Some((0, 0)));
+        assert_eq!(super::find_label("No results"), None);
+    }
+}
+
 impl Broker {
     pub fn set_browser(&self, f: Option<crate::browser::BrowserFn>) {
         *self.browser_fn.lock() = f;
@@ -42,6 +59,54 @@ impl Broker {
         host_of(&url).map(|(h, _)| h)
     }
 
+    /// Search inside the page in use: ZENO's own browser when it was opened
+    /// last, else the Edge/Chrome window in front through its find bar.
+    pub(super) fn find_on_page(&self, ctx: &Ctx, ord: u32, text: &str, sess: &mut Session) -> Done {
+        if self.auto_browser_last.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Some(host) = self.current_host() {
+                let mut say = String::new();
+                let res = self.step(ctx, ord, "browser.read", None, json!({"site": host}), false, |_| {
+                    let v = self.bcall(json!({"op": "find", "text": text})).map_err(|d| (StepStatus::Refused, ErrorCode::AdapterError, d.say))?;
+                    let n = v["count"].as_u64().unwrap_or(0);
+                    say = match (n, v["near"].as_str()) {
+                        (0, _) => format!("\"{text}\" isn't on this page."),
+                        (n, near) => format!("\"{text}\" is on this page {}{}.", if n == 1 { "once".to_string() } else { format!("{n} times") }, near.map(|s| format!("; first: \"…{s}…\"")).unwrap_or_default()),
+                    };
+                    Ok((StepStatus::Verified, format!("{n} match(es) in the page's visible text"), None))
+                });
+                return Done::from(&res, say, "");
+            }
+        }
+        let tgt = if sess.last.is_some() { Target::It } else { Target::This };
+        let (r, id) = match self.resolve_target(&tgt, sess, ctx.task_id) {
+            Ok(x) => x,
+            Err(d) => return d,
+        };
+        if !matches!(id.app.as_str(), "edge" | "chrome") {
+            return Done::clarify("Which page? Open it in Edge or Chrome first, or say \"open <site> in ZENO's browser\".");
+        }
+        let mut count = None;
+        let d = self.desktop.clone();
+        let res = self.step(ctx, ord, "input.type", Some(r.clone()), json!({"text": text}), true, |id| {
+            let id = id.ok_or((StepStatus::Refused, ErrorCode::TargetStale, "missing target".into()))?;
+            let (back, n) = d.find_in_page(&id, text, ctx.cancel).map_err(Self::adapter_err)?;
+            let same = back == text;
+            count = n.clone();
+            Ok((if same { StepStatus::Verified } else { StepStatus::Unverified }, format!("find bar holds {back:?}; it shows {n:?}"), None))
+        });
+        if res.status == StepStatus::Verified {
+            self.note_window(sess, &r, &id);
+        }
+        let say = match count.as_deref() {
+            Some(n) => match find_label(n) {
+                Some((_, 0)) | None => format!("\"{text}\" isn't on this page."),
+                Some((at, of)) => format!("\"{text}\" is on this page {}; showing match {at}.", if of == 1 { "once".to_string() } else { format!("{of} times") }),
+            },
+            None => format!("I put \"{text}\" in {}'s find bar; it didn't tell me how many matches there are.", app_name(&id.app)),
+        };
+        Done::from(&res, say, "I couldn't confirm the search in the find bar. Press Ctrl+F and look there.")
+    }
+
     pub(super) fn exec_web(&self, ctx: &Ctx, ord: u32, a: &Action) -> Done {
         use Action::*;
         match a {
@@ -53,6 +118,7 @@ impl Broker {
                     let title = v["title"].as_str().unwrap_or("").to_string();
                     let at = v["url"].as_str().unwrap_or("").to_string();
                     out = Some(title.clone());
+                    self.auto_browser_last.store(true, std::sync::atomic::Ordering::SeqCst);
                     let ok = host_of(&at).map(|(h, _)| h == host || h.ends_with(&format!(".{host}"))).unwrap_or(false);
                     Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, format!("page \"{title}\" at {at}"), None))
                 });

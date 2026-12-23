@@ -670,6 +670,56 @@ impl DesktopAdapter for WinDesktop {
         Ok(())
     }
 
+    fn find_in_page(&self, id: &Identity, text: &str, cancel: &CancelToken) -> Result<(String, Option<String>), AdapterError> {
+        let find = Chord { label: "Ctrl+F".into(), ctrl: true, alt: false, shift: false, vk: b'F' as u16 };
+        self.send_chord(id, &find, cancel)?;
+        let u = Uia::new().map_err(AdapterError::Inaccessible)?;
+        // The find bar's own edit field, not a field of the page: it sits
+        // outside every web document.
+        let walker = unsafe { u.a.ControlViewWalker() }.map_err(|e| AdapterError::Inaccessible(e.to_string()))?;
+        let in_page = |e: &IUIAutomationElement| {
+            let mut cur = Some(e.clone());
+            for _ in 0..40 {
+                let Some(c) = cur else { return false };
+                if uia::info(&c).control_type == UIA_DocumentControlTypeId.0 {
+                    return true;
+                }
+                cur = unsafe { walker.GetParentElement(&c) }.ok();
+            }
+            true
+        };
+        let t0 = Instant::now();
+        let bar = loop {
+            if cancel.is_cancelled() {
+                return Err(AdapterError::Cancelled);
+            }
+            if let Some(f) = u.focused() {
+                let own = unsafe { f.CurrentProcessId().unwrap_or(0) } as u32 == id.pid;
+                if own && uia::info(&f).control_type == UIA_EditControlTypeId.0 && !in_page(&f) {
+                    break f;
+                }
+            }
+            if t0.elapsed() > Duration::from_secs(3) {
+                return Err(AdapterError::Other("the browser's find bar didn't open".into()));
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        };
+        // Ctrl+F selects an earlier search, so typing replaces it.
+        // Edge shows the bar as its own small window of the same process.
+        let top = uia::foreground();
+        if uia::window_pid(top) != id.pid {
+            return Err(AdapterError::NotFocused);
+        }
+        super::windows_notepad::send_unicode(text, top, cancel)?;
+        std::thread::sleep(Duration::from_millis(700));
+        let back = uia::element_text(&bar).unwrap_or_default();
+        // The bar's result label: "1/3", "1 of 3" or "No results".
+        let count = unsafe { walker.GetParentElement(&bar) }.ok().and_then(|p| u.descendants(&p).ok()).and_then(|v| {
+            v.iter().map(uia::info).filter(|i| i.control_type == UIA_StatusBarControlTypeId.0 || i.control_type == UIA_TextControlTypeId.0).map(|i| i.name).find(|n| !n.trim().is_empty())
+        });
+        Ok((back, count))
+    }
+
     fn type_in_focused_field(&self, id: &Identity, text: &str, cancel: &CancelToken) -> Result<String, AdapterError> {
         let u = Uia::new().map_err(AdapterError::Inaccessible)?;
         if !alive(id) {

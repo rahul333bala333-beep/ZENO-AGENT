@@ -131,6 +131,22 @@ class Browser:
         links = page.eval_on_selector_all("a[href]", "els => els.length")
         return {"ok": True, **self._info(page), "text": text, "links": links}
 
+    def find(self, text: str) -> dict[str, Any]:
+        page = self._page()
+        body = " ".join(page.inner_text("body", timeout=10_000).split())
+        needle = " ".join(text.split())
+        low, n = body.lower(), needle.lower()
+        if not n:
+            return {"ok": False, "error": "say what to look for"}
+        count = low.count(n)
+        near = None
+        if count:
+            i = low.index(n)
+            near = body[max(0, i - 50) : i + len(n) + 50].strip()
+            # Scrolls to and marks the first match, like the browser's own search.
+            page.evaluate("t => { getSelection().removeAllRanges(); window.find(t); }", needle)
+        return {"ok": True, "count": count, "near": near}
+
     def tabs(self) -> dict[str, Any]:
         return {"ok": True, "tabs": [{"index": i + 1, **self._info(p)} for i, p in enumerate(self._pages())]}
 
@@ -242,6 +258,8 @@ def handle(b: Browser, req: dict[str, Any]) -> dict[str, Any]:
             return b.open(str(req["url"]), bool(req.get("new_tab")))
         if op == "read":
             return b.read()
+        if op == "find":
+            return b.find(str(req["text"])[:200])
         if op == "tabs":
             return b.tabs()
         if op == "switch":

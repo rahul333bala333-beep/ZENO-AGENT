@@ -152,6 +152,8 @@ pub struct Broker {
     pub(crate) last_render: Mutex<Option<(crate::desktop_exec::Render, String)>>,
     /// ZENO's automation browser worker, if available on this PC.
     pub(crate) browser_fn: Mutex<Option<crate::browser::BrowserFn>>,
+    /// The last page was opened in ZENO's own browser ("find … on this page").
+    pub(crate) auto_browser_last: std::sync::atomic::AtomicBool,
     /// Secret lookup (Windows Credential Manager) for connector passwords and feeds.
     pub(crate) secrets: Mutex<Option<crate::llm::KeyFn>>,
     pub(crate) calendar_cache: Mutex<Option<(Instant, String)>>,
@@ -250,6 +252,7 @@ impl Broker {
             reply_lang: Mutex::new(crate::concepts::SpokenLang::English),
             last_render: Mutex::new(None),
             browser_fn: Mutex::new(None),
+            auto_browser_last: Default::default(),
             secrets: Mutex::new(None),
             calendar_cache: Mutex::new(None),
             mail_cache: Mutex::new(Vec::new()),
@@ -1265,7 +1268,7 @@ impl Broker {
             AdapterError::NotFocused => (
                 StepStatus::HandedBack,
                 ErrorCode::HandbackRequired,
-                "the new note did not keep keyboard focus; click it and ask again".into(),
+                "that window lost the keyboard before I could type; click into it and ask again".into(),
             ),
             AdapterError::Inaccessible(m) => (StepStatus::HandedBack, ErrorCode::EditorInaccessible, format!("editor not accessible: {m}")),
             AdapterError::Stale => (StepStatus::Refused, ErrorCode::TargetStale, e.to_string()),

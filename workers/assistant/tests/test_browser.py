@@ -71,6 +71,9 @@ def test_real_edge_session_reads_fills_clicks_tabs_downloads_and_blocks():
         assert r["ok"] and r["title"] == "Shop", r
         r = handle(b, {"op": "read"})
         assert "Refunds take five days" in r["text"] and r["links"] == 3
+        r = handle(b, {"op": "find", "text": "refunds  TAKE"})
+        assert r["ok"] and r["count"] == 1 and "five days" in r["near"], r
+        assert handle(b, {"op": "find", "text": "unicorn"})["count"] == 0
         r = handle(b, {"op": "fill", "field": "Search", "value": "red shoes"})
         assert r["ok"] and r["value"] == "red shoes", r
         r = handle(b, {"op": "fill", "field": "Password", "value": "x"})

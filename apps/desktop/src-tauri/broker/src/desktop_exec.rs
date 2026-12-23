@@ -170,7 +170,7 @@ fn needs_lease(a: &Action) -> bool {
         OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
             | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. } | OpenBeside { .. }
             | Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. } | SelectText { .. } | EditText { .. } | DragDrop { .. }
-            | SwitchWindow { .. } | OtherWindow | PointAt { .. } | FocusField { .. } | Paste | OpenPreview { .. } | FrequentFolders { open: true } | FillField { .. }
+            | SwitchWindow { .. } | OtherWindow | FindOnPage { .. } | PointAt { .. } | FocusField { .. } | Paste | OpenPreview { .. } | FrequentFolders { open: true } | FillField { .. }
     )
 }
 
@@ -908,7 +908,7 @@ impl Broker {
         let cancel = ctx.cancel;
         // Anything that moves, scrolls, switches or types changes what is on
         // screen: shown numbers and the grid expire first (T09).
-        if matches!(a, OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Scroll { .. } | Keys { .. } | TypeText { .. } | Click { .. } | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | SelectText { .. } | EditText { .. } | DragDrop { .. }) {
+        if matches!(a, OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Scroll { .. } | Keys { .. } | TypeText { .. } | FindOnPage { .. } | Click { .. } | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | SelectText { .. } | EditText { .. } | DragDrop { .. }) {
             self.clear_marks();
         }
         match a {
@@ -1353,6 +1353,7 @@ impl Broker {
             NetworkTest | NetworkActivity | DiskActivity | StartupApps | TempFiles { .. } | BackgroundApps | GitStatus { .. } | ProjectInfo { .. } | CheckErrors { .. } | ExplainBuild
             | ReplaceText { .. } | ContextMenu | ExplainScreen { .. } => self.exec_diag(ctx, ord, a, sess),
             CalendarDay { .. } | CalendarWeek { .. } | CalendarNext | PrepareEvent { .. } | EmailCheck { .. } | EmailImportant | EmailFrom { .. } | EmailReply { .. } => self.exec_connect(ctx, ord, a),
+            FindOnPage { text } => self.find_on_page(ctx, ord, text, sess),
             BrowseAuto { .. } | PageSummary | PageRead | BrowserTabs | SwitchTab { .. } | CloseTab { .. } | FillField { .. } | PageDownload { .. } => self.exec_web(ctx, ord, a),
             RefineFiles { keyword } => {
                 let kw = keyword.to_lowercase();
@@ -1398,6 +1399,7 @@ impl Broker {
                 if self.preferences().iter().any(|(k, v)| k == "browser" && v == "automation") && self.browser_fn.lock().is_some() {
                     return self.exec_web(ctx, ord, &Action::BrowseAuto { site: host });
                 }
+                self.auto_browser_last.store(false, std::sync::atomic::Ordering::SeqCst);
                 self.open_web(ctx, ord, &host, &url, sess, None)
             }
             WebSearch { query } => {
@@ -1407,6 +1409,7 @@ impl Broker {
                     "google.com" => format!("https://www.google.com/search?q={}", url_encode(query)),
                     _ => format!("https://duckduckgo.com/?q={}", url_encode(query)),
                 };
+                self.auto_browser_last.store(false, std::sync::atomic::Ordering::SeqCst);
                 self.open_web(ctx, ord, &engine, &url, sess, Some(query))
             }
             OpenProject { name, app } => self.open_project(ctx, ord, name, app.as_deref(), sess),
@@ -2293,7 +2296,7 @@ fn tool_of(a: &Action) -> &'static str {
         PrepareEvent { .. } => "calendar.prepare",
         EmailCheck { .. } | EmailImportant | EmailFrom { .. } => "email.read",
         EmailReply { .. } => "message.send",
-        PageSummary | PageRead => "browser.read",
+        PageSummary | PageRead | FindOnPage { .. } => "browser.read",
         BrowserTabs => "browser.tabs",
         SwitchTab { .. } => "browser.switch_tab",
         CloseTab { .. } => "browser.close_tab",

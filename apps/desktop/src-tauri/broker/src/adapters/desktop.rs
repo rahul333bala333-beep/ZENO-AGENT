@@ -489,6 +489,11 @@ pub trait DesktopAdapter: Send + Sync {
     fn snap(&self, id: &Identity, left: bool) -> Result<(Rect, Rect), AdapterError>;
     /// Send an allow-listed shortcut, only while `id` is the foreground window.
     fn send_chord(&self, id: &Identity, chord: &Chord, cancel: &CancelToken) -> Result<(), AdapterError>;
+    /// Search with the browser's own find bar. Returns what the bar holds and
+    /// its result label ("2/14", "No results"), when it shows one.
+    fn find_in_page(&self, _: &Identity, _: &str, _: &CancelToken) -> Result<(String, Option<String>), AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
     /// Type into the focused, empty, non-password text field of `id` and
     /// return what the field holds afterwards.
     fn type_in_focused_field(&self, id: &Identity, text: &str, cancel: &CancelToken) -> Result<String, AdapterError>;
