@@ -118,13 +118,20 @@ fn check_room(ep: &str, model: &str) -> Result<(), String> {
     let a = ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(800)).timeout_read(Duration::from_secs(3)).build();
     let get = |path: &str| -> Option<Value> { a.get(&format!("{ep}{path}")).call().ok()?.into_json().ok() };
     let entry = |v: &Value| v["models"].as_array().and_then(|l| l.iter().find(|m| m["name"].as_str().is_some_and(|n| n == model || n == format!("{model}:latest"))).cloned());
-    if get("/api/ps").as_ref().and_then(entry).is_some() {
+    // A model being loaded already uses memory but isn't listed yet: a yes
+    // holds while it loads.
+    static YES: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    let mut yes = YES.lock().unwrap_or_else(|e| e.into_inner());
+    if yes.as_ref().is_some_and(|(m, t)| m == model && t.elapsed() < Duration::from_secs(90)) || get("/api/ps").as_ref().and_then(entry).is_some() {
         return Ok(());
     }
     let size = get("/api/tags").as_ref().and_then(entry).and_then(|m| m["size"].as_f64()).map(|b| b / 1e9);
     match (size, free_commit_gb()) {
         (Some(s), Some(f)) if !has_room(s, f) => Err(format!("{NO_ROOM}: the model needs about {:.1} GB free, there is {f:.1} GB", needed_gb(s))),
-        _ => Ok(()),
+        _ => {
+            *yes = Some((model.to_string(), std::time::Instant::now()));
+            Ok(())
+        }
     }
 }
 
