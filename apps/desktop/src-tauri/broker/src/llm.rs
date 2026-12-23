@@ -100,10 +100,9 @@ pub fn free_commit_gb() -> Option<f64> {
     None
 }
 
-/// A loaded model takes about twice its file size (the graphics card's copy is
-/// backed by system memory too), and Windows needs room to breathe. On the
-/// 5.4 GB development PC a 2.5 GB model loaded with less than this froze
-/// everything; with it, answers started in under half a second.
+/// The model itself (2.8 GB measured for a 2.5 GB file), and about as much again
+/// plus 2 GB for the speech engine, ZENO's window and the apps in use. A run on
+/// the 5.4 GB development PC without that reserve froze everything.
 pub fn has_room(model_gb: f64, free_gb: f64) -> bool {
     free_gb >= 2.0 * model_gb + 2.0
 }
