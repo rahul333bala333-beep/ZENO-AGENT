@@ -37,6 +37,18 @@ Host as before; Windows can use 5.4 GB. Reviews in harness runs were answered by
 | Installer | Silent install into a path with a space and a non-ASCII letter, start without developer tools, setup without Python, reinstall, uninstall | exit 0; shortcuts and entry removed; data kept |
 | Tamil voice | Spoken text recognized again by Whisper | nearly word for word |
 
+### ZENO Ivory assistant page
+
+| Check | Result |
+|---|---|
+| Rotation in the installed app, 32 s | 60.0 frames a second, five full turns; 25–42 ms at each restart (one to two frames) |
+| Layout at 13 sizes from 960×620 to 3840×2160, scaling 100–200 %, and while resizing | no overlap, clipping or extra scrollbar; robot undistorted, core centred within a pixel |
+| States | Ready, Listening, Thinking, Executing shown from the real state; the core turns in each |
+| Rest | paused when minimized, in the tray and with reduced motion; plays again when shown |
+| Cost | 0.33 % of the PC's CPU while turning |
+| Controls | the 16 interface checks pass; the microphone was tried with a simulated device only |
+| MSI | unpacked and started from its own files; not installed for all users (needs an administrator) |
+
 ### Tamil speech from real people
 
 26 public recordings (FLEURS, native speakers, long formal sentences): **24.4–26.5 % character errors**. Good enough for short commands to be worth testing, not good enough for long dictation.
