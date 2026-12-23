@@ -126,6 +126,13 @@ describe("every page renders with real-shaped data", () => {
     expect(calls).toContain("ai_status");
   });
 
+  it("Settings shows what was remembered by voice since the start", async () => {
+    await open();
+    prefs = { setup_done: "on", about_me: '["I prefer short answers"]' };
+    await press("Settings");
+    expect(text()).toContain("I prefer short answers");
+  });
+
   it("setup walks through every step without granting anything", async () => {
     prefs = {};
     await open();

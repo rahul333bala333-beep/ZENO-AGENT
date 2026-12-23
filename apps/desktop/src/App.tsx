@@ -241,6 +241,15 @@ export default function App() {
 
   const toggleMic = voice.toggle;
 
+  // Preferences also change by voice ("remember that …"): show what is saved.
+  const openSettings = useCallback(() => {
+    setSettings(true);
+    zeno
+      .prefs()
+      .then((p) => setPrefs({ ...DEFAULT_PREFS, ...(p as Partial<Prefs>) }))
+      .catch(() => {});
+  }, []);
+
   // Escape (in focus) = stop. Ctrl+Space = push to talk (in focus).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -261,7 +270,7 @@ export default function App() {
       <TopBar
         view={view}
         onView={setView}
-        onSettings={() => setSettings(true)}
+        onSettings={() => openSettings()}
         unread={unread}
         onNotifications={() => {
           setView("automations");
@@ -323,7 +332,7 @@ export default function App() {
               setPrefs({ ...prefs, reply_style: next });
               void zeno.setPref("reply_style", next).catch(() => {});
             }}
-            onProfile={() => setSettings(true)}
+            onProfile={() => openSettings()}
           />
         )}
         {view === "history" && <HistoryView refreshKey={refreshKey} />}
