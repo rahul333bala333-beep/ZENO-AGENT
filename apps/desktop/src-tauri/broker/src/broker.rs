@@ -821,6 +821,16 @@ impl Broker {
         if let Some(o) = self.try_plugin(input, source, t0) {
             return o;
         }
+        // A routine the owner saved under this exact name wins over anything
+        // the words could mean otherwise ("start gaming mode").
+        if let Some(name) = crate::actions::routine_asked_for(input) {
+            if self.store.lock().list_routines().unwrap_or_default().iter().any(|r| r.name.eq_ignore_ascii_case(&name)) {
+                let run = vec![crate::actions::Action::RunRoutine { name }];
+                let o = self.run_actions(crate::parser::desktop_intent(source, run.clone()), run, t0, None);
+                self.remember_exchange(input, &o.reply, o.task_id.is_some());
+                return o;
+            }
+        }
         if let Some(o) = self.route_first(input, source, t0) {
             return o;
         }

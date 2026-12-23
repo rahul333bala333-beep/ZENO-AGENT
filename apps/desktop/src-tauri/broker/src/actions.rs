@@ -647,7 +647,7 @@ rx!(CHECK_ERRORS, r"^(?:check|build|compile|test)\s+(?:the\s+|my\s+)?(?P<p>[\w .
 rx!(REPLACE_TEXT, r#"(?is)^(?:in\s+(?:the\s+)?(?:note|notepad)\s*,?\s+)?(?:replace|change)\s+["'“”]?(?P<find>.+?)["'“”]?\s+(?:with|to|into)\s+["'“”]?(?P<with>.+?)["'“”]?(?:\s+in\s+(?:the\s+)?(?:note|notepad|document))?$"#);
 rx!(EMAIL_FROM, r"^(?:show\s+(?:me\s+)?|find\s+|any\s+|check\s+(?:for\s+)?)?(?:the\s+|my\s+)?(?:latest\s+|recent\s+|new\s+)?(?:emails?|mails?|messages?)\s+from\s+(?P<name>[\p{L}\p{N} .@'-]{2,60})$|^(?P<name2>[\p{L} .'-]{2,40}?)\s+(?:kitta\s+irundhu|kittendhu)\s+(?:mail|email)\s+(?:vandhucha|irukka)$");
 rx!(EMAIL_REPLY, r"(?is)^reply\s+to\s+(?:email|mail|message)\s+(?:number\s+)?(?P<n>[\w-]+)\s+(?:saying|with|:)\s+(?P<body>.+)$");
-rx!(PREPARE_EVENT, r"(?is)^(?:prepare|create|make|add|draft)\s+(?:a\s+)?(?:calendar\s+)?(?:entry|event|meeting|appointment)\s+(?:for\s+|called\s+)?(?P<title>.+?)\s+(?P<when>(?:today|tomorrow|at|in)\b.+?)(?:\s+for\s+(?P<mins>\d{1,3})\s+minutes)?$");
+rx!(PREPARE_EVENT, r"(?is)^(?:prepare|create|make|add|draft)\s+(?:an?\s+)?(?:calendar\s+)?(?:entry|event|meeting|appointment)\s+(?:for\s+|called\s+)?(?P<title>.+?)\s+(?P<when>(?:today|tomorrow|at|in)\b.+?)(?:\s+for\s+(?P<mins>\d{1,3})\s+minutes)?$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
 const UNIT: &str = r"(?:the\s+|that\s+|this\s+)?(?:(?P<pos>first|second|third|fourth|fifth|last|final|kadaisi|mudhal|previous)\s+)?(?P<unit>sentence|line|paragraph|word|vaarthai|vari)(?:\s+(?:number\s+)?(?P<n>[a-z0-9]+))?";
@@ -700,6 +700,12 @@ fn unit_span(c: &regex::Captures) -> Option<Span> {
     })
 }
 
+/// The name in "start work mode", whatever else the words could mean.
+pub fn routine_asked_for(raw: &str) -> Option<String> {
+    let n = raw.trim().trim_end_matches(['.', '!', '?', ',']).to_lowercase();
+    RUN_ROUTINE.captures(&n).map(|c| c["name"].trim().to_string())
+}
+
 /// Selecting and editing text, dragging, the sound output, code fixes and
 /// dependencies. Tried first: "delete the last line" is not a file command.
 fn parse_edit(n: &str, raw: &str) -> Option<Action> {
@@ -709,6 +715,12 @@ fn parse_edit(n: &str, raw: &str) -> Option<Action> {
     let lit = |s: &str| Some(crate::parser::clean_literal(s)).filter(|t| !t.trim().is_empty() && t.chars().count() <= 2000);
     if matches!(n, "select all the text" | "select everything" | "select all text" | "select the whole text" | "ellathayum select pannu") {
         return Some(SelectText { span: Span::All });
+    }
+    if matches!(n, "select all" | "select all of it" | "ellam select pannu") {
+        return Some(Keys { chord: "Ctrl+A".into() });
+    }
+    if matches!(n, "copy" | "copy it" | "copy that" | "copy this" | "copy the selection" | "copy the selected text" | "copy selected text" | "copy the text" | "idha copy pannu" | "adha copy pannu" | "copy pannu") {
+        return Some(Keys { chord: "Ctrl+C".into() });
     }
     if let Some(c) = SEL_UNIT.captures(r_cmd).or_else(|| SEL_UNIT_TA.captures(r_cmd)) {
         return Some(SelectText { span: unit_span(&c)? });
@@ -1923,6 +1935,12 @@ mod tests {
         assert_eq!(p("what's on my calendar today"), vec![CalendarDay { offset_days: 0 }]);
         assert_eq!(p("any meetings tomorrow"), vec![CalendarDay { offset_days: 1 }]);
         assert_eq!(p("what's my next meeting"), vec![CalendarNext]);
+        assert_eq!(p("what time is my next meeting"), vec![CalendarNext]);
+        assert!(matches!(p("prepare an event for dentist tomorrow at 5 pm for 30 minutes").as_slice(), [PrepareEvent { .. }]));
+        assert_eq!(p("select all"), vec![Keys { chord: "Ctrl+A".into() }]);
+        for q in ["copy it", "copy that", "copy the selection", "idha copy pannu"] {
+            assert_eq!(p(q), vec![Keys { chord: "Ctrl+C".into() }], "{q}");
+        }
         assert!(matches!(p("prepare a calendar entry for the dentist tomorrow at 10 am").as_slice(), [PrepareEvent { title, minutes: 30, .. }] if title == "dentist"));
         assert_eq!(p("check my email"), vec![EmailCheck { unread_only: true }]);
         assert_eq!(p("any important emails"), vec![EmailImportant]);

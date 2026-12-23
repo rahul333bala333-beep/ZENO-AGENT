@@ -1024,6 +1024,12 @@ fn routines_are_saved_after_review_and_run_by_name() {
     assert!(o.reply.starts_with("Routine \"work mode\" done."), "{}", o.reply);
     assert_eq!(r.d.called("launch calculator"), 1);
     assert_eq!(r.d.called("launch edge"), 1);
+    // Names that could mean something else still run the owner's routine.
+    for name in ["sound check", "gaming mode"] {
+        r.b.save_routine_from_editor(name, &["open calculator".to_string()]).unwrap();
+        let o = r.b.handle(&format!("start {name}"), Source::Voice);
+        assert!(o.reply.starts_with(&format!("Routine \"{name}\" done.")), "{name}: {}", o.reply);
+    }
     // A routine can't expand its own permissions.
     r.b.set_grant("app", "edge", false).unwrap();
     let o = r.b.handle("start work mode", Source::Voice);
