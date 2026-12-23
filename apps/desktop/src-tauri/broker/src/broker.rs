@@ -284,7 +284,14 @@ impl Broker {
             // Apps found on this PC's Start menu last time (instant, cached).
             b.load_discovered_apps();
             b.reload_plugins();
-            if let Some(from) = &open_report.restored_from {
+            if open_report.damaged.is_some() {
+                let kept = open_report.moved_aside.first().cloned().unwrap_or_default();
+                let body = match &open_report.restored_from {
+                    Some(from) => format!("ZENO's database was damaged, so the newest verified backup was restored ({from}). Look through Permissions: changes made after that backup are not in it. The damaged file is kept: {kept}."),
+                    None => format!("ZENO's database was damaged and there was no backup, so ZENO started new and nothing is allowed until you choose it. The damaged file is kept: {kept}."),
+                };
+                b.record_notice("database", None, "Saved data was damaged", &body, "database check at start", false, None);
+            } else if let Some(from) = &open_report.restored_from {
                 b.record_notice(
                     "database",
                     None,

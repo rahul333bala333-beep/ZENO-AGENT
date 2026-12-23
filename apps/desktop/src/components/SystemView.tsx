@@ -167,7 +167,8 @@ function DatabaseCard({ refreshKey }: { refreshKey: number }) {
           Schema {h.schema} · {h.user_rows} records · file {kb(h.main_bytes)} · pending log {kb(h.wal_bytes)}
         </span>
       </div>
-      {r.restored_from && <p className="mt-2 text-warn">At start the database was missing or empty; restored from {r.restored_from}.</p>}
+      {r.damaged && <p className="mt-2 text-warn">At start the database file was damaged. It was kept aside{r.restored_from ? "" : "; there was no backup, so ZENO started new"}.</p>}
+      {r.restored_from && <p className="mt-2 text-warn">{r.damaged ? "Restored" : "At start the database was missing or empty; restored"} from {r.restored_from}.</p>}
       {r.migrated && <p className="mt-2 text-muted">Upgraded from schema {r.migrated[0]} to {r.migrated[1]} after a verified backup.</p>}
       {r.moved_aside.length > 0 && <p className="mt-2 text-muted">Kept aside (not deleted): {r.moved_aside.join(", ")}</p>}
       <p className="mt-2 text-xs text-muted">

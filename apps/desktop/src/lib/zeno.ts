@@ -289,7 +289,7 @@ export interface DbHealth {
   main_bytes: number;
   wal_bytes: number;
   backups: DbBackup[];
-  open_report: { restored_from: string | null; moved_aside: string[]; migrated: [number, number] | null; checkpointed: boolean };
+  open_report: { damaged?: string | null; restored_from: string | null; moved_aside: string[]; migrated: [number, number] | null; checkpointed: boolean };
 }
 
 export async function onBrokerEvent(cb: (e: BrokerEvent) => void): Promise<() => void> {

@@ -1130,8 +1130,18 @@ pub fn run() {
                 }
             });
             let (np, win) = adapters::platform_adapters();
-            let broker = Broker::new_with_desktop(BrokerConfig { db_path: Some(db_path.clone()) }, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink)
-                .map_err(|e| format!("broker: {e}"))?;
+            let broker = match Broker::new_with_desktop(BrokerConfig { db_path: Some(db_path.clone()) }, np, win, adapters::platform_desktop(), adapters::current_session_id(), sink) {
+                Ok(b) => b,
+                Err(e) => {
+                    // Never just vanish: say what stopped ZENO and where the data is.
+                    let text = format!("ZENO couldn't open its saved data, so it didn't start. Nothing was changed.\n\n{e}\n\nFile: {}\n\nIf another copy of ZENO is running, close it and try again.", db_path.display());
+                    unsafe {
+                        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+                        MessageBoxW(None, &windows::core::HSTRING::from(text), windows::core::w!("ZENO"), MB_OK | MB_ICONERROR);
+                    }
+                    std::process::exit(1);
+                }
+            };
 
             let accel = broker
                 .preferences()

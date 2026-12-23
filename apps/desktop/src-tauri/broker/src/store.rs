@@ -201,6 +201,8 @@ pub struct Store {
 pub struct OpenReport {
     /// A backup that was put in place because the database was missing or empty.
     pub restored_from: Option<String>,
+    /// The database file was damaged (what the check said); it was kept aside.
+    pub damaged: Option<String>,
     /// Files moved aside (never deleted): empty databases, WALs without a database.
     pub moved_aside: Vec<String>,
     /// Schema upgrade (from, to), if one ran.
@@ -332,11 +334,25 @@ pub struct RecoveryReport {
     pub purged_tasks: usize,
 }
 
+/// What is wrong with the file, or None when it is sound. Errors that say
+/// nothing about the file itself (locked, no access) are passed on.
+fn damage(conn: &Connection) -> Result<Option<String>, StoreError> {
+    match conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)) {
+        Ok(ok) if ok == "ok" => Ok(None),
+        Ok(problem) => Ok(Some(problem)),
+        Err(rusqlite::Error::SqliteFailure(e, m)) if matches!(e.code, rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase) => Ok(Some(m.unwrap_or_else(|| e.to_string()))),
+        Err(e) => Err(e.into()),
+    }
+}
+
 impl Store {
     /// Open the database file safely.
     ///
-    /// * An existing file is checked first (`quick_check`); a damaged file is
-    ///   reported and never replaced.
+    /// * An existing file is checked first (`quick_check`). A damaged file is
+    ///   moved aside to `<name>.damaged-<time>` (never deleted or changed),
+    ///   the newest verified backup takes its place, and the report says so.
+    ///   A file that can't be read for another reason (in use, no access) is
+    ///   an error: nothing is moved.
     /// * A file that exists but has no tables (for example its WAL was lost)
     ///   is moved aside to `<name>.orphan-<time>` before a new database is
     ///   created, so nothing is silently overwritten.
@@ -373,11 +389,15 @@ impl Store {
         let mut existed = main_len > 0;
         if existed {
             let conn = Connection::open(path)?;
-            let ok: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap_or_else(|e| e.to_string());
-            if ok != "ok" {
-                return Err(StoreError::Corrupt(ok));
-            }
-            if table_count(&conn) == 0 {
+            if let Some(why) = damage(&conn)? {
+                drop(conn);
+                move_aside(&mut report, "damaged");
+                if path.exists() {
+                    return Err(StoreError::Corrupt(why));
+                }
+                report.damaged = Some(why);
+                existed = false;
+            } else if table_count(&conn) == 0 {
                 // Existing file without a schema (for example its WAL was
                 // lost): keep it aside, never reuse it in place.
                 drop(conn);
@@ -1319,14 +1339,33 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_database_is_reported_not_silently_replaced() {
+    fn a_damaged_database_is_kept_aside_and_the_backup_restored() {
         let dir = std::env::temp_dir().join(format!("zeno-store-{}", ids::new_id("t")));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("zeno.db");
         let junk = b"this is not a sqlite database at all, just junk bytes for the test....".to_vec();
         std::fs::write(&db, &junk).unwrap();
-        assert!(Store::open(&db).is_err());
-        assert_eq!(std::fs::read(&db).unwrap(), junk);
+        // No backup yet: start new, but the damaged file is untouched beside it.
+        let s = Store::open(&db).unwrap();
+        assert!(s.report.damaged.is_some() && s.report.restored_from.is_none());
+        let kept = s.report.moved_aside[0].clone();
+        assert!(kept.contains(".damaged-"), "{kept}");
+        assert_eq!(std::fs::read(&kept).unwrap(), junk);
+        // With a verified backup the owner's data comes back.
+        s.set_pref("preferred_name", "Asha").unwrap();
+        s.backup_now("manual").unwrap();
+        drop(s);
+        let mut bytes = std::fs::read(&db).unwrap();
+        for b in bytes.iter_mut().skip(4096).take(20_000) {
+            *b ^= 0x5a;
+        }
+        std::fs::write(&db, &bytes).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // names hold seconds
+        let s = Store::open(&db).unwrap();
+        assert!(s.report.damaged.is_some() && s.report.restored_from.is_some(), "{:?}", s.report);
+        assert_eq!(s.get_pref("preferred_name").unwrap().as_deref(), Some("Asha"));
+        assert_eq!(std::fs::read(&s.report.moved_aside[0]).unwrap(), bytes);
+        drop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
