@@ -258,7 +258,7 @@ pub fn wants_detail(raw: &str) -> bool {
 pub fn chat_prompt(lang: SpokenLang, b: &Background, detail: bool) -> String {
     let mut p = system_prompt(lang, b.name.as_deref());
     if detail {
-        p = p.replace("Keep answers short and speakable: one to three sentences unless the user asks for more.", "The user wants a fuller answer: think it through in order, check the numbers and facts, then give the result clearly in at most eight short, speakable sentences. No tables, no markdown.");
+        p = p.replace("Keep answers short and speakable: one to three sentences unless the user asks for more.", "The user wants a fuller answer: work it out in order, one small step at a time, check each sum, then give the result clearly in at most eight short, speakable sentences. No tables, no markdown. Write sums in plain digits like 800 / 0.8 = 1000, never LaTeX.");
     }
     p.push_str(" Talk like a warm, attentive person: react to what the user says and feels, and ask at most one short question back when it helps. If you don't know something or it needs the internet, say so instead of guessing.");
     if !b.now.is_empty() {
@@ -408,7 +408,22 @@ pub fn clock_answer(c: Clock, lang: SpokenLang, now: time::OffsetDateTime) -> St
 /// never part of an answer, and "result" is ZENO's word for verified work.
 pub fn without_labels(s: &str) -> String {
     static RX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\[\s*(?:zeno(?:\s+(?:result|note))?|verified|system|assistant)\s*:?\s*\]:?\s*").unwrap());
-    RX.replace_all(s, "").to_string()
+    plain_math(&RX.replace_all(s, ""))
+}
+
+/// "\\( \\frac{800}{0.8} \\times 2 \\)" → "800 / 0.8 × 2": formulas are read aloud.
+fn plain_math(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    static FRAC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}").unwrap());
+    static TEXT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\\(?:text|mathrm|mathbf|boxed)\{([^{}]*)\}").unwrap());
+    static MARK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\\[()\[\]] ?").unwrap());
+    let s = TEXT.replace_all(s, "$1");
+    let s = FRAC.replace_all(&s, "$1 / $2");
+    let s = TEXT.replace_all(&s, "$1");
+    let s = MARK.replace_all(&s, "");
+    s.replace("\\times", "×").replace("\\cdot", "×").replace("\\div", "÷").replace("\\approx", "about").replace("\\%", "%").replace("\\$", "$").replace("\\,", " ")
 }
 
 /// The same for a stream: text that may be the start of a label waits for
@@ -421,6 +436,18 @@ pub struct LabelFilter {
 impl LabelFilter {
     pub fn push(&mut self, piece: &str) -> String {
         self.held.push_str(piece);
+        // An unfinished formula ("\\frac{800}{0") waits too.
+        if let Some(i) = self.held.rfind('\\') {
+            let t = &self.held[i..];
+            let open = t.matches('{').count() > t.matches('}').count();
+            let ended = t.chars().skip(1).any(char::is_whitespace);
+            if (open || !ended) && t.chars().count() < 60 {
+                let from = self.held.find('\\').filter(|f| i - f < 80).unwrap_or(i);
+                let rest = self.held.split_off(from);
+                let out = without_labels(&std::mem::replace(&mut self.held, rest));
+                return out;
+            }
+        }
         let s = without_labels(&self.held);
         match s.rfind('[').filter(|i| !s[*i..].contains(']') && s[*i..].chars().count() < 24) {
             Some(i) => {
@@ -534,6 +561,16 @@ mod tests {
         let out: String = ["It is ", "1000. [ZE", "NO res", "ult] See [1] and [ZENO", " result] done"].iter().map(|p| f.push(p)).collect::<String>() + &f.finish();
         assert_eq!(out, "It is 1000. See [1] and done");
         assert_eq!(without_labels("[ ZENO result] 800 rupees"), "800 rupees");
+        let tex = "So \\( P = \\frac{800}{0.8} \\times 1 \\) = 1000 rupees \\[ \\text{Original} = 5 \\] ok.";
+        let want = "So P = 800 / 0.8 × 1 = 1000 rupees Original = 5 ok.";
+        assert_eq!(without_labels(tex), want);
+        for n in [1, 3, 7] {
+            let mut f = LabelFilter::default();
+            let ch: Vec<char> = tex.chars().collect();
+            let out: String = ch.chunks(n).map(|c| f.push(&c.iter().collect::<String>())).collect::<String>() + &f.finish();
+            assert_eq!(out, want, "pieces of {n}");
+        }
+        assert_eq!(without_labels(r"C:\work"), r"C:\work", "paths stay");
         assert!(!system_prompt(SpokenLang::English, None).contains('['));
         for q in ["What can you do?", "Zeno, help", "unnala enna panna mudiyum?", "உங்களால் என்ன செய்ய முடியும்?"] {
             assert!(help_question(q), "{q}");
