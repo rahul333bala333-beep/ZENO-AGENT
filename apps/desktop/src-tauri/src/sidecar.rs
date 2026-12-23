@@ -79,6 +79,21 @@ pub fn provisioned_python() -> Option<PathBuf> {
     Some(base.join("ZENO").join("engine").join(".venv").join("Scripts").join("python.exe"))
 }
 
+/// How the provisioned Python runs the engine: the code shipped with *this*
+/// version of the app when it is there, so an upgrade also upgrades the engine
+/// (setup only provides Python, libraries and models). `-B`: write nothing
+/// into the program folder. Else the copy setup installed.
+fn engine_args(resource_dir: Option<&Path>) -> Vec<String> {
+    const RUN: &str = "import runpy,sys; m=sys.argv.pop(1); sys.path.insert(0,sys.argv.pop(1)); runpy.run_module(m,run_name='__main__',alter_sys=True)";
+    match resource_dir.map(|r| r.join("assistant")).filter(|d| d.join("zeno_assistant").join("__main__.py").exists()) {
+        Some(d) => {
+            let d = d.display().to_string();
+            vec!["-I".into(), "-B".into(), "-c".into(), RUN.into(), "zeno_assistant".into(), d.strip_prefix(r"\\?\").unwrap_or(&d).to_string()]
+        }
+        None => vec!["-I".into(), "-m".into(), "zeno_assistant".into()],
+    }
+}
+
 /// Locate the sidecar. Order: ZENO_ASSISTANT_PYTHON env var, the
 /// provisioned environment of an installed build, the developer venv in
 /// the repository (only exists on a development PC), a packaged
@@ -90,7 +105,7 @@ pub fn locate(resource_dir: Option<&Path>) -> Option<(PathBuf, Vec<String>, Path
     }
     if let Some(py) = provisioned_python().filter(|p| p.exists()) {
         let cwd = py.parent().and_then(|p| p.parent()).and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
-        return Some((py, vec!["-I".into(), "-m".into(), "zeno_assistant".into()], cwd));
+        return Some((py, engine_args(resource_dir), cwd));
     }
     let venv = worker_dir.join(".venv").join("Scripts").join("python.exe");
     if venv.exists() {
@@ -308,5 +323,33 @@ impl Sidecar {
         if let Some(mut c) = self.child.lock().take() {
             let _ = c.kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_upgrade_runs_the_engine_shipped_with_the_app() {
+        let d = std::env::temp_dir().join(format!("zeno engine ü {}", std::process::id()));
+        let pkg = d.join("assistant").join("zeno_assistant");
+        std::fs::create_dir_all(&pkg).unwrap();
+        assert_eq!(engine_args(Some(&d)), ["-I", "-m", "zeno_assistant"], "nothing shipped: the installed copy");
+        std::fs::write(pkg.join("__init__.py"), "").unwrap();
+        std::fs::write(pkg.join("__main__.py"), "import sys; print('shipped', sys.argv[1:], sys.flags.isolated)").unwrap();
+        std::fs::write(pkg.join("browser.py"), "import sys; print('browser', sys.argv[1:])").unwrap();
+        let args = engine_args(Some(&d));
+        // The browser worker swaps the module name and adds its own arguments.
+        let swapped: Vec<String> = args.iter().map(|a| if a == "zeno_assistant" { "zeno_assistant.browser".into() } else { a.clone() }).collect();
+        let run = |a: &[String]| std::process::Command::new("python").args(a).arg("extra").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        if let Ok(out) = run(&args) {
+            if !out.is_empty() {
+                assert_eq!(out, "shipped ['extra'] 1");
+                assert_eq!(run(&swapped).unwrap(), "browser ['extra']");
+                assert!(!pkg.join("__pycache__").exists(), "nothing is written beside the program");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -108,4 +108,8 @@ See `PENDING_TASKS.md` ("Known issues").
 | "Find domain on this page" searched files | No page search existed, only Ctrl+F | New command; reads the browser's result label |
 | "type Chennai" refused in an empty web field | Edge returns the whole page as the field's text | The field's own value is read |
 | Model answers contained "[ZENO result] …" | The model copied a label from its instructions | Label removed from the instructions and filtered from the stream |
+| Gemma cut Tamil words short and named wrong people | A repetition penalty punishes the repeated letters of Tamil words; long instructions made it worse | Penalty off, short list of rules: 11 of 12 facts right instead of 8 |
+| After an upgrade the speech engine stayed on its old version (no Tamil voice, 3 GB of memory instead of 0.85) | Setup installs a copy of the engine code, and the app ran that copy | The app runs the engine code shipped with it; found in the installed app |
+| The whole PC froze while a model loaded | Nothing checked free memory | Memory guard, tested live with memory reserved on purpose |
+| "Tell me a story in Tamil" repeated the PC check | "Tell … in Tamil" was read as "say that again in Tamil" | A named topic is a new question |
 | Qwen 2.5 answered Tamil with nonsense | The model doesn't know Tamil | Measured; ZENO says so instead of answering |

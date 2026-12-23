@@ -477,12 +477,12 @@ Live-test conventions: "live" means the real adapter on this PC (`zeno-cli` harn
 | "En laptop slow-ah irukku, check pannu" → real diagnostics | CV | Live: 30 s measurement as a background job, acknowledged in Tanglish |
 | "Meanwhile open my development project" while diagnostics continue | CV | Live: `strip_discourse` + generic project reference; Antigravity opened the project while the check ran |
 | "Tamil-la explain pannu" explains the previous results without repeating the task | CV | Live: the same measurement re-rendered in Tamil; no second measurement (test asserts it) |
-| General knowledge, multi-turn context, follow-ups | IU | Streaming model path with the last 12 turns and verified results as context (tests with a model double); no model installed here |
-| Streaming responses spoken as they arrive | IU | `ReplyChunk` events rendered and spoken sentence by sentence (UI tests); needs a model to run live |
-| Local AI through Ollama | IU | `llm.rs` (loopback only); mock-server tests; Ollama not installed on this PC |
+| General knowledge, multi-turn context, follow-ups | CV | 0.4.0: live with Gemma 3 4B and qwen2.5:3b: follow-ups, memory of the conversation, multi-step sums. Small models can be wrong about facts; Settings says so |
+| Streaming responses spoken as they arrive | CV | 0.4.0: streaming live in the installed app; spoken sentence by sentence (tests); hearing it is part A7 of `USER_CHECKLIST.md` |
+| Local AI through Ollama | CV | 0.4.0: conversations live with two real models; memory guard live. The one-click download of the server is tested against a stand-in; the recommended model was fetched from the real library only far enough to see it start |
 | Optional cloud providers with consent | IU | Claude / OpenAI / Gemini streaming, keys in headers from Credential Manager, consent preview (tests) |
-| Multi-step task planning | IU | Native planner: model proposes ZENO commands joined by "then"; each parsed and checked (tests) |
-| Interruptions and corrections | PI | Stop cancels streams and jobs; "actually …" corrections re-plan; barge-in "quiet" |
+| Multi-step task planning | IU | 0.4.0: single commands planned live by a real model (mute); longer plans by tests |
+| Interruptions and corrections | CV | 0.4.0: live in the installed app: a new question or Stop ends the answer at once; by voice: part A3 |
 | Background task supervision | CV | Jobs, watchers and schedules run while you keep talking; "enna panra?" reports them (live) |
 | Proactive suggestions (never acted on) | CV | Suggestions from measured causes (close the top memory app, look at space, power plan); live after diagnostics |
 | Do not hard-code sample responses | CV | Replies are composed from live state and measurements; wording varies; fixed text remains only for system notices (no model configured) |

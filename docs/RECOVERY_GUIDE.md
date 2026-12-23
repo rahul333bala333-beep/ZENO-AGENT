@@ -66,5 +66,6 @@ Say "undo that" right after the change, or Windows Settings → System → Power
 |---|---|
 | "One moment, I'm loading the conversation model." | Normal after a pause: the model leaves memory after 15 idle minutes. Commands work meanwhile |
 | Answers become very slow | Memory is full (say "why is my PC slow"). Close big apps, or choose no model or a smaller one in Settings › AI provider |
+| "There isn't enough free memory …" | Close a big program (ask "why is my PC slow" which one) and ask again |
 | "… doesn't know Tamil" | Choose a model that does (Settings › AI provider shows ZENO's recommendation for this PC) |
 | The download stopped | Click **Set up** again; it continues where it was |

@@ -11,10 +11,24 @@ Same laptop as below. Windows can use only **5.4 GB** of its memory (the rest is
 | Installer | 5.1 MB, installs in 4–26 s |
 | Notepad T01, typed, 10 runs | 10 of 10; median 443 ms, slowest 927 ms |
 | Stop, broker | median 6 µs, p95 21 µs (100 calls) |
-| Conversation, qwen2.5:3b on the RTX 3050 | first words: median 61–91 ms, 0.8 s as seen in the app; whole answer 1.4 s; about 65 tokens a second |
-| Same, model not in memory | 2–25 s until the first words (the app says it is loading and starts loading when you click into the box) |
-| Same, with the PC's memory full | about 1 token a second: Windows moves the model out of the graphics card. Closing programs fixes it |
+| Conversation model | see the next table |
 | Tamil voice | about 0.15 s per sentence on the CPU |
+
+### Conversation models (32 checks in `fixtures/conversation/eval.json`, answers also read by hand)
+
+| | qwen2.5:3b | Gemma 3 4B, text only, 4 bit |
+|---|---|---|
+| Checks passed | 23 of 32 | 27–30 of 32 (three of the misses were right answers in other words) |
+| English | good; wrong on the meeting-time sum | good; meeting-time sum right in 3 of 4 runs |
+| Tamil | **unusable**: broken sentences, doesn't understand questions | natural; simple Tamil trivia right about half the time |
+| Tanglish | poor | asked for in Tamil and written in English letters by ZENO: natural, sometimes vague |
+| Live information | says it can't see it | invented a cricket score with the first instructions; says it can't see it with the final ones |
+| First words, model loaded | 0.06–0.1 s | 0.2–0.5 s |
+| Speed | about 65 tokens a second | about 22 tokens a second |
+| First question after a pause (loading) | 2–25 s | 11–22 s; ZENO says it is loading |
+| Memory once loaded | about 3 GB | 2.8 GB, of which 2.2 GB on the graphics card |
+
+**Memory limit.** With too little memory left, a loaded model froze the whole PC once during these tests. ZENO now loads a model only if its size plus 2.5 GB is free (5.4 GB for Gemma). With 5.6 GB free it answered in 0.2–0.3 s and left 2.8 GB. On this PC, with a browser and chat programs open, that is often the case but not always; ZENO then says so and everything else keeps working.
 
 ### Speech on the CPU, memory
 

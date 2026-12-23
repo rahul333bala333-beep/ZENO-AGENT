@@ -4,6 +4,7 @@
 
 ### Fixed
 * **Permissions page crashed the whole window** as soon as the app list arrived (also in 0.3.0). Fixed; a page that fails now shows a message while the rest, including Stop, keeps working; every page is rendered with data in the tests.
+* **Upgrades never updated the speech engine**: the app kept running the copy made when voice was first set up. It now runs the code shipped with it.
 * **A damaged database made the installed app close without a word.** The file is now kept aside, the newest verified backup is restored and you are told. Any other fatal start error shows a message.
 * **Everyday PC Controls** can only be turned on by the owner confirming the list they saw. New apps are listed, never added; removals are remembered; folders and screen reading are no longer part of it.
 * "Turn the volume down **to 20**" lowered it by 10. Saved routines whose name means something else ("sound check", "gaming mode") now run. "Which one should I upgrade if my laptop is slow?" no longer starts a PC check.
@@ -18,7 +19,8 @@
 * **Sound output switching** with read-back and undo.
 * **Code correction** by your chosen model: a reviewed difference, exact write, undo; the build is run again on request.
 * **Dependency installation** for npm and pip projects, reviewed, install scripts off by default.
-* **Conversation on this PC**: ZENO downloads and runs a model by itself (Settings › AI provider), loads it when you start talking or typing, streams answers, stops at once, keeps context and what you asked it to remember, and says honestly when a model doesn't know Tamil.
+* **Conversation on this PC**: ZENO downloads and runs a model by itself (Settings › AI provider), loads it when you start talking or typing, streams answers, stops at once, keeps context and what you asked it to remember, and says honestly when a model doesn't know Tamil. Recommended: Gemma 3 4B, the smallest one that held a Tamil conversation in our tests.
+* **Memory guard**: a model is only loaded when there is room for it; otherwise ZENO says so instead of slowing the PC down.
 * **Tamil voice** for spoken replies, on this PC (Piper, CC BY 4.0 voice).
 * Find on page with the real number of matches; web form fields by name; start the dev server and open its preview.
 * Gaming, productivity and battery modes that restore everything; battery health; temperatures when Windows gives them; restore from a backup; double-click; several windows of one app; favourites among folders.
