@@ -208,6 +208,7 @@ export const zeno = {
   everydayPlan: () => call<EverydayReport>("everyday_plan"),
   setEverydayControls: (on: boolean, digest?: string, place?: string) => call<EverydayReport>("set_everyday_controls", { on, digest, place }),
   overlayDrag: () => call<[string, number, number] | null>("overlay_drag"),
+  overlaySize: (mode: "mini" | "normal" | "expanded") => call<void>("overlay_size", { mode }),
   overlayResetPosition: () => call<void>("overlay_reset_position"),
   overlayMic: () => call<void>("overlay_mic"),
   dbBackupNow: () => call<DbBackup>("db_backup_now"),
@@ -339,6 +340,9 @@ export interface OverlayState {
   busy: boolean;
   review: string | null;
   listening: boolean;
+  /** The plan with what is done, and the last reply (expanded panel). */
+  steps?: { text: string; status: string | null }[];
+  reply?: string | null;
 }
 
 export async function emitOverlayState(s: OverlayState) {

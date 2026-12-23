@@ -18,6 +18,26 @@ const W: f64 = 400.0;
 const H: f64 = 118.0;
 const MARGIN: i32 = 16;
 
+/// "mini" (emblem, mic, Stop), "normal" (with the current step) or
+/// "expanded" (with the plan and the last reply).
+pub fn size_of(mode: &str) -> (f64, f64) {
+    match mode {
+        "mini" => (196.0, 60.0),
+        "expanded" => (W, 330.0),
+        _ => (W, H),
+    }
+}
+
+/// Resize in place; the panel stays inside its display and never activates.
+pub fn set_size(app: &AppHandle, mode: &str) {
+    let Some(w) = app.get_webview_window(LABEL) else { return };
+    let (width, height) = size_of(mode);
+    let _ = w.set_size(tauri::LogicalSize::new(width, height));
+    if w.is_visible().unwrap_or(false) {
+        set_visible(app, true);
+    }
+}
+
 /// Saved overlay positions: per display device name, the offset of the
 /// overlay's top-left corner from the work area's top-left (physical px).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -239,6 +259,15 @@ mod tests {
     use super::*;
 
     const WORK: R = R { left: 0, top: 0, right: 1920, bottom: 1032 };
+
+    #[test]
+    fn every_size_fits_the_smallest_supported_display() {
+        for m in ["mini", "normal", "expanded", "nonsense"] {
+            let (w, h) = size_of(m);
+            assert!(w <= 400.0 && h <= 330.0, "{m}");
+        }
+        assert_eq!(size_of("nonsense"), size_of("normal"));
+    }
 
     #[test]
     fn default_is_bottom_right_inside_the_work_area() {

@@ -20,7 +20,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const ZENO_VERSION: &str = "0.3.0";
+pub const ZENO_VERSION: &str = "0.4.0";
+/// Versions whose plugin format this one still reads: a plugin made for one
+/// of them keeps working after an upgrade.
+pub const COMPATIBLE: &[&str] = &[ZENO_VERSION, "0.3.0"];
 const MAX_MANIFEST: u64 = 64 * 1024;
 const MAX_COMMANDS: usize = 32;
 const MAX_STEPS: usize = 10;
@@ -150,7 +153,8 @@ pub fn validate(m: &Manifest, builtin: &dyn Fn(&str) -> bool) -> (Vec<String>, V
     if parse_semver(&m.version).is_none() {
         errors.push(format!("version \"{}\" is not a semantic version", m.version));
     }
-    match version_ok(&m.zeno, ZENO_VERSION) {
+    let fits = COMPATIBLE.iter().try_fold(false, |ok, v| version_ok(&m.zeno, v).map(|x| ok || x));
+    match fits {
         Ok(true) => {}
         Ok(false) => errors.push(format!("made for ZENO {}, this is {ZENO_VERSION}", m.zeno)),
         Err(_) => errors.push(format!("\"zeno\" range \"{}\" can't be read", m.zeno)),
@@ -249,6 +253,8 @@ mod tests {
     fn versions() {
         assert!(version_ok(">=0.3.0 <0.4.0", "0.3.0").unwrap());
         assert!(!version_ok(">=0.3.0 <0.4.0", "0.4.0").unwrap());
+        // A plugin made for 0.3 still loads after the upgrade to 0.4.
+        assert!(COMPATIBLE.iter().any(|v| version_ok(">=0.3.0 <0.4.0", v).unwrap()));
         assert!(version_ok("^0.3", "0.3.9").unwrap());
         assert!(!version_ok("^0.3", "0.4.0").unwrap());
         assert!(version_ok("0.3.x", "0.3.2").unwrap());

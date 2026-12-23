@@ -206,6 +206,8 @@ export default function App() {
       busy,
       review: ui.review?.title ?? null,
       listening,
+      steps: ui.task?.plan.map((p) => ({ text: p.summary, status: ui.task!.steps[p.ordinal]?.status ?? null })),
+      reply: ui.streaming?.text ?? [...ui.log].reverse().find((l) => l.role === "zeno")?.text ?? null,
     }).catch(() => {});
   }, [overlayWanted, label, ui, busy, currentStep, listening]);
 

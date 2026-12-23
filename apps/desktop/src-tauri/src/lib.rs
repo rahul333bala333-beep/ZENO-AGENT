@@ -456,6 +456,12 @@ fn overlay_drag(app: AppHandle) -> Option<(String, i32, i32)> {
     overlay::drag(&app)
 }
 
+/// Smaller or larger floating panel (its own buttons).
+#[tauri::command]
+fn overlay_size(app: AppHandle, mode: String) {
+    overlay::set_size(&app, &mode);
+}
+
 #[tauri::command]
 fn overlay_reset_position(app: AppHandle) {
     overlay::reset_position(&app);
@@ -1249,6 +1255,7 @@ pub fn run() {
             db_backup_now,
             overlay_drag,
             overlay_reset_position,
+            overlay_size,
             overlay_mic,
             refresh_apps,
             everyday_plan,
