@@ -403,7 +403,7 @@ impl NotepadAdapter for WinNotepad {
 }
 
 /// Unicode keystrokes, only while the target window stays in the foreground.
-fn send_unicode(text: &str, top: HWND, cancel: &CancelToken) -> Result<(), AdapterError> {
+pub(super) fn send_unicode(text: &str, top: HWND, cancel: &CancelToken) -> Result<(), AdapterError> {
     let norm = text.replace("\r\n", "\n");
     let chars: Vec<char> = norm.chars().collect();
     let total = chars.len();

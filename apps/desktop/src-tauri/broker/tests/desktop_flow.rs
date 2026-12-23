@@ -44,6 +44,11 @@ struct Fake {
     per: Mutex<std::collections::HashMap<isize, Rect>>,
     /// The media session's status ("playing", "paused") if one exists.
     media_status: Mutex<Option<String>>,
+    /// The editable text of the window and its selection.
+    doc: Mutex<Option<(String, Option<(usize, usize)>)>>,
+    items: Mutex<Vec<UiTarget>>,
+    drop_works: Mutex<bool>,
+    outputs: Mutex<Vec<AudioOutput>>,
 }
 
 impl Fake {
@@ -73,6 +78,58 @@ impl Fake {
 }
 
 impl DesktopAdapter for Fake {
+    fn text_field(&self, _: &Identity) -> Result<TextField, AdapterError> {
+        let d = self.doc.lock().clone().ok_or(AdapterError::Other("this window has no text I can edit".into()))?;
+        Ok(TextField { key: "ed".into(), name: "Text".into(), text: d.0, selection: d.1, writable: true })
+    }
+    fn select_text(&self, _: &Identity, _: &str, text: &str, a: usize, b: usize, _: &CancelToken) -> Result<String, AdapterError> {
+        let mut g = self.doc.lock();
+        let d = g.as_mut().ok_or(AdapterError::Stale)?;
+        if d.0 != text {
+            return Err(AdapterError::Stale);
+        }
+        d.1 = Some((a, b));
+        self.log(format!("select {a}..{b}"));
+        Ok(d.0.chars().skip(a).take(b - a).collect())
+    }
+    fn replace_selection(&self, _: &Identity, _: &str, text: &str, selected: &str, with: &str, _: &CancelToken) -> Result<String, AdapterError> {
+        let mut g = self.doc.lock();
+        let d = g.as_mut().ok_or(AdapterError::Stale)?;
+        let (a, b) = d.1.ok_or(AdapterError::Stale)?;
+        let c: Vec<char> = d.0.chars().collect();
+        if d.0 != text || c[a..b].iter().collect::<String>() != selected {
+            return Err(AdapterError::Stale);
+        }
+        d.0 = format!("{}{with}{}", c[..a].iter().collect::<String>(), c[b..].iter().collect::<String>());
+        d.1 = None;
+        self.log("replace".into());
+        Ok(d.0.clone())
+    }
+    fn find_items(&self, _: &Identity, name: &str) -> Result<Vec<UiTarget>, AdapterError> {
+        Ok(self.items.lock().iter().filter(|t| t.name.eq_ignore_ascii_case(name)).cloned().collect())
+    }
+    fn drag(&self, _: &Identity, a: &UiTarget, _: &Identity, b: &UiTarget, _: &CancelToken) -> Result<DragSeen, AdapterError> {
+        let mut items = self.items.lock();
+        if !items.contains(a) || !items.contains(b) {
+            return Err(AdapterError::Stale);
+        }
+        self.log(format!("drag {} -> {}", a.name, b.name));
+        let ok = *self.drop_works.lock();
+        if ok {
+            items.retain(|t| t.key != a.key);
+        }
+        Ok(DragSeen { left_source: ok, at_destination: false })
+    }
+    fn audio_outputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
+        Ok(self.outputs.lock().clone())
+    }
+    fn set_audio_output(&self, id: &str) -> Result<Vec<AudioOutput>, AdapterError> {
+        self.log(format!("output {id}"));
+        for o in self.outputs.lock().iter_mut() {
+            o.default = o.id == id;
+        }
+        self.audio_outputs()
+    }
     fn targets(&self, _: &Identity) -> Result<Vec<UiTarget>, AdapterError> {
         Ok(self.ui.lock().clone())
     }
@@ -1802,3 +1859,238 @@ fn explaining_an_error_reads_the_window_and_uses_the_model_or_says_what_it_saw()
     assert!(saw.lock().contains("Window title"), "the window text went to the model as data");
 }
 
+
+// ------------------------------------------------ 0.4.0: the five features
+
+fn text_rig(text: &str) -> Rig {
+    let r = rig(&[("app", "notepad")]);
+    r.d.add(win(10, 100, "notepad", "plan.txt - Notepad"), true);
+    *r.d.doc.lock() = Some((text.into(), None));
+    r
+}
+
+fn text_of(r: &Rig) -> String {
+    r.d.doc.lock().clone().unwrap().0
+}
+
+#[test]
+fn select_the_last_sentence_then_replace_it_after_a_preview() {
+    const T: &str = "Buy milk. The meeting is at four.";
+    let r = text_rig(T);
+    let h = answer_review(&r, true);
+    // The SOP's own example, in one breath; "and" stays literal text.
+    let o = r.b.handle("Select the last sentence. Replace it with Meeting at five and bring tea", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(text_of(&r), "Buy milk. Meeting at five and bring tea.");
+    let (title, details) = reviews_seen(&r).pop().unwrap();
+    assert!(title.contains("Notepad"), "{title}");
+    assert!(details.iter().any(|d| d == "- The meeting is at four.") && details.iter().any(|d| d == "+ Meeting at five and bring tea."), "{details:?}");
+    // Undo puts back exactly the old text, and only if nothing changed since.
+    let o = r.b.handle("undo that", Source::Voice);
+    assert_eq!((o.label, text_of(&r).as_str()), (Some("Verified"), T), "{}", o.reply);
+}
+
+#[test]
+fn text_edits_need_the_grant_the_review_and_an_unchanged_text() {
+    let r = text_rig("One two. Three four.");
+    let h = answer_review(&r, false);
+    let o = r.b.handle("delete the first sentence", Source::Typed);
+    assert!(h.join().unwrap());
+    assert_ne!(o.label, Some("Verified"));
+    assert_eq!(text_of(&r), "One two. Three four.", "denied: nothing changed");
+    // The user types while the review is open: the approval is for the old text.
+    let (b, ev, d) = (r.b.clone(), r.ev.clone(), r.d.clone());
+    let n = reviews_seen(&r).len();
+    let t = std::thread::spawn(move || loop {
+        let id = ev.lock().iter().filter_map(|e| if let BrokerEvent::Review { review_id, .. } = e { Some(review_id.clone()) } else { None }).nth(n);
+        if let Some(id) = id {
+            d.doc.lock().as_mut().unwrap().0.push_str(" Five.");
+            return b.resolve_review(&id, true);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    });
+    let o = r.b.handle("delete the last sentence", Source::Typed);
+    t.join().unwrap().unwrap();
+    assert_ne!(o.label, Some("Verified"), "{}", o.reply);
+    assert_eq!(text_of(&r), "One two. Three four. Five.");
+    // A deletion can be undone too.
+    let h = answer_review(&r, true);
+    assert_eq!(r.b.handle("delete the first sentence", Source::Typed).label, Some("Verified"));
+    h.join().unwrap();
+    assert_eq!(text_of(&r), " Three four. Five.");
+    assert_eq!(r.b.handle("undo that", Source::Typed).label, Some("Verified"));
+    assert_eq!(text_of(&r), "One two. Three four. Five.");
+    // Ambiguous or absent text asks; without the grant nothing is read.
+    assert!(r.b.handle("select line 7", Source::Typed).reply.contains("only 1 line"));
+    r.b.set_grant("app", "notepad", false).unwrap();
+    let o = r.b.handle("select the last word", Source::Typed);
+    assert!(o.reply.contains("not in your grants"), "{}", o.reply);
+}
+
+#[test]
+fn drag_and_drop_is_reviewed_and_only_believed_when_something_moved() {
+    let r = rig(&[("app", "explorer")]);
+    r.d.add(win(20, 200, "explorer", "Work - File Explorer"), true);
+    *r.d.items.lock() = vec![ut("1", "report.pdf", 200, 200), ut("2", "Archive", 200, 300), ut("3", "notes", 200, 400), ut("4", "notes", 200, 500)];
+    *r.d.drop_works.lock() = true;
+    // Two things with the same name: a question, no mouse input.
+    let o = r.b.handle("drag notes to Archive", Source::Voice);
+    assert!(o.reply.contains("2 things here are called"), "{}", o.reply);
+    assert!(r.b.handle("drag budget.xlsx to Archive", Source::Voice).reply.contains("don't see"));
+    assert_eq!(r.d.called("drag"), 0);
+    let h = answer_review(&r, true);
+    let o = r.b.handle("drag report.pdf into the Archive folder", Source::Voice);
+    assert!(h.join().unwrap());
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(reviews_seen(&r).pop().unwrap().1.iter().any(|d| d.contains("moves the file")));
+    // Nothing moved: unverified, said plainly.
+    *r.d.drop_works.lock() = false;
+    r.d.items.lock().push(ut("9", "photo.png", 200, 600));
+    let h = answer_review(&r, true);
+    let o = r.b.handle("drag photo.png onto Archive", Source::Voice);
+    h.join().unwrap();
+    assert_eq!(o.label, Some("Unverified"), "{}", o.reply);
+    assert!(o.reply.contains("nothing visibly changed"));
+}
+
+#[test]
+fn sound_output_switches_after_a_review_and_back() {
+    let r = rig(&[("connector", "audio")]);
+    let out = |id: &str, name: &str, default| AudioOutput { id: id.into(), name: name.into(), default };
+    *r.d.outputs.lock() = vec![out("a", "Speakers (Realtek)", true), out("b", "Headphones (Sony)", false), out("c", "Headset (Jabra)", false)];
+    assert!(r.b.handle("what sound outputs do I have", Source::Voice).reply.contains("Speakers (Realtek) (in use)"));
+    let o = r.b.handle("switch the sound to my headset", Source::Voice);
+    assert!(o.reply.starts_with("Which one"), "two fit: {}", o.reply);
+    let h = answer_review(&r, true);
+    let o = r.b.handle("switch the sound to jabra", Source::Voice);
+    h.join().unwrap();
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(r.d.outputs.lock()[2].default);
+    assert_eq!(r.b.handle("undo that", Source::Voice).label, Some("Verified"));
+    assert!(r.d.outputs.lock()[0].default);
+    // Volume commands are still volume commands.
+    assert_eq!(r.b.handle("set the sound to 40", Source::Voice).label, Some("Verified"));
+    assert_eq!(*r.d.volume.lock(), 40);
+}
+
+fn project_rig(files: &[(&str, &str)]) -> (Rig, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    for (f, t) in files {
+        let p = dir.path().join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, t).unwrap();
+    }
+    let r = rig(&[("folder", &dir.path().to_string_lossy())]);
+    r.b.set_preference("project_aliases", &serde_json::json!({"demo": dir.path().to_string_lossy()}).to_string()).unwrap();
+    (r, dir)
+}
+
+fn wait_job(r: &Rig) -> String {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(40) {
+        if let Some(j) = r.b.list_jobs().first().filter(|j| j.state != "running") {
+            return j.state.clone();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    "timeout".into()
+}
+
+#[test]
+fn a_model_fix_is_shown_as_a_diff_and_written_only_after_the_review() {
+    const SRC: &str = "export const port: number = \"3000\";\nexport const host = \"localhost\";\n";
+    let (r, dir) = project_rig(&[("src/config.ts", SRC), ("package.json", r#"{"scripts":{"build":"node fail.js"}}"#), ("fail.js", "console.log(\"src/config.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\"); process.exit(2)")]);
+    let file = dir.path().join("src/config.ts");
+    assert!(r.b.handle("suggest a fix for demo", Source::Typed).reply.contains("haven't built"));
+    let h = answer_review(&r, true);
+    r.b.handle("check demo for errors", Source::Typed);
+    h.join().unwrap();
+    assert_eq!(wait_job(&r), "failed");
+    // No model: said plainly, nothing written.
+    assert!(r.b.handle("fix the errors in demo", Source::Typed).reply.contains("needs a conversation model"));
+    let asked: Arc<Mutex<Vec<String>>> = Default::default();
+    let a2 = asked.clone();
+    r.b.set_chat(Some(Arc::new(move |q: &zeno_broker::dialogue::ChatRequest, _: &mut dyn FnMut(&str) -> bool| {
+        a2.lock().push(q.messages.last().unwrap().text.clone());
+        Ok("```ts\nexport const port: number = 3000;\nexport const host = \"localhost\";\n```".into())
+    })));
+    r.b.set_preference("ai_provider", "claude").unwrap();
+    assert!(r.b.handle("fix the errors in demo", Source::Typed).reply.contains("cloud model"), "code never goes to a cloud model without standing consent");
+    assert!(asked.lock().is_empty());
+    r.b.set_preference("ai_provider", "ollama").unwrap();
+    // Denied: the file is untouched.
+    let h = answer_review(&r, false);
+    r.b.handle("fix the errors in demo", Source::Typed);
+    h.join().unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), SRC);
+    assert!(asked.lock()[0].contains("TS2322") && asked.lock()[0].contains("port: number"));
+    let h = answer_review(&r, true);
+    let o = r.b.handle("fix the errors in demo", Source::Typed);
+    h.join().unwrap();
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    let d = reviews_seen(&r).pop().unwrap().1;
+    assert!(d.iter().any(|l| l == "- export const port: number = \"3000\";") && d.iter().any(|l| l == "+ export const port: number = 3000;"), "{d:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), SRC.replace("\"3000\"", "3000"));
+    assert_eq!(r.b.handle("undo that", Source::Typed).label, Some("Verified"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), SRC);
+}
+
+/// Real npm, offline: the dependency is a folder of the project itself.
+#[test]
+fn dependencies_install_after_a_review_without_running_package_code() {
+    let (r, dir) = project_rig(&[
+        ("package.json", r#"{"name":"demo","version":"1.0.0","dependencies":{"tiny":"file:tiny"}}"#),
+        ("tiny/package.json", r#"{"name":"tiny","version":"1.0.0","scripts":{"postinstall":"node -e \"require('fs').writeFileSync('ran.txt','x')\""}}"#),
+    ]);
+    let h = answer_review(&r, false);
+    r.b.handle("install the dependencies for demo", Source::Voice);
+    h.join().unwrap();
+    assert!(!dir.path().join("node_modules").exists(), "denied: nothing installed");
+    let h = answer_review(&r, true);
+    let o = r.b.handle("install the dependencies for demo", Source::Voice);
+    h.join().unwrap();
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    let d = reviews_seen(&r).pop().unwrap().1.join("\n");
+    assert!(d.contains("--ignore-scripts") && d.contains("Working directory") && d.contains("tiny (file:tiny)"), "{d}");
+    assert_eq!(wait_job(&r), "succeeded");
+    assert!(dir.path().join("node_modules/.package-lock.json").exists());
+    assert!(!dir.path().join("tiny/ran.txt").exists(), "package code didn't run");
+    assert!(notices(&r, "Script finished") == 1);
+}
+
+#[test]
+fn the_new_commands_parse_and_leave_the_old_ones_alone() {
+    use zeno_broker::actions::{parse_steps, Action::*, Target};
+    use zeno_broker::textedit::{EditOp, Pos, Span};
+    let one = |s: &str| parse_steps(s).unwrap_or_else(|| panic!("no parse: {s}")).remove(0);
+    assert_eq!(one("select the second paragraph"), SelectText { span: Span::Paragraph(Pos::Nth(2)) });
+    assert_eq!(one("select from Buy milk to four"), SelectText { span: Span::Between("Buy milk".into(), "four".into()) });
+    assert_eq!(one("kadaisi sentence select pannu"), SelectText { span: Span::Sentence(Pos::Last) });
+    assert_eq!(one("make the first word uppercase"), EditText { span: Span::Word(Pos::First), op: EditOp::Upper });
+    assert_eq!(one("add Kind regards after the last line"), EditText { span: Span::Line(Pos::Last), op: EditOp::InsertAfter("Kind regards".into()) });
+    assert_eq!(one("sound-a headset-ku maathu"), SetAudioOutput { name: "headset".into() });
+    assert_eq!(one("install the dependencies of stayzy with install scripts"), InstallDeps { project: "stayzy".into(), scripts: true });
+    assert_eq!(one("fix the build errors in stayzy"), FixErrors { project: "stayzy".into() });
+    // Unchanged neighbours.
+    assert_eq!(one("select 3"), Choose { n: 3 });
+    assert_eq!(one("drag this to display two"), MoveToDisplay { target: Target::This, display: 2 });
+    assert_eq!(one("delete result 3"), RecycleResults { indexes: vec![3] });
+    assert_eq!(one("replace 'cat' with 'dog'"), ReplaceText { find: "cat".into(), with: "dog".into() });
+    assert_eq!(one("press select all"), Keys { chord: "Ctrl+A".into() });
+    assert_eq!(one("select the Save as option"), Click { name: "Save as".into() });
+}
+
+/// Regression: a read and a write inside one spoken step, followed by another
+/// write step, each keep their own audit row.
+#[test]
+fn a_step_that_reads_and_writes_does_not_block_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("plan.txt"), "The plan has three parts. First we build. Then we test. Then we ship.").unwrap();
+    let r = rig(&[("folder", &dir.path().to_string_lossy())]);
+    let o = r.b.handle("save a summary of plan.txt then create a folder called done", Source::Typed);
+    assert_eq!(o.label, Some("Verified"), "{}", o.reply);
+    assert!(dir.path().join("plan - summary.txt").exists() && dir.path().join("done").is_dir());
+    let steps = r.b.task_steps(&r.b.list_tasks(1)[0].id);
+    assert_eq!(steps.len(), 3, "{:?}", steps.iter().map(|s| s.tool.clone()).collect::<Vec<_>>());
+}

@@ -359,7 +359,7 @@ impl Broker {
             Ok(d) => d,
             Err(e) => return e,
         };
-        let db = match self.load_doc(ctx, ord + 1, b, "compare") {
+        let db = match self.load_doc(ctx, ord, b, "compare") {
             Ok(d) => d,
             Err(e) => return e,
         };
@@ -426,7 +426,7 @@ impl Broker {
         let out = free_name(&dir, &format!("{stem} - summary.txt"));
         let body = format!("Summary of {} (made by ZENO, {})\n\n{summary}\n", d.name, ids::now_rfc3339());
         let o2 = out.clone();
-        let res = self.step(ctx, ord + 1, "doc.write_summary", None, json!({"folder": key, "path": files::display(&out)}), true, |_| {
+        let res = self.step(ctx, ord, "doc.write_summary", None, json!({"folder": key, "path": files::display(&out)}), true, |_| {
             if o2.exists() {
                 return Err((StepStatus::Refused, ErrorCode::InvalidArgument, "the file appeared meanwhile; nothing written".into()));
             }

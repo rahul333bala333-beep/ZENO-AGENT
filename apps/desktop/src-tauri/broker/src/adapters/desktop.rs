@@ -269,6 +269,36 @@ pub struct AudioState {
     pub muted: bool,
 }
 
+/// One active playback device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AudioOutput {
+    /// Windows endpoint id.
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+}
+
+/// An editable text area of a window. Offsets are characters of `text`,
+/// whose lines end with '\n'.
+#[derive(Debug, Clone, Serialize)]
+pub struct TextField {
+    /// UIA runtime id: this exact field while it lives.
+    pub key: String,
+    pub name: String,
+    pub text: String,
+    pub selection: Option<(usize, usize)>,
+    pub writable: bool,
+}
+
+/// What was observed after a drag.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DragSeen {
+    /// The dragged item is no longer where it was.
+    pub left_source: bool,
+    /// An item with its name is now inside the destination and wasn't before.
+    pub at_destination: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaState {
     pub app: String,
@@ -452,6 +482,39 @@ pub trait DesktopAdapter: Send + Sync {
     /// Press (invoke / select / toggle / expand) or focus exactly this
     /// control, after checking it still has the same identity, name and place.
     fn activate(&self, _id: &Identity, _t: &UiTarget, _cancel: &CancelToken) -> Result<Invoked, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// The text field with the keyboard focus, else the window's largest
+    /// editable text area. Password fields are refused.
+    fn text_field(&self, _id: &Identity) -> Result<TextField, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Select characters `start..end` of the field, only while its text is
+    /// still `text`; returns the selected text read back.
+    fn select_text(&self, _id: &Identity, _key: &str, _text: &str, _start: usize, _end: usize, _cancel: &CancelToken) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Replace the current selection (which must be exactly `selected` in
+    /// `text`) and return the field's text afterwards.
+    fn replace_selection(&self, _id: &Identity, _key: &str, _text: &str, _selected: &str, _with: &str, _cancel: &CancelToken) -> Result<String, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Visible elements with this name (exact, else unique start), also lists,
+    /// panes and documents: possible ends of a drag.
+    fn find_items(&self, _id: &Identity, _name: &str) -> Result<Vec<UiTarget>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Drag one exact element onto another with the mouse. Both must still be
+    /// the same element in the same place and not covered; the user taking
+    /// the mouse, or a stop, abandons the drag with Esc.
+    fn drag(&self, _from: &Identity, _a: &UiTarget, _to: &Identity, _b: &UiTarget, _cancel: &CancelToken) -> Result<DragSeen, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    fn audio_outputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
+        Err(AdapterError::Unsupported)
+    }
+    /// Make this the default playback device; returns the devices read back.
+    fn set_audio_output(&self, _id: &str) -> Result<Vec<AudioOutput>, AdapterError> {
         Err(AdapterError::Unsupported)
     }
     /// Read the clipboard's text once (never cached).

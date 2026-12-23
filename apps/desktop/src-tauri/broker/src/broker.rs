@@ -1106,7 +1106,14 @@ impl Broker {
         let operation_id = ids::op_id();
         {
             let st = self.store.lock();
-            let _ = st.insert_step(&p.step_id, ctx.task_id, ctx.revision, ordinal, &p.tool);
+            // One spoken step can take several (read, then write): the later
+            // ones get their own row, or the write's audit record would have
+            // nothing to belong to and be refused.
+            for k in 0..50 {
+                if st.insert_step(&p.step_id, ctx.task_id, ctx.revision, ordinal + k * 1000, &p.tool).is_ok() {
+                    break;
+                }
+            }
         }
         let outcome = match self.precheck(ctx, p) {
             Err(e) => Err(e),

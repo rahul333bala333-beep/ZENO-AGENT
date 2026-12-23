@@ -17,6 +17,7 @@ pub mod calendar;
 pub mod browser;
 pub mod cancel;
 pub mod clip;
+pub mod codefix;
 pub mod concepts;
 pub mod contracts;
 pub mod desktop_exec;
@@ -47,6 +48,7 @@ pub mod store;
 pub mod targets;
 pub mod task;
 pub mod text;
+pub mod textedit;
 pub mod winselect;
 
 pub use broker::{Broker, BrokerConfig, BrokerEvent, EventSink};

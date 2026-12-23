@@ -21,7 +21,9 @@ use std::sync::LazyLock;
 /// changes, lock / sleep / delayed restart and shutdown (reviewed),
 /// Settings routes, reminders and timers, opt-in alert rules, "why did you
 /// tell me", daily briefing.
-pub const PARSER_VERSION: &str = "1.2.0";
+/// 1.3.0: selecting and editing text, drag and drop, sound output, code
+/// corrections, dependency installs.
+pub const PARSER_VERSION: &str = "1.3.0";
 pub const MAX_INPUT_CHARS: usize = 10_000;
 
 /// Wake word, including common speech-recognition spellings of "Zeno"
@@ -229,6 +231,10 @@ fn carries_user_text(i: &Intent) -> bool {
                         | OpenProject { .. }
                         | RunScript { .. }
                         | OpenFolder { .. }
+                        | SelectText { .. }
+                        | EditText { .. }
+                        | DragDrop { .. }
+                        | SetAudioOutput { .. }
                 )
             })
         })

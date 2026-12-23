@@ -191,7 +191,8 @@ impl Broker {
                 let lines: Vec<String> = j.output.lock().iter().cloned().collect();
                 let errs = crate::devtools::build_errors(&lines);
                 let state = j.state.lock().clone();
-                Done::ok(format!("{} ({state}): {}", j.title, crate::devtools::describe_errors(&errs)))
+                let hint = if errs.iter().any(|e| e.file.is_some()) { " Say \"suggest a fix\" to see a correction first." } else { "" };
+                Done::ok(format!("{} ({state}): {}{hint}", j.title, crate::devtools::describe_errors(&errs)))
             }
             ReplaceText { find, with } => {
                 let Some((r, id)) = self.targets.lock().latest_editor() else {

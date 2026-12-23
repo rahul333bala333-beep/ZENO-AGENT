@@ -7,6 +7,7 @@
 //! scroll pages, result numbers). Literal text ("type ...") is never changed.
 
 use crate::adapters::desktop::{MediaOp, ScrollDir, SessionOp, ShowCmd};
+use crate::textedit::{EditOp, Pos, Span};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -241,6 +242,21 @@ pub enum Action {
     /// "What does this error mean?" / "explain my screen": the window in
     /// front, read (UIA text, then OCR) and explained.
     ExplainScreen { error: bool },
+    /// "Select the last sentence" in the window in front.
+    SelectText { span: Span },
+    /// "Replace it with …", "delete the last sentence" (reviewed preview).
+    EditText { span: Span, op: EditOp },
+    /// "Drag report.pdf onto Archive" (reviewed; both ends are checked).
+    DragDrop { item: String, dest: String },
+    /// "What sound outputs do I have?"
+    AudioOutputs,
+    /// "Switch the sound to my headset" (reviewed).
+    SetAudioOutput { name: String },
+    /// "Suggest a fix for the build error": a reviewed diff.
+    FixErrors { project: String },
+    /// "Install the dependencies of stayzy" (reviewed; `scripts` = packages
+    /// may run their install code).
+    InstallDeps { project: String, scripts: bool },
 }
 
 impl Action {
@@ -375,6 +391,16 @@ impl Action {
             EmailImportant => "Find important email".into(),
             EmailFrom { name } => format!("Find email from {name}"),
             EmailReply { index, .. } => format!("Draft a reply to email {index} (review)"),
+            SelectText { span } => format!("Select {}", span.label()),
+            EditText { span, op } => match op {
+                EditOp::Delete => format!("Delete {} (review)", span.label()),
+                _ => format!("Change {} (review)", span.label()),
+            },
+            DragDrop { item, dest } => format!("Drag \"{item}\" onto \"{dest}\" (review)"),
+            AudioOutputs => "List the sound outputs".into(),
+            SetAudioOutput { name } => format!("Send sound to {name} (review)"),
+            FixErrors { project } => format!("Suggest a fix for {} (review)", if project.is_empty() { "the project" } else { project }),
+            InstallDeps { project, .. } => format!("Install the dependencies of {} (review)", if project.is_empty() { "the project" } else { project }),
             ExplainScreen { error } => if *error { "Explain the error on screen".into() } else { "Explain the window in front".into() },
             PageSummary => "Summarize the page".into(),
             PageRead => "Read the page".into(),
@@ -578,6 +604,115 @@ rx!(EMAIL_REPLY, r"(?is)^reply\s+to\s+(?:email|mail|message)\s+(?:number\s+)?(?P
 rx!(PREPARE_EVENT, r"(?is)^(?:prepare|create|make|add|draft)\s+(?:a\s+)?(?:calendar\s+)?(?:entry|event|meeting|appointment)\s+(?:for\s+|called\s+)?(?P<title>.+?)\s+(?P<when>(?:today|tomorrow|at|in)\b.+?)(?:\s+for\s+(?P<mins>\d{1,3})\s+minutes)?$");
 rx!(SAVE_ROUTINE, r#"^(?:when\s+i\s+say|create\s+(?:a\s+)?routine\s+(?:called|named))\s+["']?(?P<name>[\w .'-]{2,40}?)["']?\s*(?:,\s*(?:then\s+)?|\s+then\s+)(?:you\s+)?(?:should\s+)?(?P<steps>.+)$"#);
 
+const UNIT: &str = r"(?:the\s+|that\s+|this\s+)?(?:(?P<pos>first|second|third|fourth|fifth|last|final|kadaisi|mudhal|previous)\s+)?(?P<unit>sentence|line|paragraph|word|vaarthai|vari)(?:\s+(?:number\s+)?(?P<n>[a-z0-9]+))?";
+rx!(SEL_UNIT, &format!(r"(?i)^(?:select|highlight|mark)\s+{UNIT}$"));
+rx!(SEL_UNIT_TA, &format!(r"(?i)^{UNIT}(?:-?a|-?ai|-?ah)?\s+(?:select|highlight)\s+pannu(?:nga)?$"));
+rx!(SEL_BETWEEN, r#"(?i)^(?:select|highlight)\s+(?:the\s+text\s+|everything\s+)?from\s+["“']?(?P<a>.+?)["”']?\s+(?:to|until|through|up\s+to)\s+["”“']?(?P<b>.+?)["”']?$"#);
+rx!(SEL_PHRASE, r#"(?i)^(?:select|highlight)\s+(?:the\s+)?(?:(?:text|words?|phrase)\s+["“']?(?P<a>.+?)["”']?|["“](?P<b>.+?)["”])$"#);
+rx!(EDIT_CUR, r"(?is)^(?:replace|change)\s+(?:it|that|this|the\s+selection|the\s+selected\s+text|selected\s+text)\s+(?:with|to|by)\s+(?P<with>.+)$");
+rx!(EDIT_UNIT, &format!(r"(?is)^(?:replace|change)\s+{UNIT}\s+(?:with|to|by)\s+(?P<with>.+)$"));
+rx!(DEL_CUR, r"(?i)^(?:delete|remove|erase)\s+(?:the\s+selection|the\s+selected\s+text|selected\s+text)$");
+rx!(DEL_UNIT, &format!(r"(?i)^(?:delete|remove|erase)\s+{UNIT}$"));
+rx!(CASE_EDIT, &format!(r"(?i)^(?:make|change|turn|convert)\s+(?:(?P<cur>it|that|this|the\s+selection|the\s+selected\s+text)|{UNIT})\s+(?:in|into\s+|to\s+|)\s*(?P<case>upper\s*case|capitals?|all\s+caps|lower\s*case|small\s+letters)$"));
+rx!(INSERT_AT, &format!(r"(?is)^(?:insert|add)\s+(?P<text>.+?)\s+(?P<where>before|after)\s+(?:(?P<cur>the\s+selection|the\s+selected\s+text)|{UNIT})$"));
+rx!(DRAG, r#"(?i)^drag\s+(?:and\s+drop\s+)?(?:the\s+)?(?:file\s+|item\s+)?["“]?(?P<a>.+?)["”]?\s+(?:and\s+drop\s+(?:it\s+)?)?(?:onto|on\s+to|into|in\s+to|to|on|over)\s+(?:the\s+)?["“]?(?P<b>.+?)["”]?(?:\s+folder)?$"#);
+const SOUND: &str = r"(?:sound|audio|music|output|speakers?|sound\s+output|audio\s+output|output\s+device|audio\s+device)";
+rx!(OUT_LIST, &format!(r"^(?:what|which|list|show(?:\s+me)?)\s+(?:are\s+)?(?:the\s+|my\s+|all\s+)*(?:sound|audio|playback)\s+(?:outputs?|devices?|output\s+devices?)(?:\s+(?:do\s+i\s+have|are\s+(?:there|available|connected)))?$|^where\s+is\s+(?:the\s+|my\s+)?{SOUND}\s+(?:playing|going)$"));
+rx!(OUT_SET, &format!(r"^(?:switch|change|move|send|route|set|put)\s+(?:the\s+|my\s+)?{SOUND}\s+(?:over\s+)?(?:to|through|on)\s+(?:the\s+|my\s+)?(?P<d>.+?)$|^(?:play|use)\s+(?:the\s+)?(?:sound|audio|music)\s+(?:through|on|from)\s+(?:the\s+|my\s+)?(?P<d2>.+?)$"));
+rx!(OUT_SET2, r"^(?:switch|change)\s+to\s+(?:the\s+|my\s+)?(?P<d>headset|headphones?|earphones?|earbuds|buds|airpods|(?:laptop\s+)?speakers?|tv|hdmi)$|^use\s+(?:the\s+|my\s+)?(?P<d2>headset|headphones?|earphones?|earbuds|airpods|(?:laptop\s+)?speakers?)(?:\s+for\s+(?:sound|audio))?$|^(?:sound|audio)(?:-?a|-?ai)?\s+(?P<d3>.+?)(?:-?ku|-?kku|-?la)\s+(?:maathu|maatthu|anuppu|vai|podu|switch\s+pannu)$");
+rx!(FIX_ERRORS, r"^(?:fix|correct|solve|repair)\s+(?:the\s+|that\s+|this\s+|those\s+)?(?:build\s+|compile\s+|code\s+|compiler\s+)?(?:errors?|bugs?|build|code)(?:\s+(?:in|of|for)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?)(?:\s+project)?)?$|^(?:suggest|propose|show(?:\s+me)?|give\s+me)\s+(?:a\s+|the\s+)?(?:fix|correction)(?:\s+for\s+(?:the\s+|that\s+|this\s+)?(?:build\s+)?(?:errors?|it|that))?(?:\s+(?:in|of|for)\s+(?:the\s+|my\s+)?(?P<p2>[\w .-]+?)(?:\s+project)?)?$|^(?:(?P<p3>[\w .-]+?)\s+)?errors?(?:-?a|-?ah|-?ai)?\s+(?:fix|sari)\s+pannu$");
+rx!(INSTALL_DEPS, r"^(?:install|update|get|download)\s+(?:the\s+|all\s+|all\s+the\s+|my\s+)?(?:project\s+|npm\s+|python\s+|pip\s+)?(?:dependencies|deps|packages|node\s+modules|requirements)(?:\s+(?:in|of|for)\s+(?:the\s+|my\s+)?(?P<p>[\w .-]+?)(?:\s+project)?)?(?P<s>\s+with\s+(?:the\s+)?install\s+scripts)?$|^(?:run\s+)?npm\s+(?:install|ci)(?:\s+(?:in|for)\s+(?:the\s+|my\s+)?(?P<p2>[\w .-]+?)(?:\s+project)?)?$|^(?P<p3>[\w .-]+?)\s+dependencies\s+install\s+pannu$");
+
+fn unit_span(c: &regex::Captures) -> Option<Span> {
+    let pos = match (c.name("pos").map(|m| m.as_str().to_lowercase()), c.name("n")) {
+        (Some(p), None) => match p.as_str() {
+            "first" | "mudhal" => Pos::First,
+            "last" | "final" | "kadaisi" | "previous" => Pos::Last,
+            "second" => Pos::Nth(2),
+            "third" => Pos::Nth(3),
+            "fourth" => Pos::Nth(4),
+            _ => Pos::Nth(5),
+        },
+        (None, Some(n)) => Pos::Nth(number(&n.as_str().to_lowercase()).filter(|n| *n >= 1)?),
+        _ => return None,
+    };
+    Some(match c["unit"].to_lowercase().as_str() {
+        "sentence" => Span::Sentence(pos),
+        "line" | "vari" => Span::Line(pos),
+        "paragraph" => Span::Paragraph(pos),
+        _ => Span::Word(pos),
+    })
+}
+
+/// Selecting and editing text, dragging, the sound output, code fixes and
+/// dependencies. Tried first: "delete the last line" is not a file command.
+fn parse_edit(n: &str, raw: &str) -> Option<Action> {
+    use Action::*;
+    let r = raw.trim();
+    let r_cmd = r.trim_end_matches(['.', '!', '?', ',']).trim();
+    let lit = |s: &str| Some(crate::parser::clean_literal(s)).filter(|t| !t.trim().is_empty() && t.chars().count() <= 2000);
+    if matches!(n, "select all the text" | "select everything" | "select all text" | "select the whole text" | "ellathayum select pannu") {
+        return Some(SelectText { span: Span::All });
+    }
+    if let Some(c) = SEL_UNIT.captures(r_cmd).or_else(|| SEL_UNIT_TA.captures(r_cmd)) {
+        return Some(SelectText { span: unit_span(&c)? });
+    }
+    if let Some(c) = SEL_BETWEEN.captures(r_cmd) {
+        return Some(SelectText { span: Span::Between(c["a"].trim().into(), c["b"].trim().into()) });
+    }
+    if let Some(c) = SEL_PHRASE.captures(r_cmd) {
+        return Some(SelectText { span: Span::Phrase(c.name("a").or(c.name("b"))?.as_str().trim().into()) });
+    }
+    if let Some(c) = CASE_EDIT.captures(r_cmd) {
+        let span = if c.name("cur").is_some() { Span::Current } else { unit_span(&c)? };
+        let up = { let k = c["case"].to_lowercase(); k.starts_with("upper") || k.contains("cap") };
+        return Some(EditText { span, op: if up { EditOp::Upper } else { EditOp::Lower } });
+    }
+    if let Some(c) = EDIT_CUR.captures(r) {
+        return Some(EditText { span: Span::Current, op: EditOp::Replace(lit(&c["with"])?) });
+    }
+    if let Some(c) = EDIT_UNIT.captures(r) {
+        return Some(EditText { span: unit_span(&c)?, op: EditOp::Replace(lit(&c["with"])?) });
+    }
+    if DEL_CUR.is_match(r_cmd) {
+        return Some(EditText { span: Span::Current, op: EditOp::Delete });
+    }
+    if let Some(c) = DEL_UNIT.captures(r_cmd) {
+        return Some(EditText { span: unit_span(&c)?, op: EditOp::Delete });
+    }
+    if let Some(c) = INSERT_AT.captures(r_cmd) {
+        let span = if c.name("cur").is_some() { Span::Current } else { unit_span(&c)? };
+        let t = lit(&c["text"])?;
+        return Some(EditText { span, op: if c["where"].eq_ignore_ascii_case("before") { EditOp::InsertBefore(t) } else { EditOp::InsertAfter(t) } });
+    }
+    if OUT_LIST.is_match(n) {
+        return Some(AudioOutputs);
+    }
+    if let Some(c) = OUT_SET2.captures(n).or_else(|| OUT_SET.captures(n)) {
+        let d = ["d", "d2", "d3"].iter().find_map(|k| c.name(k)).map(|m| m.as_str().trim().to_string())?;
+        // "set the sound to 40", "turn the sound on" are volume commands.
+        if number(&d).is_none() && !matches!(d.as_str(), "on" | "off" | "mute" | "max" | "maximum" | "full" | "minimum" | "half" | "zero") && d.chars().count() <= 60 {
+            return Some(SetAudioOutput { name: d });
+        }
+    }
+    if !TO_DISPLAY.is_match(n) {
+        if let Some(c) = DRAG.captures(r_cmd) {
+            let (a, b) = (c["a"].trim(), c["b"].trim());
+            if !matches!(a.to_lowercase().as_str(), "it" | "this" | "that" | "this window" | "the window") && a.chars().count() <= 120 && b.chars().count() <= 120 {
+                return Some(DragDrop { item: a.into(), dest: b.into() });
+            }
+        }
+    }
+    let project = |c: &regex::Captures| ["p", "p2", "p3"].iter().find_map(|k| c.name(k)).map(|m| m.as_str().trim().to_string()).unwrap_or_default();
+    if let Some(c) = INSTALL_DEPS.captures(n) {
+        return Some(InstallDeps { project: project(&c), scripts: c.name("s").is_some() });
+    }
+    if let Some(c) = FIX_ERRORS.captures(n) {
+        return Some(FixErrors { project: project(&c) });
+    }
+    None
+}
+
 /// Split a multi-step command at top-level step separators.
 pub fn split_steps(s: &str) -> Vec<String> {
     static SEP: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s*(?:,\s*and\s+then\s+|,\s*then\s+|\s+and\s+then\s+|\s+then\s+|;\s*|\.\s+|,\s+and\s+|\s+and\s+|,\s+|\s+aprom\s+|\s+appuram\s+|\s+piragu\s+)"));
@@ -700,6 +835,9 @@ fn indexes(s: &str) -> Option<Vec<usize>> {
 /// terminator); `raw` keeps the user's casing for literal text.
 pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
     use Action::*;
+    if let Some(a) = parse_edit(n, raw) {
+        return Some(a);
+    }
     let simple: &[(&[&str], Action)] = &[
         (&["what's on my screen", "what is on my screen", "what's on the screen", "what am i looking at", "describe the screen", "describe this window", "describe my screen", "screen-la enna irukku", "screen la enna irukku", "திரையில் என்ன இருக்கு"], DescribeScreen),
         (&["read the screen", "read my screen", "read this window", "read the text on screen", "read what's on screen", "read this page"], ReadScreen),
@@ -1335,7 +1473,7 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let raw = raw.trim();
     // A routine definition or literal typing consumes the rest of the line.
     if let Some(a) = parse_one(&normalise(raw), raw) {
-        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. } | Action::EmailReply { .. } | Action::PrepareEvent { .. }) || !looks_multi(raw) {
+        if matches!(a, Action::SaveRoutine { .. } | Action::TypeText { .. } | Action::WebSearch { .. } | Action::Remind { .. } | Action::DraftMessage { .. } | Action::OrganizePreview { .. } | Action::Arrange { .. } | Action::DocCompare { .. } | Action::DocAsk { .. } | Action::DocSearch { .. } | Action::CreateFile { .. } | Action::CopyResults { .. } | Action::Compress { .. } | Action::ScheduleRoutine { .. } | Action::FillField { .. } | Action::ReplaceText { .. } | Action::EditText { .. } | Action::DragDrop { .. } | Action::EmailReply { .. } | Action::PrepareEvent { .. }) || !looks_multi(raw) {
             return Some(vec![a]);
         }
     }
@@ -1346,6 +1484,14 @@ pub fn parse_steps(raw: &str) -> Option<Vec<Action>> {
     let mut out = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         let n = normalise(p);
+        // "… and replace it with X": X is literal to the end.
+        if i > 0 && (n.starts_with("replace ") || n.starts_with("change ")) {
+            let start = parts[..i].iter().try_fold(0, |at, q| raw[at..].find(q.as_str()).map(|k| at + k + q.len())).and_then(|at| raw[at..].find(p.as_str()).map(|k| at + k))?;
+            if let Some(a @ Action::EditText { op: EditOp::Replace(_), .. }) = parse_one(&normalise(&raw[start..]), &raw[start..]) {
+                out.push(a);
+                return Some(out);
+            }
+        }
         // "type X" swallows the rest of the utterance literally.
         if n.starts_with("type ") || n.starts_with("write ") || n.starts_with("search for ") || n.starts_with("find ") && i > 0 {
             let start = raw.find(p.as_str())?;

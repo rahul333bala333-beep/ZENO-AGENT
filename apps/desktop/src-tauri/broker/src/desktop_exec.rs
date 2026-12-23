@@ -29,7 +29,9 @@ use std::time::{Duration, Instant};
 
 mod assist;
 mod connect;
+mod devfix;
 mod diag;
+mod edit;
 mod filesx;
 mod layout;
 mod model;
@@ -77,6 +79,11 @@ impl Render {
 #[derive(Debug, Clone)]
 pub enum UndoEntry {
     PowerPlan { before_guid: String, before_name: String, after_guid: String },
+    AudioOutput { before: desktop::AudioOutput, after: desktop::AudioOutput },
+    /// One replaced part of a text field: undone only while the whole text is
+    /// still what ZENO left.
+    Text { identity: Identity, key: String, before: String, after: String, start: usize, old: String, new: String },
+    FileEdit { folder: String, path: PathBuf, before: String, after: String },
     Bounds { identity: Identity, before: Rect, after: Rect },
     Show { identity: Identity, before: ShowCmd, after: ShowCmd },
     Volume { before: u32, after: u32 },
@@ -104,6 +111,9 @@ impl UndoEntry {
             UndoEntry::Moved { pairs, .. } => format!("moving {} file(s)", pairs.len()),
             UndoEntry::CreatedFiles { paths, .. } => format!("creating {} file(s)", paths.len()),
             UndoEntry::Organized { pairs, .. } => format!("organizing {} file(s)", pairs.len()),
+            UndoEntry::AudioOutput { before, .. } => format!("the sound output change (back to {})", before.name),
+            UndoEntry::Text { identity, .. } => format!("the text change in {}", app_name(&identity.app)),
+            UndoEntry::FileEdit { path, .. } => format!("the change to {}", path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
             UndoEntry::PowerPlan { before_name, .. } => format!("the power plan change (back to {before_name})"),
         }
     }
@@ -158,7 +168,7 @@ fn needs_lease(a: &Action) -> bool {
         a,
         OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Choose { .. } | Keys { .. } | TypeText { .. } | Click { .. } | Scroll { .. }
             | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | OpenSettings { .. } | OpenBeside { .. }
-            | Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. }
+            | Place { .. } | Resize { .. } | Arrange { .. } | FullScreen { .. } | CloseApp { .. } | SelectText { .. } | EditText { .. } | DragDrop { .. }
     )
 }
 
@@ -455,12 +465,23 @@ impl Broker {
     where
         F: FnOnce(Option<Identity>) -> Result<(StepStatus, String, Option<TextDiff>), StepErr>,
     {
-        let p = self.proposal(ctx, tool, None, args.as_object().cloned().unwrap_or_default(), Expected::default(), vec![]);
-        match self.authorize(&p, ctx.confidence, None) {
+        self.reviewed_on(ctx, ord, tool, None, args, title, details, f)
+    }
+
+    /// The same for a step on one window: the approval is bound to it, and
+    /// the grant is the one of the app that owns it.
+    #[allow(clippy::too_many_arguments)]
+    fn reviewed_on<F>(&self, ctx: &Ctx, ord: u32, tool: &str, target: Option<(String, Identity)>, args: Value, title: String, details: Vec<String>, f: F) -> StepResult
+    where
+        F: FnOnce(Option<Identity>) -> Result<(StepStatus, String, Option<TextDiff>), StepErr>,
+    {
+        let (target, identity) = target.map(|(r, i)| (Some(r), Some(i))).unwrap_or_default();
+        let p = self.proposal(ctx, tool, target, args.as_object().cloned().unwrap_or_default(), Expected::default(), vec![]);
+        match self.authorize(&p, ctx.confidence, identity.as_ref()) {
             Err((_, ErrorCode::ApprovalRequired, _)) => {}
             Err(_) | Ok(()) => return self.exec_step(ctx, ord, &p, true, f), // refusal (or no review needed) is reported by precheck
         }
-        let approved = self.request_review(ctx, &p.step_id, &action_hash(&p.tool, None, &p.args), title, details);
+        let approved = self.request_review(ctx, &p.step_id, &action_hash(&p.tool, p.target_ref.as_deref(), &p.args), title, details);
         if approved {
             self.set_state(ctx.task_id, TaskState::Executing, 1);
         }
@@ -875,13 +896,15 @@ impl Broker {
         let cancel = ctx.cancel;
         // Anything that moves, scrolls, switches or types changes what is on
         // screen: shown numbers and the grid expire first (T09).
-        if matches!(a, OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Scroll { .. } | Keys { .. } | TypeText { .. } | Click { .. } | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo) {
+        if matches!(a, OpenApp { .. } | SwitchApp { .. } | Window { .. } | Snap { .. } | MoveToDisplay { .. } | Scroll { .. } | Keys { .. } | TypeText { .. } | Click { .. } | OpenResult { .. } | OpenFolder { .. } | OpenSite { .. } | WebSearch { .. } | OpenProject { .. } | Undo | SelectText { .. } | EditText { .. } | DragDrop { .. }) {
             self.clear_marks();
         }
         match a {
             DeviceStatus { .. } | PowerPlans | SetPowerPlan { .. } | Session { .. } | OpenSettings { .. } | Remind { .. } | ListReminders | CancelReminders { .. } | AlertRule { .. } | ExplainNotice | Briefing => {
                 self.exec_assist(ctx, ord, a)
             }
+            SelectText { .. } | EditText { .. } | DragDrop { .. } | AudioOutputs | SetAudioOutput { .. } => self.exec_edit(ctx, ord, a, sess),
+            FixErrors { .. } | InstallDeps { .. } => self.exec_devfix(ctx, ord, a),
             ShowNumbers => self.show_numbers(ctx, ord, sess),
             ShowGrid => self.show_grid(ctx, ord, sess),
             GridZoom { cell } => self.grid_zoom(*cell),
@@ -1966,10 +1989,10 @@ impl Broker {
         let label = e.label();
         // Undo stays inside the same grants as the original change.
         let allowed = match &e {
-            UndoEntry::Bounds { identity, .. } | UndoEntry::Show { identity, .. } => self.granted(Scope::App(identity.app.clone())),
-            UndoEntry::Volume { .. } | UndoEntry::Mute { .. } => self.granted(Scope::Connector("audio".into())),
+            UndoEntry::Bounds { identity, .. } | UndoEntry::Show { identity, .. } | UndoEntry::Text { identity, .. } => self.granted(Scope::App(identity.app.clone())),
+            UndoEntry::Volume { .. } | UndoEntry::Mute { .. } | UndoEntry::AudioOutput { .. } => self.granted(Scope::Connector("audio".into())),
             UndoEntry::Brightness { .. } => self.granted(Scope::Connector("display".into())),
-            UndoEntry::CreatedFolder { folder, .. } | UndoEntry::Moved { folder, .. } | UndoEntry::CreatedFiles { folder, .. } | UndoEntry::Organized { folder, .. } => self.granted(Scope::Folder(folder.clone())),
+            UndoEntry::CreatedFolder { folder, .. } | UndoEntry::Moved { folder, .. } | UndoEntry::CreatedFiles { folder, .. } | UndoEntry::Organized { folder, .. } | UndoEntry::FileEdit { folder, .. } => self.granted(Scope::Folder(folder.clone())),
             UndoEntry::PowerPlan { .. } => self.granted(Scope::Connector("devices".into())),
         };
         if !allowed {
@@ -1987,6 +2010,43 @@ impl Broker {
                     }
                     wa.set_bounds(identity, before).map_err(Self::adapter_err)?;
                     Ok((StepStatus::Verified, format!("bounds restored to {before:?}"), None))
+                }
+                UndoEntry::AudioOutput { before, after } => {
+                    let now = d.audio_outputs().map_err(Self::adapter_err)?;
+                    if !now.iter().any(|o| o.id == after.id && o.default) {
+                        return conflict("another sound output was chosen");
+                    }
+                    if !now.iter().any(|o| o.id == before.id) {
+                        return conflict("the previous output isn't connected");
+                    }
+                    let back = d.set_audio_output(&before.id).map_err(Self::adapter_err)?;
+                    let ok = back.iter().any(|o| o.id == before.id && o.default);
+                    Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, format!("previous output read back: {ok}"), None))
+                }
+                UndoEntry::Text { identity, key, before, after, start, old, new } => {
+                    let end = start + new.chars().count();
+                    // A deletion leaves nothing to select: take a neighbour along.
+                    let (s, e) = if new.is_empty() { (start.saturating_sub(1), if *start == 0 { 1 } else { *start }) } else { (*start, end) };
+                    let sel: String = after.chars().skip(s).take(e - s).collect();
+                    if sel.is_empty() {
+                        return conflict("there is no text left to put it back into; press Ctrl+Z in the app");
+                    }
+                    let with = if !new.is_empty() { old.clone() } else if *start == 0 { format!("{old}{sel}") } else { format!("{sel}{old}") };
+                    let got = d.select_text(identity, key, after, s, e, ctx.cancel).map_err(|e| match e {
+                        crate::adapters::AdapterError::Stale => (StepStatus::Refused, ErrorCode::TargetStale, "it changed since (the text was edited), so I left it as it is".to_string()),
+                        e => Self::adapter_err(e),
+                    })?;
+                    if got != sel {
+                        return conflict("the text can't be selected any more");
+                    }
+                    let now = d.replace_selection(identity, key, after, &sel, &with, ctx.cancel).map_err(Self::adapter_err)?;
+                    let ok = &now == before;
+                    Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, format!("the text reads back as before: {ok}"), None))
+                }
+                UndoEntry::FileEdit { path, before, after, .. } => {
+                    crate::codefix::write_checked(path, after, before).map_err(|e| (StepStatus::Refused, ErrorCode::TargetStale, e))?;
+                    let ok = std::fs::read_to_string(path).map(|t| &t == before).unwrap_or(false);
+                    Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, format!("the file reads back as before: {ok}"), None))
                 }
                 UndoEntry::Show { identity, before, after } => {
                     let w = d.window(identity).ok_or((StepStatus::Refused, ErrorCode::TargetStale, "the window is gone".to_string()))?;
@@ -2153,6 +2213,13 @@ fn tool_of(a: &Action) -> &'static str {
         CheckErrors { .. } => "project.run_script",
         ExplainBuild => "jobs.list",
         ReplaceText { .. } => "notepad.replace_text",
+        SelectText { .. } => "text.select",
+        EditText { .. } => "text.replace",
+        DragDrop { .. } => "ui.drag",
+        AudioOutputs => "audio.outputs",
+        SetAudioOutput { .. } => "audio.output",
+        FixErrors { .. } => "project.apply_fix",
+        InstallDeps { .. } => "project.install_deps",
         ContextMenu => "input.keys",
         ExplainScreen { .. } => "screen.describe",
         CalendarDay { .. } | CalendarWeek { .. } | CalendarNext => "calendar.read",
@@ -2237,25 +2304,28 @@ fn job_progress(j: &Job) -> String {
 
 
 /// Start `npm run <script>` in `folder` as a tracked job (output in memory).
+#[allow(clippy::too_many_arguments)]
 fn start_script(b: &Arc<Broker>, id: &str, project: &str, script: &str, npm: &Path, folder: &Path, stop: Arc<crate::cancel::StopSwitch>) -> Result<Arc<Job>, String> {
+    start_commands(b, id, format!("npm run {script} in {project}"), vec![(npm.to_path_buf(), vec!["run".into(), script.into()])], folder, stop, None)
+}
+
+/// Start one command of a job and collect its output lines.
+fn spawn_part(job: &Arc<Job>, program: &Path, args: &[String], folder: &Path) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
-    let mut cmd = Command::new(npm);
-    cmd.arg("run").arg(script).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("could not start npm: {e}"))?;
-    let job = Arc::new(Job::new(id.to_string(), "script", format!("npm run {script} in {project}"), crate::cancel::CancelToken::new(stop)));
+    let name = program.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {name}: {e}"))?;
     *job.pid.lock() = Some(child.id());
     let out = child.stdout.take();
     let err = child.stderr.take();
     *job.child.lock() = Some(child);
-    let _ = b.store.lock().insert_job(id, None, "script", &job.title, None);
-    b.jobs.lock().insert(id.to_string(), job.clone());
-    b.set_job(&job, "running", Some("started".into()));
     for stream in [out.map(|o| Box::new(o) as Box<dyn std::io::Read + Send>), err.map(|e| Box::new(e) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
         let j = job.clone();
         std::thread::spawn(move || {
@@ -2269,6 +2339,20 @@ fn start_script(b: &Arc<Broker>, id: &str, project: &str, script: &str, npm: &Pa
             }
         });
     }
+    Ok(())
+}
+
+/// Run reviewed commands one after the other as one tracked job. `evidence`
+/// is a file that must exist when they succeeded.
+fn start_commands(b: &Arc<Broker>, id: &str, title: String, commands: Vec<(PathBuf, Vec<String>)>, folder: &Path, stop: Arc<crate::cancel::StopSwitch>, evidence: Option<PathBuf>) -> Result<Arc<Job>, String> {
+    let job = Arc::new(Job::new(id.to_string(), "script", title, crate::cancel::CancelToken::new(stop)));
+    let mut rest: std::collections::VecDeque<(PathBuf, Vec<String>)> = commands.into();
+    let (program, args) = rest.pop_front().ok_or("nothing to run")?;
+    spawn_part(&job, &program, &args, folder)?;
+    let folder = folder.to_path_buf();
+    let _ = b.store.lock().insert_job(id, None, "script", &job.title, None);
+    b.jobs.lock().insert(id.to_string(), job.clone());
+    b.set_job(&job, "running", Some("started".into()));
     // Watcher: readiness (address accepts connections) and exit.
     let (j, bw) = (job.clone(), Arc::downgrade(b));
     std::thread::spawn(move || loop {
@@ -2286,7 +2370,22 @@ fn start_script(b: &Arc<Broker>, id: &str, project: &str, script: &str, npm: &Pa
         }
         let exited = j.child.lock().as_mut().and_then(|c| c.try_wait().ok().flatten());
         if let Some(status) = exited {
-            let ok = status.success();
+            let mut ok = status.success();
+            if ok && !j.cancel.is_cancelled() {
+                if let Some((program, args)) = rest.pop_front() {
+                    match spawn_part(&j, &program, &args, &folder) {
+                        Ok(()) => continue,
+                        Err(e) => {
+                            j.push_line(&e);
+                            ok = false;
+                        }
+                    }
+                }
+            }
+            if ok && evidence.as_ref().is_some_and(|p| !p.exists()) {
+                j.push_line("it ended without an error, but the installed files aren't there");
+                ok = false;
+            }
             let last = j.last_line().unwrap_or_default();
             let state = if j.cancel.is_cancelled() { "cancelled" } else if ok { "succeeded" } else { "failed" };
             b.set_job(&j, state, Some(format!("exited with code {}", status.code().unwrap_or(-1))));

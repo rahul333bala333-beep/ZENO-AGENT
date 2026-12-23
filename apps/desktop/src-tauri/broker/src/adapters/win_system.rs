@@ -68,6 +68,67 @@ pub fn set_mute(mute: bool) -> Result<AudioState, AdapterError> {
     audio_state()
 }
 
+/// Active playback devices, the default one marked.
+pub fn audio_outputs() -> Result<Vec<AudioOutput>, AdapterError> {
+    use windows::Win32::Media::Audio::{IMMDevice, DEVICE_STATE_ACTIVE};
+    com();
+    unsafe {
+        let id_of = |d: &IMMDevice| -> Option<String> {
+            let p = d.GetId().ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s
+        };
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| err("audio devices", e))?;
+        let default = en.GetDefaultAudioEndpoint(eRender, eConsole).ok().and_then(|d| id_of(&d));
+        let all = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).map_err(|e| err("audio devices", e))?;
+        let mut out = Vec::new();
+        for i in 0..all.GetCount().map_err(|e| err("audio devices", e))? {
+            let Ok(d) = all.Item(i) else { continue };
+            let Some(id) = id_of(&d) else { continue };
+            let name = d
+                .OpenPropertyStore(STGM_READ)
+                .and_then(|ps| ps.GetValue(&windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName))
+                .map(|v| v.to_string())
+                .unwrap_or_else(|_| "Audio device".into());
+            out.push(AudioOutput { default: default.as_deref() == Some(id.as_str()), id, name });
+        }
+        Ok(out)
+    }
+}
+
+/// Windows has no documented call to change the default playback device; its
+/// own Sound page uses the `IPolicyConfig` COM object, and so does this. The
+/// result counts only if the documented API then reports the new default.
+pub fn set_audio_output(id: &str) -> Result<Vec<AudioOutput>, AdapterError> {
+    use std::ffi::c_void;
+    use windows::core::{IUnknown, Interface, GUID, HRESULT, HSTRING};
+    const POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+    const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
+    /// IUnknown (3) + ten methods before SetDefaultEndpoint(PCWSTR, ERole).
+    const SET_DEFAULT_ENDPOINT: usize = 13;
+    if !audio_outputs()?.iter().any(|d| d.id == id) {
+        return Err(AdapterError::Stale);
+    }
+    let manual = |e: windows::core::Error| AdapterError::Other(format!("Windows didn't let me switch the output ({}); choose it in Settings › Sound", e.message()));
+    let wide = HSTRING::from(id);
+    unsafe {
+        let unk: IUnknown = CoCreateInstance(&POLICY_CONFIG_CLIENT, None, CLSCTX_ALL).map_err(manual)?;
+        let mut raw: *mut c_void = std::ptr::null_mut();
+        unk.query(&IID_POLICY_CONFIG, &mut raw).ok().map_err(manual)?;
+        // Owns the queried pointer, so it is released at the end.
+        let policy = IUnknown::from_raw(raw);
+        let vtable = *(policy.as_raw() as *const *const *const c_void);
+        let set: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT = std::mem::transmute(*vtable.add(SET_DEFAULT_ENDPOINT));
+        // Console, multimedia and communications, like Settings does.
+        for role in 0..3 {
+            set(policy.as_raw(), PCWSTR(wide.as_ptr()), role).ok().map_err(manual)?;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(250));
+    audio_outputs()
+}
+
 // ------------------------------------------------------------------ media
 
 use windows::Media::Control::{

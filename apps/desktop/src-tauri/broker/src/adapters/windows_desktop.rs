@@ -135,11 +135,11 @@ pub fn app_of_window(h: HWND) -> Option<AppSpec> {
     catalog().into_iter().find(|a| matches(h, a.matcher))
 }
 
-fn hwnd(id: &Identity) -> HWND {
+pub(super) fn hwnd(id: &Identity) -> HWND {
     uia::hwnd_from(id.top_hwnd)
 }
 
-fn alive(id: &Identity) -> bool {
+pub(super) fn alive(id: &Identity) -> bool {
     let h = hwnd(id);
     uia::is_window(h)
         && uia::window_pid(h) == id.pid
@@ -156,7 +156,7 @@ fn frame(h: HWND) -> Result<Rect, AdapterError> {
     Ok(Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
 }
 
-fn key(vk: u16, up: bool) -> INPUT {
+pub(super) fn key(vk: u16, up: bool) -> INPUT {
     let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
     // Navigation keys are "extended" keys on the keyboard.
     if matches!(vk, 0x21..=0x28 | 0x2D | 0x2E) {
@@ -168,7 +168,7 @@ fn key(vk: u16, up: bool) -> INPUT {
 /// Bring a window to the front. Windows only lets the foreground process
 /// move the foreground freely, so when ZENO is in the background the input
 /// queues are attached briefly; the result is always re-checked.
-fn force_foreground(h: HWND) -> bool {
+pub(super) fn force_foreground(h: HWND) -> bool {
     unsafe {
         if IsIconic(h).as_bool() {
             let _ = ShowWindow(h, SW_RESTORE);
@@ -338,7 +338,7 @@ pub fn explain_windows() -> (Vec<(Candidate, Option<winselect::Exclusion>)>, Opt
 
 // ------------------------------------------------------------------ UIA helpers
 
-fn uia_window(u: &Uia, id: &Identity) -> Result<IUIAutomationElement, AdapterError> {
+pub(super) fn uia_window(u: &Uia, id: &Identity) -> Result<IUIAutomationElement, AdapterError> {
     if !alive(id) {
         return Err(AdapterError::Stale);
     }
@@ -346,7 +346,7 @@ fn uia_window(u: &Uia, id: &Identity) -> Result<IUIAutomationElement, AdapterErr
 }
 
 /// On-screen elements of a window, capped (browser trees can be huge).
-fn onscreen(u: &Uia, root: &IUIAutomationElement, cap: usize) -> Vec<IUIAutomationElement> {
+pub(super) fn onscreen(u: &Uia, root: &IUIAutomationElement, cap: usize) -> Vec<IUIAutomationElement> {
     unsafe {
         let Ok(cond) = u.a.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &windows::Win32::System::Variant::VARIANT::from(false)) else {
             return vec![];
@@ -357,7 +357,7 @@ fn onscreen(u: &Uia, root: &IUIAutomationElement, cap: usize) -> Vec<IUIAutomati
     }
 }
 
-fn kind_name(ct: i32) -> &'static str {
+pub(super) fn kind_name(ct: i32) -> &'static str {
     match UIA_CONTROLTYPE_ID(ct) {
         x if x == UIA_ButtonControlTypeId => "button",
         x if x == UIA_HyperlinkControlTypeId => "link",
@@ -383,7 +383,7 @@ fn interactive(ct: i32) -> bool {
     )
 }
 
-fn norm_name(s: &str) -> String {
+pub(super) fn norm_name(s: &str) -> String {
     s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(|c: char| !c.is_alphanumeric()).to_string()
 }
 
@@ -764,6 +764,28 @@ impl DesktopAdapter for WinDesktop {
             return Ok(Invoked { kind: c.kind, name: c.name, pattern: "focus".into() });
         }
         press(&e, &c)
+    }
+
+    fn text_field(&self, id: &Identity) -> Result<TextField, AdapterError> {
+        super::win_edit::text_field(id)
+    }
+    fn select_text(&self, id: &Identity, key: &str, text: &str, start: usize, end: usize, cancel: &CancelToken) -> Result<String, AdapterError> {
+        super::win_edit::select_text(id, key, text, start, end, cancel)
+    }
+    fn replace_selection(&self, id: &Identity, key: &str, text: &str, selected: &str, with: &str, cancel: &CancelToken) -> Result<String, AdapterError> {
+        super::win_edit::replace_selection(id, key, text, selected, with, cancel)
+    }
+    fn find_items(&self, id: &Identity, name: &str) -> Result<Vec<UiTarget>, AdapterError> {
+        super::win_edit::find_items(id, name)
+    }
+    fn drag(&self, from: &Identity, a: &UiTarget, to: &Identity, b: &UiTarget, cancel: &CancelToken) -> Result<DragSeen, AdapterError> {
+        super::win_edit::drag(from, a, to, b, cancel)
+    }
+    fn audio_outputs(&self) -> Result<Vec<AudioOutput>, AdapterError> {
+        super::win_system::audio_outputs()
+    }
+    fn set_audio_output(&self, id: &str) -> Result<Vec<AudioOutput>, AdapterError> {
+        super::win_system::set_audio_output(id)
     }
 
     fn find_named(&self, id: &Identity, name: &str) -> Result<Vec<Control>, AdapterError> {

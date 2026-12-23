@@ -15,6 +15,8 @@ pub mod win_ocr;
 #[cfg(windows)]
 pub mod win_system;
 #[cfg(windows)]
+pub mod win_edit;
+#[cfg(windows)]
 pub mod windows_desktop;
 #[cfg(windows)]
 pub mod spawn;

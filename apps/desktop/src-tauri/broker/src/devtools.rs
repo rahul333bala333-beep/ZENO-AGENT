@@ -208,6 +208,21 @@ pub fn git_exe() -> Option<PathBuf> {
     })
 }
 
+/// A real Python for a project's own .venv (never the Store placeholder).
+pub fn python_exe() -> Option<PathBuf> {
+    let mut c = Vec::new();
+    for (v, sub) in [("LOCALAPPDATA", "Programs\\Python"), ("ProgramFiles", "")] {
+        let Some(base) = std::env::var_os(v).map(PathBuf::from) else { continue };
+        let Ok(rd) = std::fs::read_dir(base.join(sub)) else { continue };
+        c.extend(rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Python3")).map(|e| e.path().join("python.exe")));
+    }
+    // Newest version first ("Python313" after "Python39").
+    c.sort_by_key(|p| std::cmp::Reverse(p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_string_lossy().trim_start_matches("Python3").split('-').next().and_then(|n| n.parse::<u32>().ok())).unwrap_or(0)));
+    c.into_iter().find(|p| p.is_file()).or_else(|| {
+        std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).filter(|d| d.is_absolute() && !d.to_string_lossy().contains("WindowsApps")).map(|d| d.join("python.exe")).find(|p| p.is_file()))
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProjectInfo {
     pub files: usize,

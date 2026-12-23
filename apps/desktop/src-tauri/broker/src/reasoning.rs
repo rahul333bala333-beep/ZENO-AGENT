@@ -114,6 +114,15 @@ fn literals(a: &Action) -> Vec<String> {
         WebSearch { query } => vec![query.clone()],
         CreateFolder { name, .. } => vec![name.clone()],
         RenameResult { new_name, .. } => vec![new_name.clone()],
+        EditText { op, .. } => match op {
+            crate::textedit::EditOp::Replace(t) | crate::textedit::EditOp::InsertBefore(t) | crate::textedit::EditOp::InsertAfter(t) => vec![t.clone()],
+            _ => vec![],
+        },
+        CreateFile { name, body, .. } => std::iter::once(name.clone()).chain(body.clone()).collect(),
+        FillField { value, .. } => vec![value.clone()],
+        ReplaceText { with, .. } => vec![with.clone()],
+        DraftMessage { to, body } => vec![to.clone(), body.clone()],
+        EmailReply { body, .. } => vec![body.clone()],
         _ => vec![],
     }
 }
