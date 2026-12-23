@@ -74,7 +74,9 @@ pub fn recommend(h: &Hardware, tamil: bool) -> Recommendation {
         r.notes.push(format!("The \"{}\" speech model is used: faster on this PC, a little less accurate (Tamil especially).", r.speech_model));
     }
     // Conversation model: what fits in RAM (or VRAM) after Windows and ZENO.
-    let budget = (h.ram_gb - 4.0).max(0.0).max(if vram >= 6.0 { vram } else { 0.0 });
+    // A 4 GB card holds a 4-billion-parameter model beside speech, tightly.
+    let card = if vram >= 6.0 { vram } else if vram >= 3.9 && h.ram_gb >= 5.0 { 3.0 } else { 0.0 };
+    let budget = (h.ram_gb - 4.0).max(0.0).max(card);
     // Tamil: Gemma 3 is the smallest family that passed ZENO's own Tamil
     // conversations; Qwen 2.5 and Llama 3 don't know the language.
     r.conversation_model = match (budget, tamil) {
@@ -84,6 +86,9 @@ pub fn recommend(h: &Hardware, tamil: bool) -> Recommendation {
         (b, _) if b >= 1.5 => Some("qwen2.5:1.5b".into()),
         _ => None,
     };
+    if r.conversation_model.is_some() && h.ram_gb < 7.0 {
+        r.notes.push("Memory is tight on this PC: close big apps before a longer conversation. ZENO doesn't load the model when there is too little room.".into());
+    }
     if tamil && r.conversation_model.as_deref().is_some_and(|m| !crate::dialogue::knows_tamil("ollama", m)) {
         r.notes.push("This PC has room only for a conversation model that speaks English; ZENO's own commands and replies still work in Tamil.".into());
     }
@@ -181,6 +186,14 @@ mod tests {
         assert_eq!((r.speech_device.as_str(), r.speech_model.as_str(), r.gpu_libraries), ("cuda", "small", true));
         assert_eq!(r.conversation_model.as_deref(), Some(crate::local_model::TAMIL_MODEL), "knows Tamil, fits 7.7 GB");
         assert!(r.supported);
+    }
+
+    #[test]
+    fn a_small_pc_with_a_4_gb_card_can_talk_but_is_warned() {
+        let r = recommend(&pc(5.45, 16, Some(("NVIDIA GeForce RTX 3050 Laptop GPU", 4.0))), true);
+        assert_eq!(r.conversation_model.as_deref(), Some(crate::local_model::TAMIL_MODEL));
+        assert!(r.notes.iter().any(|n| n.contains("Memory is tight")), "{:?}", r.notes);
+        assert!(recommend(&pc(5.45, 8, None), true).conversation_model.is_none(), "without a card there is no room");
     }
 
     #[test]

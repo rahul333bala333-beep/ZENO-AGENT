@@ -514,6 +514,16 @@ pub fn no_tamil_notice(lang: SpokenLang, model: &str) -> String {
     }
 }
 
+/// The conversation model isn't loaded because that would choke the PC.
+pub fn no_room_notice(lang: SpokenLang) -> String {
+    match lang {
+        SpokenLang::English => "There isn't enough free memory for the conversation model right now, and forcing it would slow your whole PC down. Close a big app and ask again. My commands still work.",
+        SpokenLang::Tamil => "இப்போது உரையாடல் model-க்குப் போதுமான memory இல்லை; கட்டாயமாக ஏற்றினால் PC முழுவதும் மெதுவாகிவிடும். ஒரு பெரிய app-ஐ மூடிவிட்டு மறுபடியும் கேளுங்கள். மற்ற கட்டளைகள் வேலை செய்யும்.",
+        SpokenLang::Tanglish => "Ippo conversation model-ku podhumaana memory illa, force panna PC full-a slow aagidum. Oru periya app-a close pannitu marubadiyum kelunga. Matha commands ellam work aagum.",
+    }
+    .into()
+}
+
 /// Short messages ZENO itself says when no conversation model is available
 /// (system notices, not answers to the user's question).
 pub fn offline_notice(kind: ConvKind, lang: SpokenLang) -> String {

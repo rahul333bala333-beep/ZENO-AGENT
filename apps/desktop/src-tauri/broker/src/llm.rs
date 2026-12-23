@@ -84,9 +84,50 @@ fn sse(r: ureq::Response, mut f: impl FnMut(&str) -> Result<bool, String>) -> Re
     Ok(())
 }
 
+/// Marks an error that means "not now, the PC is short of memory".
+pub const NO_ROOM: &str = "not enough free memory";
+
+/// Memory Windows can still hand out (GB), page file included.
+#[cfg(windows)]
+pub fn free_commit_gb() -> Option<f64> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    Some(m.ullAvailPageFile as f64 / 1e9)
+}
+#[cfg(not(windows))]
+pub fn free_commit_gb() -> Option<f64> {
+    None
+}
+
+/// A loaded model takes about twice its file size (the graphics card's copy is
+/// backed by system memory too), and Windows needs room to breathe. On the
+/// 5.4 GB development PC a 2.5 GB model loaded with less than this froze
+/// everything; with it, answers started in under half a second.
+pub fn has_room(model_gb: f64, free_gb: f64) -> bool {
+    free_gb >= 2.0 * model_gb + 2.0
+}
+
+/// Refuse to load a model the PC has no memory for. A model that is already
+/// loaded is fine; when something can't be read, the server decides.
+fn check_room(ep: &str, model: &str) -> Result<(), String> {
+    let a = ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(800)).timeout_read(Duration::from_secs(3)).build();
+    let get = |path: &str| -> Option<Value> { a.get(&format!("{ep}{path}")).call().ok()?.into_json().ok() };
+    let entry = |v: &Value| v["models"].as_array().and_then(|l| l.iter().find(|m| m["name"].as_str().is_some_and(|n| n == model || n == format!("{model}:latest"))).cloned());
+    if get("/api/ps").as_ref().and_then(entry).is_some() {
+        return Ok(());
+    }
+    let size = get("/api/tags").as_ref().and_then(entry).and_then(|m| m["size"].as_f64()).map(|b| b / 1e9);
+    match (size, free_commit_gb()) {
+        (Some(s), Some(f)) if !has_room(s, f) => Err(format!("{NO_ROOM}: the model needs about {:.0} GB, {f:.0} GB is free", 2.0 * s + 2.0)),
+        _ => Ok(()),
+    }
+}
+
 /// Load the local model into memory before it is asked something.
 pub fn warm(endpoint: Option<&str>, model: &str) -> Result<(), String> {
     let ep = local_endpoint(endpoint)?;
+    check_room(&ep, model)?;
     agent().post(&format!("{ep}/api/generate")).send_json(json!({"model": model, "keep_alive": "15m"})).map_err(|e| http_err(e, "Ollama"))?;
     Ok(())
 }
@@ -101,10 +142,15 @@ pub fn stream(req: &ChatRequest, key: Option<&str>, base: Option<&str>, on: &mut
                 Some(b) => b.trim_end_matches('/').to_string(),
                 None => local_endpoint(req.endpoint.as_deref())?,
             };
+            if base.is_none() {
+                check_room(&ep, &req.model)?;
+            }
+            // Short of memory: don't keep the model around after the answer.
+            let keep = if free_commit_gb().is_some_and(|f| f < 3.0) { "20s" } else { "15m" };
             let msgs: Vec<Value> = req.messages.iter().map(|t| json!({"role": t.role, "content": t.text})).collect();
             let r = a
                 .post(&format!("{ep}/api/chat"))
-                .send_json(json!({"model": req.model, "messages": msgs, "stream": true, "think": false, "keep_alive": "15m", "options": {"temperature": 0.3, "num_predict": 700,
+                .send_json(json!({"model": req.model, "messages": msgs, "stream": true, "think": false, "keep_alive": keep, "options": {"temperature": 0.3, "num_predict": 700,
                     // Tamil words repeat letter tokens: with 1.1 Gemma 3 cut names short and got basic facts wrong.
                     "repeat_penalty": 1.0}}))
                 .map_err(|e| http_err(e, "Ollama"))?;
@@ -198,6 +244,16 @@ pub fn ollama_models(endpoint: Option<&str>) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_is_loaded_only_with_room_to_spare() {
+        // Measured on the 5.4 GB PC with a 2.49 GB model.
+        assert!(has_room(2.49, 8.5) && !has_room(2.49, 5.6));
+        assert!(has_room(1.93, 7.2) && !has_room(1.93, 4.0));
+        #[cfg(windows)]
+        assert!(free_commit_gb().unwrap() > 0.1);
+    }
+
     use std::io::{Read, Write};
     use std::net::TcpListener;
 

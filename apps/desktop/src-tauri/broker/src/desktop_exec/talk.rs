@@ -291,6 +291,7 @@ impl Broker {
                 o.turn_id = Some(turn_id);
                 o
             }
+            Err(e) if e.contains(crate::llm::NO_ROOM) => self.reply_out(intent, ReplyKind::Info, dialogue::no_room_notice(lang), t0),
             Err(e) => {
                 let base = dialogue::offline_notice(kind, lang);
                 let text = format!("{base} ({name}: {})", e.chars().take(100).collect::<String>());
