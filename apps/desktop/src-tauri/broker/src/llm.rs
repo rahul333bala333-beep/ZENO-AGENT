@@ -100,11 +100,16 @@ pub fn free_commit_gb() -> Option<f64> {
     None
 }
 
-/// The model itself (2.8 GB measured for a 2.5 GB file), and about as much again
-/// plus 2 GB for the speech engine, ZENO's window and the apps in use. A run on
-/// the 5.4 GB development PC without that reserve froze everything.
+/// The model itself (2.8 GB measured for a 2.5 GB file) and 2.5 GB in reserve
+/// for the speech engine, ZENO's window and the apps in use. Measured on the
+/// 5.4 GB development PC: with 5.6 GB free Gemma 3 4B answered in 0.3 s and
+/// left 2.8 GB; a run that left 0.6 GB froze everything.
+pub fn needed_gb(model_gb: f64) -> f64 {
+    1.15 * model_gb + 2.5
+}
+
 pub fn has_room(model_gb: f64, free_gb: f64) -> bool {
-    free_gb >= 2.0 * model_gb + 2.0
+    free_gb >= needed_gb(model_gb)
 }
 
 /// Refuse to load a model the PC has no memory for. A model that is already
@@ -118,7 +123,7 @@ fn check_room(ep: &str, model: &str) -> Result<(), String> {
     }
     let size = get("/api/tags").as_ref().and_then(entry).and_then(|m| m["size"].as_f64()).map(|b| b / 1e9);
     match (size, free_commit_gb()) {
-        (Some(s), Some(f)) if !has_room(s, f) => Err(format!("{NO_ROOM}: the model needs about {:.0} GB, {f:.0} GB is free", 2.0 * s + 2.0)),
+        (Some(s), Some(f)) if !has_room(s, f) => Err(format!("{NO_ROOM}: the model needs about {:.1} GB free, there is {f:.1} GB", needed_gb(s))),
         _ => Ok(()),
     }
 }
@@ -145,7 +150,7 @@ pub fn stream(req: &ChatRequest, key: Option<&str>, base: Option<&str>, on: &mut
                 check_room(&ep, &req.model)?;
             }
             // Short of memory: don't keep the model around after the answer.
-            let keep = if free_commit_gb().is_some_and(|f| f < 3.0) { "20s" } else { "15m" };
+            let keep = if free_commit_gb().is_some_and(|f| f < 2.0) { "20s" } else { "15m" };
             let msgs: Vec<Value> = req.messages.iter().map(|t| json!({"role": t.role, "content": t.text})).collect();
             let r = a
                 .post(&format!("{ep}/api/chat"))
@@ -247,8 +252,8 @@ mod tests {
     #[test]
     fn a_model_is_loaded_only_with_room_to_spare() {
         // Measured on the 5.4 GB PC with a 2.49 GB model.
-        assert!(has_room(2.49, 8.5) && !has_room(2.49, 5.6));
-        assert!(has_room(1.93, 7.2) && !has_room(1.93, 4.0));
+        assert!(has_room(2.49, 5.6) && !has_room(2.49, 5.0));
+        assert!(has_room(1.93, 5.0) && !has_room(1.93, 4.0));
         #[cfg(windows)]
         assert!(free_commit_gb().unwrap() > 0.1);
     }

@@ -89,6 +89,11 @@ pub fn classify_pre(raw: &str) -> Route {
         if session && (c.has(C::Speak) || l.contains("reply") || l.contains("answer")) {
             return Route::SetLanguage(lang);
         }
+        // "Tell me a story in Tamil" names something new, not the last answer.
+        let new_topic = ["story", "joke", "poem", "song", "about ", "kadhai", "kathai", "kavidhai", "paattu", " pathi", "கதை", "கவிதை", "ஜோக்", "பாட்டு", "பற்றி", "பத்தி"].iter().any(|w| l.contains(w));
+        if new_topic {
+            return Route::Converse(ConvKind::Question, Some(lang));
+        }
         if c.any(&[C::Explain, C::Tell, C::Short, C::Repeat]) {
             return Route::Converse(ConvKind::Retell, Some(lang));
         }
@@ -597,6 +602,8 @@ mod tests {
         assert_eq!(classify_pre("Actually, put it on the left instead."), Route::Correction("snap it left".into()));
         assert_eq!(classify_pre("Illa, left side-la vai."), Route::Correction("snap it left".into()));
         assert_eq!(classify_pre("Why did you open that?"), Route::WhyLast);
+        assert_eq!(classify_pre("Tamil-la oru chinna kadhai sollu"), Route::Converse(ConvKind::Question, Some(SpokenLang::Tamil)));
+        assert_eq!(classify_pre("Tamil-la explain pannu"), Route::Converse(ConvKind::Retell, Some(SpokenLang::Tamil)));
         for (q, k) in [("What time is it?", Clock::Time), ("Zeno, what's the time now?", Clock::Time), ("ippo mani enna?", Clock::Time), ("இப்போ மணி என்ன?", Clock::Time), ("What's the date today?", Clock::Date), ("innaiku enna kizhamai", Clock::Date), ("இன்னைக்கு என்ன தேதி?", Clock::Date)] {
             assert_eq!(clock_question(q), Some(k), "{q}");
         }
