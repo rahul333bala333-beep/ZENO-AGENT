@@ -53,8 +53,8 @@ Esc (ZENO in focus), the Stop button, the overlay Stop, the tray, the global sho
 An optional preset for ordinary use, so requests like "open Paint" don't stop for a permission per app.
 
 * **Only you can turn it on**, by confirming the list you were shown (in Permissions or the setup wizard). The confirmation carries a fingerprint of that list; if the list changed meanwhile, nothing is granted and you see the new one. Voice, models, plugins, routines, preferences and other windows cannot turn it on.
-* **It grants** the everyday apps found on this PC that are not sensitive, and sound, media, brightness, device and system status.
-* **It does not include** private folders, screen reading, clipboard, power, calendar, email, websites, the microphone or cloud processing. Each has its own switch.
+* **It grants** the everyday apps found on this PC that are not sensitive, and sound, media, brightness, device and system status, and lock, sleep, restart and shut down (each of these still needs your click in the review every time).
+* **It does not include** private folders, screen reading, clipboard, calendar, email, websites, the microphone or cloud processing. Each has its own switch.
 * **Apps installed later** are listed as "found since", never added by themselves.
 * **Your exclusions win**: a permission you remove by hand is remembered and not added again.
 * **Grants from an older preset** (0.3.0 also granted folders and screen reading) are kept and shown separately so you can remove them.

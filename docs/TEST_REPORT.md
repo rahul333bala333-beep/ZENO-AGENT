@@ -2,7 +2,7 @@
 
 ## Run of 2026-12-23, build 0.4.0
 
-Host as before; Windows can use 5.4 GB. Reviews in harness runs were answered by the harness; no person approved them. All files, projects, databases and app profiles were disposable. The owner's own ZENO database was never opened.
+Host as before; Windows can use 5.4 GB. Reviews in harness runs were answered by the harness; no person approved them. All files, projects, databases and app profiles were disposable. The tests did not open the owner's own ZENO database. (A person at the PC opened the installed test copy from its desktop shortcut at 12:00 on 23 December, went through setup and turned on Everyday PC Controls there; the owner's profile holds those choices, with the notice that records them.)
 
 ### Automated (`scripts/test-all.ps1`, all suites in parallel)
 
