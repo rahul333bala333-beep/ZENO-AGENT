@@ -14,6 +14,8 @@
 * Advice no longer suggests closing parts of Windows or ZENO's own engine.
 
 ### Added
+* **ZENO Ivory assistant page**: pearl-white and gold robot, the rings of its chest core turn once every six seconds; header, status, waveform and command field drawn to the new design at any window size and scaling. The robot's head no longer moves. The states read Ready, Listening, Thinking, Executing and Speaking.
+* An MSI installer beside the per-user setup, both built by GitHub from a version tag.
 * **Text selection and editing** in the field you are in: word, phrase, line, paragraph, everything; replace, delete, insert, change case; preview, read-back, undo.
 * **Drag and drop** between named items, both checked again right before the mouse moves; the result is read back.
 * **Sound output switching** with read-back and undo.

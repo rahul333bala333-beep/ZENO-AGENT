@@ -11,9 +11,9 @@ Host as before; Windows can use 5.4 GB. Reviews in harness runs were answered by
 | Rust broker (unit, workflows, contracts, everyday preset, utterance sets, 90 multilingual fixtures) | **306 pass** |
 | Desktop shell | **7 pass** |
 | Contracts (JSON Schema) | **15 pass** |
-| Interface, including every page rendered with data, and type check | **37 pass** |
+| Interface, including every page rendered with data, and type check | **39 pass** |
 | Assistant (speech, voice, protocol, planner, a real headless Edge) | **58 pass** |
-| **Total** | **423 pass** (0.3.0: 356; all of those are still in) |
+| **Total** | **425 pass** (0.3.0: 356; all of those are still in) |
 
 ### Live
 

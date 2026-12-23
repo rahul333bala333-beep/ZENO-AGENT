@@ -7,8 +7,8 @@
 | Item | Value |
 |---|---|
 | Version | 0.4.0 |
-| Branch | `phase3/live-mic-fixes` (local checkpoint commits; nothing pushed) |
-| Installer | `ZENO_0.4.0_x64-setup.exe`, 5.1 MB, SHA-256 `b581ef737fd8a7f5734c0a51d41ad9a5653f797fd24668824abce2c5762afa68` |
+| Branch | `phase3/live-mic-fixes` (published as a pre-release at the owner's request) |
+| Installers | `ZENO_0.4.0_x64_en-US.msi`, `ZENO_0.4.0_x64-setup.exe`; built by `.github/workflows/release.yml`, checksums in the release |
 | Signing | **UNSIGNED**; no certificate available |
 | Updates | Not configured |
 | Tested on | Windows 11 Home 22631 x64, i5-12500H, 7.7 GB, RTX 3050 Laptop, one display at 125 % |
@@ -18,7 +18,7 @@
 
 | Gate | State |
 |---|---|
-| All automated suites pass | ✔ 423 |
+| All automated suites pass | ✔ 425 |
 | No unapproved write, wrong target, failed stop or duplicate in any run | ✔ for everything run |
 | Stop p95 < 250 ms | ✔ |
 | T01 ×10 typed | ✔ 10 of 10 |

@@ -2,7 +2,13 @@
 
 ZENO controls approved Windows apps by typed or spoken command and **verifies every result from the target itself**. A local Rust broker decides what may run. Planners, including any future AI model, can only propose steps. Core commands need no AI key and no network.
 
-**Status (0.4.0):** 94 % of the audited requirements are built and 77 % are verified live on the development PC; 423 automated tests pass. Still open: acceptance with a real voice in three languages, a clean Windows account, and signing. Status: [docs/STATUS.md](docs/STATUS.md) · evidence: [docs/SOP_PROGRESS.md](docs/SOP_PROGRESS.md) · tests: [docs/TEST_REPORT.md](docs/TEST_REPORT.md) · what needs you: [docs/USER_CHECKLIST.md](docs/USER_CHECKLIST.md). **Not a release; do not distribute.**
+**Status (0.4.0):** 94 % of the audited requirements are built and 77 % are verified live on the development PC; 425 automated tests pass. Still open: acceptance with a real voice in three languages, a clean Windows account, and signing. Status: [docs/STATUS.md](docs/STATUS.md) · evidence: [docs/SOP_PROGRESS.md](docs/SOP_PROGRESS.md) · tests: [docs/TEST_REPORT.md](docs/TEST_REPORT.md) · what needs you: [docs/USER_CHECKLIST.md](docs/USER_CHECKLIST.md). **Unsigned test build.**
+
+## Download
+
+[Releases](https://github.com/rahul333bala333-beep/ZENO-AGENT/releases): an MSI for all users or a setup for one user. Unsigned test builds.
+
+![ZENO assistant page](docs/design/assistant-ivory.png)
 
 ## Prerequisites (Windows 11 x64)
 

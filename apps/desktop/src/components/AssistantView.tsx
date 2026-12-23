@@ -7,6 +7,7 @@ import { TaskCard } from "@/components/TaskCard";
 import { FileResults } from "@/components/Notices";
 import "@/components/assistant.css";
 import type { VoicePhase } from "@/hooks/useVoiceLoop";
+import { useWindowShown } from "@/hooks/useWindowShown";
 import { isBusy, onDevice, type RobotState, type UiState } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -76,6 +77,7 @@ export function AssistantView(props: {
   const { ui, label } = props;
   const [text, setText] = useState("");
   const [menu, setMenu] = useState(false);
+  const shown = useWindowShown();
   const inputRef = useRef<HTMLInputElement>(null);
   // The newest answer is what the owner wants to see: follow it.
   const endRef = useRef<HTMLDivElement>(null);
@@ -104,7 +106,7 @@ export function AssistantView(props: {
       <div className="zeno-stage">
       {/* Decorative: the page stays usable without it. */}
       <div aria-hidden className="zeno-portrait">
-        <ZenoRobot active={!props.reducedMotion} />
+        <ZenoRobot active={!props.reducedMotion && shown} />
       </div>
 
       {/* The conversation scrolls above the profile button, never under it. */}

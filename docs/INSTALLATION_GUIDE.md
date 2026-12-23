@@ -12,7 +12,7 @@
 
 ## Install
 
-1. Run `ZENO_0.4.0_x64-setup.exe` (per-user install, no administrator rights). Windows shows "Windows protected your PC" because the build is unsigned: **More info → Run anyway** on a test PC only.
+1. Download from the [releases page](https://github.com/rahul333bala333-beep/ZENO-AGENT/releases): `ZENO_0.4.0_x64-setup.exe` (for you only, no administrator rights) **or** `ZENO_0.4.0_x64_en-US.msi` (for all users, needs an administrator). Install one of them, not both. Windows shows "Windows protected your PC" because the build is unsigned: **More info → Run anyway** on a test PC only.
 2. Keep the defaults. A Start menu entry and a desktop shortcut are created.
 3. ZENO opens the **setup wizard**:
    1. **Microphone**: pick your microphone and speak to see the level. Pick the speech language (Detect, English only, Tamil only).
