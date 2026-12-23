@@ -37,6 +37,7 @@ Screen text, web pages, documents, clipboard, OCR, notifications and model outpu
 ## AI providers (optional, off by default)
 
 * **Ollama** runs on this PC; ZENO only accepts a localhost address.
+* A model can only *propose* a command. It is parsed and checked like speech, with your grants and reviews.
 * **Claude, OpenAI, Gemini**: API keys are stored in **Windows Credential Manager** (`ZENO/ai/<provider>`), never in the database, preferences, logs or exports, and never shown again. Before each request ZENO shows the exact text in a review unless you chose "Always allow". Only that text is sent: no screen content, files, clipboard or history. When offline ZENO never switches providers by itself.
 
 ## Proactive alerts
@@ -47,15 +48,19 @@ Off until you turn a rule on. Alerts only notify; they never act and never count
 
 Esc (ZENO in focus), the Stop button, the overlay Stop, the tray, the global shortcut (default Ctrl+Alt+Q, configurable), "Zeno, stop". If the global shortcut can't be registered, automation is disabled until it is fixed. Stop cancels tasks, jobs and pending reviews and reports anything already committed; it never claims to reverse it. A Windows shutdown that you approved is cancelled with "cancel the shutdown", not by Stop.
 
-## Everyday PC Controls (0.3.0)
+## Everyday PC Controls (changed in 0.4.0)
 
-One switch, chosen by the computer's owner (Permissions, or the setup wizard), that grants what routine use needs so ordinary requests don't stop for a permission per app:
+An optional preset for ordinary use, so requests like "open Paint" don't stop for a permission per app.
 
-* every built-in or discovered app that is **not sensitive** (admin consoles, security, remote access, password managers, automation tools stay manual; shells, terminals, interpreters, the Run box and the registry editor are never launchable),
-* the connectors audio, media, display, devices, system, screen reading and power,
-* your Desktop, Documents, Downloads, Pictures, Music and Videos.
+* **Only you can turn it on**, by confirming the list you were shown (in Permissions or the setup wizard). The confirmation carries a fingerprint of that list; if the list changed meanwhile, nothing is granted and you see the new one. Voice, models, plugins, routines, preferences and other windows cannot turn it on.
+* **It grants** the everyday apps found on this PC that are not sensitive, and sound, media, brightness, device and system status.
+* **It does not include** private folders, screen reading, clipboard, power, calendar, email, websites, the microphone or cloud processing. Each has its own switch.
+* **Apps installed later** are listed as "found since", never added by themselves.
+* **Your exclusions win**: a permission you remove by hand is remembered and not added again.
+* **Grants from an older preset** (0.3.0 also granted folders and screen reading) are kept and shown separately so you can remove them.
+* When it is turned on, a notice says so, with the time and the place. Turning it off removes exactly what it added.
 
-Nothing about risk changes: moving, deleting, renaming, extracting, running code, sending, settings, schedules and power still need a trusted review every time; passwords and payments are handed back to you. The clipboard, websites, calendar and email stay manual. Turning it off removes exactly the grants it added; grants you made yourself stay.
+Consequential steps (moving, deleting, running code, sending, power) still need your review every time.
 
 ## Connectors (0.3.0)
 

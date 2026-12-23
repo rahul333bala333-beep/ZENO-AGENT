@@ -21,7 +21,7 @@ Nothing is replayed. Check the affected windows, then ask again if needed.
 | Message | Fix |
 |---|---|
 | "The local speech engine isn't set up yet" | Settings → Setup → Run setup → **Set up voice** |
-| "Python 3.11+ was not found" | Install Python (python.org or `winget install Python.Python.3.12`), then Set up again |
+| "Python 3.11+ was not found" | Setup downloads its own private copy; if that failed, check the connection and click Set up again |
 | Setup stopped during download | Click Set up / **Repair voice engine** again; it resumes |
 | "GPU not used: …" in System | The engine fell back to the CPU (works, slower). Set up again with GPU acceleration on |
 | "Microphone access is blocked" | Windows Settings → Privacy & security → Microphone → allow desktop apps |
@@ -30,8 +30,17 @@ Nothing is replayed. Check the affected windows, then ask again if needed.
 
 ## Database problems
 
-* ZENO refuses to start with "broker: sqlite …": the database file is damaged. Quit ZENO, rename `%LOCALAPPDATA%\ai.zeno.desktop\zeno.db` to `zeno.db.broken`, and if a backup `zeno.db.v<N>.bak` exists, copy it to `zeno.db`. Start ZENO again (it migrates the backup). Without a backup ZENO starts with an empty database: grants, routines and reminders must be set again.
-* A failed upgrade migration restores the pre-migration copy automatically and shows the error.
+ZENO checks its database at every start and handles these cases itself. Nothing is ever deleted; replaced files stay beside the database with the time in their name.
+
+| What happened | What ZENO does | What you see |
+|---|---|---|
+| File damaged | Keeps it as `zeno.db.damaged-<time>`, restores the newest backup that passes its check | Notice "Saved data was damaged" and System › Saved data. Look through Permissions: changes made after that backup are not in it |
+| File missing or empty | Restores the newest checked backup | Notice "Saved settings restored" |
+| No usable backup | Starts new with **no permissions** | The same notice says so |
+| File in use or not readable | Changes nothing and does not start | A message with the file's path and the reason |
+| Upgrade fails | Puts the copy made before the upgrade back | The error |
+
+Backups: one a day (three kept), one before each upgrade, and **System › Back up now**.
 
 ## Clear data
 
@@ -50,3 +59,12 @@ Say "cancel the shutdown" (or run `shutdown /a` in a terminal) before the time r
 ## Power plan changed
 
 Say "undo that" right after the change, or Windows Settings → System → Power → Power mode.
+
+## The conversation model
+
+| What you see | What to do |
+|---|---|
+| "One moment, I'm loading the conversation model." | Normal after a pause: the model leaves memory after 15 idle minutes. Commands work meanwhile |
+| Answers become very slow | Memory is full (say "why is my PC slow"). Close big apps, or choose no model or a smaller one in Settings › AI provider |
+| "… doesn't know Tamil" | Choose a model that does (Settings › AI provider shows ZENO's recommendation for this PC) |
+| The download stopped | Click **Set up** again; it continues where it was |

@@ -13,7 +13,7 @@ Plugins contain **no code**. Each command is a list of steps written in ZENO's o
   "id": "focus-time",
   "name": "Focus time",
   "version": "1.0.0",
-  "zeno": ">=0.3.0 <0.4.0",
+  "zeno": ">=0.3.0 <0.5.0",
   "description": "Quiet sound, open Notepad beside the window you're in, and a break reminder.",
   "permissions": ["app:notepad", "connector:audio"],
   "commands": [
@@ -32,7 +32,7 @@ Plugins contain **no code**. Each command is a list of steps written in ZENO's o
 | `id` | 1–48 characters: `a–z`, `0–9`, `-`, `_`. Unique. |
 | `name`, `description`, `author` | Shown in Permissions. |
 | `version` | Semantic version of the plugin. |
-| `zeno` | ZENO versions it supports: `>=0.3.0 <0.4.0`, `^0.3`, `0.3.x` or `*`. Outside the range the plugin is not loaded. |
+| `zeno` | ZENO versions it supports: `>=0.3.0 <0.5.0`, `^0.3`, `0.3.x` or `*`. Outside the range the plugin is not loaded. |
 | `permissions` | What its steps need, as `app:<id>`, `connector:<name>`, `folder:<name>`, `site:<host>`. Shown with ✓ when you have allowed it. **Declaring a permission grants nothing**: a step without your grant is refused like any request. |
 | `commands` | 1–32 commands. Each has 1–10 `phrases` (3–80 characters, any language) and 1–10 `steps`. |
 

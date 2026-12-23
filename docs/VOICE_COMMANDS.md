@@ -1,4 +1,4 @@
-# ZENO voice and typed commands (parser 1.2.0)
+# ZENO voice and typed commands (parser 1.3.0)
 
 Say "Hey Zeno" first in hands-free mode; with push-to-talk just speak. Every command needs the matching grant in **Permissions**. Commands marked **review** wait for your click in ZENO's own window; voice can never approve them. Literal text after *type*, *remind me … to*, *search the web for* is used exactly as you said it.
 
@@ -108,3 +108,24 @@ With an AI provider chosen in Settings (off by default), ZENO may ask it to rewr
 | "Check my email", "any important emails?", "emails from Arun", "reply to email 2 saying …" | Connected mailbox (read-only); replies are reviewed drafts |
 | "Hey Zeno, enna panra?", "En laptop slow-ah irukku, check pannu", "Meanwhile open my project", "Tamil-la explain pannu" | Conversation in your language; work continues in the background |
 
+## New in 0.4.0
+
+| Say | What happens |
+|---|---|
+| "Select the last line", "select from hello to world", "select all" | Selects in the text field you are in (Notepad, WordPad, web fields that allow it) |
+| "Replace it with …", "delete the second paragraph", "make the first word uppercase", "insert … after the last line" | Shows the change first when it is not in ZENO's own note; reads it back; "undo that" |
+| "Copy that", "paste it here" | Paste shows the text and the place before anything is inserted |
+| "Drag report.pdf onto Archive" | Both are found by name and checked again before the mouse moves |
+| "What are my sound outputs?", "play sound through the headphones" | Switches the default output, reads it back, undo |
+| "Turn the volume down to 20", "… up by 5", "make it audible again" | The level or step you named |
+| "Fix the errors in stayzy" | Asks your model for a correction, shows the difference, writes only after approval; "check stayzy for errors" builds again |
+| "Install the dependencies in stayzy" | Reviewed npm or pip install; install scripts stay off unless you ask for them |
+| "Start the dev server in stayzy", "open the preview", "go to the city field", "type Chennai" | A field that already has text is never overwritten |
+| "Find refund on this page" | Uses the browser's own search and tells you the real number of matches |
+| "Switch to the other Notepad window", "double-click …", "next field" | |
+| "Restore the backup of Documents" | Into a new folder; your current folder is not touched |
+| "How is my battery health?", "how hot is my PC?" | Says so when Windows gives no reading |
+| "Turn on gaming mode", "end gaming mode" | Puts back exactly what it changed |
+| "What time is it?", "what's the date?", "what can you do?" (also Tamil and Tanglish) | Answered on this PC, no model needed |
+| "Remember that I'm vegetarian", "what do you know about me?", "forget everything about me" | Kept only when you ask |
+| "Start <routine name>" | Your routine wins over anything else the words could mean |
