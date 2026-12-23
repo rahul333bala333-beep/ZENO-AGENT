@@ -8,7 +8,7 @@ ZENO controls approved Windows apps by typed or spoken command and **verifies ev
 
 [Releases](https://github.com/rahul333bala333-beep/ZENO-AGENT/releases): an MSI for all users or a setup for one user. Unsigned test builds.
 
-![ZENO assistant page](docs/design/assistant-ivory.png)
+![ZENO assistant page](docs/design/assistant-ivory.jpg)
 
 ## Prerequisites (Windows 11 x64)
 
