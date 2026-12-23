@@ -1,42 +1,31 @@
 # ZENO build status
 
-Last updated: 2026-12-22 · build **0.3.0** · branch `phase3/live-mic-fixes` · Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM, NVIDIA RTX 3050 Laptop (4 GB) · Rust 1.100.1 · Node 22.24 · Python 3.12.10 · faster-whisper 1.1.1 `small` · CUDA 12 cuBLAS + cuDNN 9
+Last updated: 2026-12-23 · build **0.4.0** · branch `phase3/live-mic-fixes` · Host: Windows 11 Home 22631 x64, i5-12500H, 7.7 GB RAM (5.4 GB usable), NVIDIA RTX 3050 Laptop (4 GB)
 
-**Not releasable. Do not distribute.** Requirement-by-requirement audit with percentages: `SOP_PROGRESS.md`. What is left and how to resume: `PENDING_TASKS.md`.
-
-## Summary
+**Not releasable. Do not distribute.** Unsigned, and not yet accepted with a real voice.
 
 | | |
 |---|---|
-| Requirements audited | 377 (see `SOP_PROGRESS.md`) + Master Prompt 3.0 table |
-| Implemented (verified live + automated only) | **85 %** (321 of 377; 0.2.0: 66 %) |
-| Verified live | **45 %** (171 of 377; 0.2.0: 36 %) |
-| Not implemented / partial / blocked | 5 / 36 / 15 |
-| Automated tests | **356 pass** (broker 264, desktop shell 5, contracts 15, UI 23, sidecar 49); all 90 multilingual voice v3 fixtures pass |
-| Installer | `ZENO_0.3.0_x64-setup.exe`, NSIS x64 per-user, 4.96 MiB, **unsigned** (SHA-256 starts `b0b182843a9db6d6`) |
-| Release start | main window 2.3 s, 34 MB working set (ZENO process; WebView2 separate) |
-| Database | schema 5; real data (copied) upgraded 2 → 5 with 53/53 records; lost-WAL copy restored from backup |
+| Requirements audited | 377 (`SOP_PROGRESS.md`; figures computed by `scripts/sop-percent.py`) |
+| Implemented (CV + IU) | **94 %** (355 of 377; 0.3.0: 85 %) |
+| Verified live on this PC (CV) | **77 %** (290 of 377; 0.3.0: 45 %) |
+| Not implemented / partial / blocked | 0 / 10 / 12 (0.3.0: 5 / 36 / 15) |
+| Automated tests | **423 pass** (broker 306, desktop shell 7, contracts 15, interface 37, assistant 58); all 90 multilingual text fixtures pass |
+| Installer | `ZENO_0.4.0_x64-setup.exe`, per user, 5.1 MB, **unsigned**, SHA-256 `b581ef737fd8a7f5734c0a51d41ad9a5653f797fd24668824abce2c5762afa68` |
+| Conversation model | Gemma 3 4B recommended (held a Tamil conversation; can be wrong about facts); qwen2.5:3b is good in English but unusable in Tamil |
 
-## This session (0.3.0)
+"Verified live" means run against real Windows, a real browser, a real model or the installed app, on disposable files and profiles. It does not mean tested with your voice: that is `USER_CHECKLIST.md` part A.
 
-* Root cause of the empty-database incident found and fixed (all data lived only in an un-checkpointed WAL). Checkpoints, daily verified backups, restore instead of starting empty.
-* Floating assistant: drag, per-display position, mic button. Start-menu app discovery and the Everyday PC Controls preset. Window layouts and safe close.
-* Documents (PDF/Word/Excel/PowerPoint/text), file organisation, duplicates, zip, backup. Schedules, watchers, plugins.
-* Conversation: native streaming model clients, fact-based replies in English/Tamil/Tanglish, "meanwhile", re-explaining results in another language, multi-step planner. Your example dialogue works live without a model.
-* Playwright automation browser on Edge; diagnostics; developer helpers; read-only calendar and email connectors; hardware profile, model recommendation, Python auto-provisioning.
-* Details: `CHANGELOG.md`, `BUG_FIX_REPORT.md`, `TEST_REPORT.md`.
+| Phase | Rows | CV | IU | PI | BL | Implemented | Verified |
+|---|---|---|---|---|---|---|---|
+| 0. Bugs (audit item 02) | 18 | 10 | 7 | 0 | 1 | 94 % | 56 % |
+| Phase 1 · Trusted desktop core | 22 | 20 | 2 | 0 | 0 | 100 % | 91 % |
+| Phase 2 · Voice and conversation | 44 | 26 | 13 | 3 | 2 | 89 % | 59 % |
+| Phase 3 · Windows system control | 149 | 130 | 17 | 0 | 2 | 99 % | 87 % |
+| Phase 4 · Autonomous intelligence | 63 | 48 | 15 | 0 | 0 | 100 % | 76 % |
+| UI/UX | 32 | 27 | 4 | 0 | 1 | 97 % | 84 % |
+| Phase 5 · Installer, updates, recovery | 34 | 22 | 6 | 1 | 5 | 82 % | 65 % |
+| Phase 6 · Testing and release | 15 | 7 | 1 | 6 | 1 | 53 % | 47 % |
 
-## By phase (details in `SOP_PROGRESS.md`)
-
-| Phase | Done (CV+IU) | Verified (CV) | Main gaps |
-|---|---|---|---|
-| 0 Bugs | 89 % | 39 % | live checks of window selection and mic fixes; multi-monitor (blocked) |
-| 1 Core | 95 % | 82 % | live crash test, live "Recovering" state |
-| 2 Voice | 84 % | 45 % | real-mic latency, Tamil/Tanglish speech accuracy (needs a speaker), echo test |
-| 3 Windows control | 87 % | 54 % | text selection, drag and drop, output device, code fixes/deps; live mail/calendar (your account); second display |
-| 4 Autonomy | 92 % | 29 % | live runs of schedules/plugins/crash alerts; task priorities |
-| UI/UX | 91 % | 53 % | overlay drag live check, multi-monitor overlay |
-| 5 Installer | 68 % | 18 % | clean-install tests (VM), signing and updates (certificate + server) |
-| 6 Testing | 53 % | 33 % | microphone and bilingual acceptance scripts |
-
-What to do next and the scripts that need you: `PENDING_TASKS.md`.
+* What changed: `CHANGELOG.md` · bugs and causes: `BUG_FIX_REPORT.md` · what was run: `TEST_REPORT.md`
+* What needs you: `USER_CHECKLIST.md` · what is left to develop: `PENDING_TASKS.md`

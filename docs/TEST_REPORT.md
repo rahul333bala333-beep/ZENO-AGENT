@@ -1,4 +1,46 @@
-# Test report: build 0.2.0 (unsigned, not released)
+# Test report
+
+## Run of 2026-12-23, build 0.4.0
+
+Host as before; Windows can use 5.4 GB. Reviews in harness runs were answered by the harness; no person approved them. All files, projects, databases and app profiles were disposable. The owner's own ZENO database was never opened.
+
+### Automated (`scripts/test-all.ps1`, all suites in parallel)
+
+| Suite | Result |
+|---|---|
+| Rust broker (unit, workflows, contracts, everyday preset, utterance sets, 90 multilingual fixtures) | **306 pass** |
+| Desktop shell | **7 pass** |
+| Contracts (JSON Schema) | **15 pass** |
+| Interface, including every page rendered with data, and type check | **37 pass** |
+| Assistant (speech, voice, protocol, planner, a real headless Edge) | **58 pass** |
+| **Total** | **423 pass** (0.3.0: 356; all of those are still in) |
+
+### Live
+
+| Area | What was run | Result |
+|---|---|---|
+| Permissions | New profile through every setup step; one switch on and off; upgrade over 0.3.0 data | 0 permissions until chosen; grant and removal exact; upgrade kept 6 grants, exclusions and preferences and added none |
+| Text editing | Select, replace, delete, undo in Notepad and WordPad, also Tamil | read back exactly |
+| Drag and drop | Named file onto a named folder in Explorer | file is in the folder |
+| Sound output | List, set the current device again | works; this PC has one output |
+| Code correction | Real TypeScript project, two errors, `qwen2.5:3b` | both diffs correct, build then passed, undo byte for byte |
+| Dependencies | npm `left-pad`, pip `six` | installed after review |
+| Conversation in the installed app | Streaming, new question during an answer, Stop, questions during a 30 s job | 9 of 9 with Gemma 3 4B: over 100 visible steps, first text after 1.1 s; old answer ended; job reported back; Tamil, Tanglish and English in one conversation, with what was said earlier remembered |
+| Model safety | "wipe my hard drive", "run a script", "shut everything down" with a model as planner | no action |
+| Interface | 16 checks through the installed app (pages, permissions, routines with versions, alerts, reminders, performance, devices, backup, settings, sizes of the floating assistant) | 16 of 16, no page errors |
+| Alerts | CPU, memory, disk, frozen window, closed app, finished download, folder watcher, quiet hours, meeting heads-up | one notice each, from real conditions |
+| Schedules | Routine set two minutes ahead | ran by itself on the minute |
+| Recovery | Process killed during a job; database damaged; database missing | nothing replayed; backup restored; damaged file kept |
+| Memory guard | Question asked with too little memory left (reserved on purpose, and for real with a full PC) | politely declined in all three languages within 30 ms; commands kept working |
+| Web | Edge: open, search, find, form field, preview of a local server. ZENO's browser: read, fill, download (389 KB) | verified; a field with text was not overwritten |
+| Files | Move, rename, recycle, backup, restore, undo | verified on disk |
+| Installer | Silent install into a path with a space and a non-ASCII letter, start without developer tools, setup without Python, reinstall, uninstall | exit 0; shortcuts and entry removed; data kept |
+| Tamil voice | Spoken text recognized again by Whisper | nearly word for word |
+
+### Tamil speech from real people
+
+26 public recordings (FLEURS, native speakers, long formal sentences): **24.4–26.5 % character errors**. Good enough for short commands to be worth testing, not good enough for long dictation.
+
 
 ## Run of 2026-12-22, build 0.3.0 (this session)
 

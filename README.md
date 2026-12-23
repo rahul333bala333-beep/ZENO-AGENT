@@ -2,7 +2,7 @@
 
 ZENO controls approved Windows apps by typed or spoken command and **verifies every result from the target itself**. A local Rust broker decides what may run. Planners, including any future AI model, can only propose steps. Core commands need no AI key and no network.
 
-**Status (0.2.0):** trusted core, local GPU voice, Windows control, device/power status, reminders, opt-in alerts, routine editor, optional AI provider fallback and an unsigned NSIS installer are implemented; 269 automated tests pass. Microphone, bilingual and clean-install acceptance tests are still pending. Audit: [docs/SOP_PROGRESS.md](docs/SOP_PROGRESS.md) · status: [docs/STATUS.md](docs/STATUS.md) · tests: [docs/TEST_REPORT.md](docs/TEST_REPORT.md) · what's left: [docs/PENDING_TASKS.md](docs/PENDING_TASKS.md). **Not a release; do not distribute.**
+**Status (0.4.0):** 94 % of the audited requirements are built and 77 % are verified live on the development PC; 423 automated tests pass. Still open: acceptance with a real voice in three languages, a clean Windows account, and signing. Status: [docs/STATUS.md](docs/STATUS.md) · evidence: [docs/SOP_PROGRESS.md](docs/SOP_PROGRESS.md) · tests: [docs/TEST_REPORT.md](docs/TEST_REPORT.md) · what needs you: [docs/USER_CHECKLIST.md](docs/USER_CHECKLIST.md). **Not a release; do not distribute.**
 
 ## Prerequisites (Windows 11 x64)
 
@@ -89,7 +89,7 @@ What ZENO can do: [docs/VOICE_COMMANDS.md](docs/VOICE_COMMANDS.md) (phrases), `d
 .\scripts\build-release.ps1
 ```
 
-This produces an **unsigned** NSIS installer (`ZENO_0.2.0_x64-setup.exe`) under `apps\desktop\src-tauri\target\release\bundle\nsis`. It bundles the speech engine sources and `scripts\provision-assistant.ps1`; on first start the setup wizard installs the engine into `%LOCALAPPDATA%\ZENO\engine` after you click **Set up voice** (Python 3.11+ required). Signed updates are not configured. See [docs/INSTALLATION_GUIDE.md](docs/INSTALLATION_GUIDE.md) and [docs/RECOVERY_GUIDE.md](docs/RECOVERY_GUIDE.md).
+This produces an **unsigned** NSIS installer (`ZENO_0.4.0_x64-setup.exe`) under `apps\desktop\src-tauri\target\release\bundle\nsis`. It bundles the speech engine sources and `scripts\provision-assistant.ps1`; on first start the setup wizard installs the engine into `%LOCALAPPDATA%\ZENO\engine` after you click **Set up voice** (Python 3.11+ required). Signed updates are not configured. See [docs/INSTALLATION_GUIDE.md](docs/INSTALLATION_GUIDE.md) and [docs/RECOVERY_GUIDE.md](docs/RECOVERY_GUIDE.md).
 
 ## Repository layout
 

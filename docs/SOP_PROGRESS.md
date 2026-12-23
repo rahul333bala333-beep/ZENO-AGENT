@@ -30,7 +30,7 @@ Live-test conventions: "live" means the real adapter on this PC (`zeno-cli` harn
 | Phase 6 · Testing and release | 15 | 7 | 1 | 6 | 0 | 0 | 1 | 53 % | 47 % |
 | **Total** | **377** | **290** | **65** | **10** | **0** | **0** | **12** | **94 %** | **77 %** |
 
-"Done" counts CV and IU; "Verified" counts CV only. 0.3.0: **85 % implemented, 45 % verified live** (0.2.0: 66 % / 36 %). **The product is not 100 % complete and must not be released**: see `PENDING_TASKS.md`. Master Prompt 3.0 coverage is tracked at the end of this file.
+"Done" counts CV and IU; "Verified" counts CV only. 0.4.0: **94 % implemented, 77 % verified live** (0.3.0: 85 % / 45 %). **The product is not 100 % complete and must not be released**: see `USER_CHECKLIST.md` for what needs a person, a device, an account or a certificate.
 
 ---
 
