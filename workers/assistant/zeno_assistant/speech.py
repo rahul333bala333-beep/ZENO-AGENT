@@ -22,6 +22,37 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+
+
+def total_ram_gb() -> float:
+    """Physical memory Windows can use (0 when it can't be read)."""
+    try:
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), *((n, ctypes.c_ulonglong) for n in ("total", "avail", "total_page", "avail_page", "total_virtual", "avail_virtual", "ext"))]
+
+        st = Status()
+        st.length = ctypes.sizeof(st)
+        return st.total / 1e9 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else 0.0
+    except Exception:
+        return 0.0
+
+
+def save_memory(ram_gb: float) -> bool:
+    """On a PC with little memory, leave out Intel MKL on the CPU: it reserves
+    1.9 GB that is never used (2.8 GB committed with it, 0.84 GB without).
+    The price, on 6 native Tamil clips: 10 % slower, 23.2 % instead of 21.8 %
+    character errors; so PCs with 12 GB or more keep it. Must run before
+    ctranslate2 is imported."""
+    low = 0 < ram_gb < 12
+    if low:
+        os.environ.setdefault("CT2_USE_MKL", "0")
+    return low
+
+
+save_memory(total_ram_gb())
+
 DEFAULT_MODEL = "small"  # multilingual; best of these for Tamil
 # Preference order when several are provisioned (all multilingual).
 MODEL_PREFERENCE = ("small", "base", "tiny")
