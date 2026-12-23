@@ -27,6 +27,15 @@ impl Broker {
     /// Routes that must win over command parsing. None = parse as a command.
     pub(crate) fn route_first(&self, input: &str, source: crate::contracts::Source, t0: Instant) -> Option<Outcome> {
         self.dialogue.lock().expire();
+        if let Some(c) = dialogue::clock_question(input) {
+            let text = dialogue::clock_answer(c, self.answer_lang(input), ids::now().to_offset(super::assist::local_offset()));
+            return Some(self.reply_out(crate::parser::parse(input, source), ReplyKind::Info, text, t0));
+        }
+        if dialogue::help_question(input) {
+            let apps = self.store.lock().load_grants().map(|g| g.iter().filter(|x| x.scope_kind == "app").count()).unwrap_or(0);
+            let text = dialogue::help_answer(self.answer_lang(input), apps);
+            return Some(self.reply_out(crate::parser::parse(input, source), ReplyKind::Info, text, t0));
+        }
         if let Some(a) = dialogue::about_me(input) {
             return Some(self.about_me(input, source, a, t0));
         }

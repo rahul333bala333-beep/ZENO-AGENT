@@ -63,7 +63,7 @@ export function AutomationsView({ liveJobs, refreshKey, tab, onTab, unread }: { 
         ]}
       />
       {tab === "routines" && <RoutinesAndJobs liveJobs={liveJobs} refreshKey={refreshKey} />}
-      {tab === "editor" && <RoutineEditor onSaved={() => onTab("routines")} />}
+      {tab === "editor" && <RoutineEditor />}
       {tab === "notifications" && <NotificationsView refreshKey={refreshKey} />}
     </div>
   );

@@ -15,7 +15,7 @@ const TEMPLATES: Record<string, string[]> = {
   "Developer mode": ["open project Stayzy in VS Code", "open Edge"],
 };
 
-export function RoutineEditor({ onSaved }: { onSaved: () => void }) {
+export function RoutineEditor() {
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<RoutinePreview | null>(null);
@@ -88,7 +88,6 @@ export function RoutineEditor({ onSaved }: { onSaved: () => void }) {
                 const v = await zeno.saveRoutine(name, lines);
                 setMsg(`Saved “${name.trim().toLowerCase()}” as version ${v}. Say “start ${name.trim().toLowerCase()}”.`);
                 setRoutines(await zeno.routines());
-                onSaved();
               } catch (e) {
                 setMsg(String(e));
               }

@@ -325,6 +325,85 @@ pub fn about_me(raw: &str) -> Option<AboutMe> {
     None
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clock {
+    Time,
+    Date,
+}
+
+/// "What time is it?" / "இப்போ மணி என்ன?" / "innaiku enna date": this PC's
+/// clock knows; no model is needed, and one would guess. Whole questions
+/// only, so "what time is my meeting" stays a calendar question.
+pub fn clock_question(raw: &str) -> Option<Clock> {
+    let l = lower(raw.trim()).replace([',', '?', '.', '!'], " ");
+    let mut w: Vec<&str> = l.split_whitespace().collect();
+    while matches!(w.first(), Some(&("hey" | "zeno" | "please"))) {
+        w.remove(0);
+    }
+    while matches!(w.last(), Some(&("please" | "zeno" | "now" | "today" | "sollu" | "sollunga" | "சொல்லு" | "சொல்லுங்க"))) {
+        w.pop();
+    }
+    match w.join(" ").as_str() {
+        "what time is it" | "what's the time" | "what is the time" | "tell me the time" | "time" | "current time" | "what time" | "time enna" | "ippo time enna" | "mani enna" | "ippo mani enna" | "enna time" | "ippo enna time" | "neram enna"
+        | "மணி என்ன" | "இப்போ மணி என்ன" | "இப்ப மணி என்ன" | "இப்போது மணி என்ன" | "நேரம் என்ன" | "இப்போ நேரம் என்ன" | "இப்போது நேரம் என்ன" | "டைம் என்ன" => Some(Clock::Time),
+        "what's the date" | "what is the date" | "what date is it" | "what day is it" | "what day is" | "what's today's date" | "what is today's date" | "tell me the date" | "innaiku enna date" | "innaikku enna date" | "innaiku date enna" | "innaikku date enna"
+        | "innaiku enna kizhamai" | "innaikku enna kizhamai" | "இன்னைக்கு என்ன தேதி" | "இன்றைய தேதி என்ன" | "இன்று என்ன தேதி" | "இன்னைக்கு தேதி என்ன" | "இன்னைக்கு என்ன கிழமை" | "இன்று என்ன கிழமை" => Some(Clock::Date),
+        _ => None,
+    }
+}
+
+/// "What can you do?": answered from what this build really has, never by a
+/// model that might promise more.
+pub fn help_question(raw: &str) -> bool {
+    let l = lower(raw.trim()).replace([',', '?', '.', '!'], " ");
+    let l = l.split_whitespace().filter(|w| !matches!(*w, "hey" | "zeno" | "please")).collect::<Vec<_>>().join(" ");
+    matches!(
+        l.as_str(),
+        "help" | "help me" | "what can you do" | "what can you do for me" | "what can i say" | "what can i ask" | "what can i ask you" | "how can you help me" | "what do you do" | "show me what you can do" | "enna panna mudiyum" | "unnala enna panna mudiyum" | "ungalala enna panna mudiyum" | "nee enna pannuva" | "neenga enna pannuveenga"
+            | "உன்னால் என்ன செய்ய முடியும்" | "உங்களால் என்ன செய்ய முடியும்" | "நீங்க என்ன செய்வீங்க" | "என்ன செய்ய முடியும்" | "உதவி"
+    )
+}
+
+pub fn help_answer(lang: SpokenLang, apps: usize) -> String {
+    match lang {
+        SpokenLang::English => format!(
+            "I can open and arrange apps, type and edit text, change volume and brightness, find and organize files, check why your PC is slow, set reminders and routines, and work with websites and projects. {} Try \"open Notepad\", \"remind me in ten minutes\" or \"why is my PC slow\".",
+            if apps == 0 { "No app is allowed yet; choose them in Permissions.".to_string() } else { format!("{apps} app{} allowed right now; you can change that in Permissions.", if apps == 1 { " is" } else { "s are" }) }
+        ),
+        SpokenLang::Tamil => format!(
+            "app-களைத் திறந்து அடுக்குவேன், text எழுதி திருத்துவேன், volume, brightness மாற்றுவேன், file-களைத் தேடி ஒழுங்குபடுத்துவேன், PC ஏன் மெதுவாக இருக்கிறது என்று பார்ப்பேன், reminder, routine வைப்பேன். {} \"Notepad திற\" என்று சொல்லிப் பாருங்கள்.",
+            if apps == 0 { "இன்னும் எந்த app-க்கும் அனுமதி இல்லை; Permissions-ல் தேர்ந்தெடுங்கள்.".to_string() } else { format!("இப்போது {apps} app-களுக்கு அனுமதி உள்ளது.") }
+        ),
+        SpokenLang::Tanglish => format!(
+            "Naan app open panni arrange pannuven, text type panni edit pannuven, volume, brightness maathuven, file thedi organize pannuven, PC yen slow-nu paarpen, reminder, routine vaippen. {} \"Notepad open pannu\"-nu solli paarunga.",
+            if apps == 0 { "Innum endha app-kum permission illa; Permissions-la choose pannunga.".to_string() } else { format!("Ippo {apps} app-kku permission irukku.") }
+        ),
+    }
+}
+
+pub fn clock_answer(c: Clock, lang: SpokenLang, now: time::OffsetDateTime) -> String {
+    let (h, m) = (now.hour(), now.minute());
+    let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+    let day = now.weekday().number_days_from_monday() as usize;
+    const TA_DAY: [&str; 7] = ["திங்கட்கிழமை", "செவ்வாய்க்கிழமை", "புதன்கிழமை", "வியாழக்கிழமை", "வெள்ளிக்கிழமை", "சனிக்கிழமை", "ஞாயிற்றுக்கிழமை"];
+    const TL_DAY: [&str; 7] = ["Thingal", "Sevvai", "Budhan", "Vyazhan", "Velli", "Sani", "Nyayiru"];
+    const TA_MONTH: [&str; 12] = ["ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்", "நவம்பர்", "டிசம்பர்"];
+    let (part_ta, part_tl) = match h {
+        4..=11 => ("காலை", "Kaalaila"),
+        12..=15 => ("மதியம்", "Madhiyam"),
+        16..=18 => ("மாலை", "Saayangalam"),
+        _ => ("இரவு", "Raathiri"),
+    };
+    match (c, lang) {
+        (Clock::Time, SpokenLang::English) => format!("It's {h12}:{m:02} {}.", if h < 12 { "AM" } else { "PM" }),
+        (Clock::Time, SpokenLang::Tamil) => format!("இப்போது {part_ta} {h12}:{m:02} மணி."),
+        (Clock::Time, SpokenLang::Tanglish) => format!("Ippo {part_tl} {h12}:{m:02} mani."),
+        (Clock::Date, SpokenLang::English) => format!("Today is {}, {} {} {}.", now.weekday(), now.day(), now.month(), now.year()),
+        (Clock::Date, SpokenLang::Tamil) => format!("இன்று {}, {} {} {}.", TA_DAY[day], TA_MONTH[now.month() as usize - 1], now.day(), now.year()),
+        (Clock::Date, SpokenLang::Tanglish) => format!("Innaikku {} kizhamai, {} {} {}.", TL_DAY[day], now.month(), now.day(), now.year()),
+    }
+}
+
 pub fn system_prompt(lang: SpokenLang, name: Option<&str>) -> String {
     let style = match lang {
         SpokenLang::English => "Reply in natural, clear English (Indian English is fine).",
@@ -414,6 +493,22 @@ mod tests {
         assert_eq!(classify_pre("Actually, put it on the left instead."), Route::Correction("snap it left".into()));
         assert_eq!(classify_pre("Illa, left side-la vai."), Route::Correction("snap it left".into()));
         assert_eq!(classify_pre("Why did you open that?"), Route::WhyLast);
+        for (q, k) in [("What time is it?", Clock::Time), ("Zeno, what's the time now?", Clock::Time), ("ippo mani enna?", Clock::Time), ("இப்போ மணி என்ன?", Clock::Time), ("What's the date today?", Clock::Date), ("innaiku enna kizhamai", Clock::Date), ("இன்னைக்கு என்ன தேதி?", Clock::Date)] {
+            assert_eq!(clock_question(q), Some(k), "{q}");
+        }
+        for q in ["What can you do?", "Zeno, help", "unnala enna panna mudiyum?", "உங்களால் என்ன செய்ய முடியும்?"] {
+            assert!(help_question(q), "{q}");
+        }
+        assert!(!help_question("help me write an email") && !help_question("what can you do about the noise"));
+        assert!(help_answer(SpokenLang::English, 0).contains("No app is allowed yet") && help_answer(SpokenLang::English, 1).contains("1 app is allowed"));
+        for q in ["what time is my meeting", "remind me what time it is in an hour", "set the time", "time my run", "what happened at that time"] {
+            assert_eq!(clock_question(q), None, "{q}");
+        }
+        let t = time::macros::datetime!(2026-12-23 14:05 +5:30);
+        assert_eq!(clock_answer(Clock::Time, SpokenLang::English, t), "It's 2:05 PM.");
+        assert_eq!(clock_answer(Clock::Date, SpokenLang::English, t), "Today is Wednesday, 23 December 2026.");
+        assert_eq!(clock_answer(Clock::Date, SpokenLang::Tamil, t), "இன்று புதன்கிழமை, டிசம்பர் 23 2026.");
+        assert_eq!(clock_answer(Clock::Time, SpokenLang::Tanglish, time::macros::datetime!(2026-12-23 0:07 +5:30)), "Ippo Raathiri 12:07 mani.");
         assert_eq!(classify_pre("open calculator"), Route::Command);
     }
 }
