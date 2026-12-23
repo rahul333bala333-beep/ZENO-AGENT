@@ -2358,3 +2358,13 @@ fn a_new_question_interrupts_the_old_answer_and_tasks_run_meanwhile() {
     story.join().unwrap();
     assert!(t0.elapsed() < Duration::from_millis(250));
 }
+
+#[test]
+fn skipping_a_track_counts_only_if_the_track_changed() {
+    let r = rig(&[("connector", "media")]);
+    *r.d.media_status.lock() = Some("playing".into());
+    let o = say(&r, "next song");
+    assert_eq!(o.label, Some("Unverified"), "the double keeps playing the same song: {}", o.reply);
+    assert!(o.reply.contains("nothing changed"), "{}", o.reply);
+    assert_eq!(say(&r, "pause the music").label, Some("Verified"));
+}

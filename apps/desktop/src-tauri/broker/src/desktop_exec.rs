@@ -1229,6 +1229,7 @@ impl Broker {
                 let op = *op;
                 let mut state = None;
                 let res = self.step(ctx, ord, "media.control", None, json!({"op": format!("{op:?}").to_lowercase()}), true, |_| {
+                    let before = dd.media().ok().flatten();
                     let st = dd.media_control(op).map_err(Self::adapter_err)?;
                     let Some(st) = st else {
                         return Err((StepStatus::Failed, ErrorCode::AdapterError, "nothing is playing in a media session I can control".into()));
@@ -1237,14 +1238,16 @@ impl Broker {
                         MediaOp::Play => st.status == "playing",
                         MediaOp::Pause => st.status == "paused",
                         MediaOp::Stop => st.status == "stopped" || st.status == "closed",
-                        _ => true,
+                        MediaOp::Toggle => before.as_ref().is_none_or(|b| b.status != st.status),
+                        // The same track again is not "next".
+                        MediaOp::Next | MediaOp::Previous => before.as_ref().is_none_or(|b| b.title != st.title || b.artist != st.artist),
                     };
                     let obs = format!("{} \"{}\" is {}", st.app, st.title, st.status);
                     state = Some(st);
                     Ok((if ok { StepStatus::Verified } else { StepStatus::Unverified }, obs, None))
                 });
                 let desc = state.map(|s| if s.title.is_empty() { format!("{} is {}", s.app, s.status) } else { format!("\"{}\" in {} is {}", s.title, s.app, s.status) }).unwrap_or_default();
-                Done::from(&res, format!("Done: {desc}."), format!("I sent it, but {desc}."))
+                Done::from(&res, format!("Done: {desc}."), format!("I sent it, but {}{desc}.", if matches!(op, MediaOp::Next | MediaOp::Previous) { "nothing changed: " } else { "" }))
             }
             MediaStatus => {
                 let dd = d.clone();
