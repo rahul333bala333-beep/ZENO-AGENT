@@ -63,6 +63,8 @@ export function AssistantView(props: {
   stopShortcut: string;
   onSubmit: (text: string) => void;
   onMic: () => void;
+  /** The owner is about to speak or type (loads the local model early). */
+  onAboutToTalk?: () => void;
   onStop: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -150,6 +152,7 @@ export function AssistantView(props: {
               ref={inputRef}
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onFocus={props.onAboutToTalk}
               onKeyDown={(e) => {
                 if (e.key === "Enter") submit();
               }}
@@ -159,7 +162,10 @@ export function AssistantView(props: {
               className="h-full min-w-0 flex-1 bg-transparent px-2 text-lg text-text placeholder:text-muted focus:outline-none"
             />
             <button
-              onClick={props.onMic}
+              onClick={() => {
+                props.onAboutToTalk?.();
+                props.onMic();
+              }}
               aria-pressed={listening}
               aria-label={
                 !props.speechAvailable ? "Voice unavailable: local speech engine not ready" : listening ? "Finish speaking now" : "Start listening"

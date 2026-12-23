@@ -144,6 +144,7 @@ export const zeno = {
     allowBareControls: boolean,
     prefetchId: string | null = null,
   ) => call<VoiceResult>("voice_command", { wavBase64, language, mode, speaking, allowBareControls, prefetchId }),
+  warmConversation: () => call<void>("warm_conversation"),
   keepWarm: () => call<void>("voice_keep_warm"),
   prefetch: (wavBase64: string, language: string, mode: string) => call<string>("voice_prefetch", { wavBase64, language, mode }),
   endDictation: () => call<Outcome>("end_dictation"),

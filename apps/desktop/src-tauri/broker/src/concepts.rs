@@ -611,7 +611,10 @@ pub fn canonical(raw: &str) -> Option<String> {
     if c.has(C::Battery) && c.any(&[C::HowMuch, C::Percent, C::What, C::Show]) || c.has(C::Battery) && c.set.len() <= 3 {
         return Some("battery status".into());
     }
-    if c.has(C::Slow) {
+    // "Which should I upgrade if my laptop is slow?" asks for advice.
+    let l = raw.to_lowercase();
+    let advice = ["should i", "should we", "which one", "which is better", "worth it", "upgrade", "buy", "vaangalaama", "vaanganum", "வாங்க"].iter().any(|w| l.contains(w));
+    if c.has(C::Slow) && !advice {
         return Some("why is my pc slow".into());
     }
     // Files.

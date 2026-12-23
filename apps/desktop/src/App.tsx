@@ -313,6 +313,7 @@ export default function App() {
             stopShortcut={status?.stop_shortcut ?? prefs.stop_shortcut}
             onSubmit={submit}
             onMic={toggleMic}
+            onAboutToTalk={() => void zeno.warmConversation().catch(() => {})}
             onStop={stop}
             onPause={() => void zeno.pause()}
             onResume={() => void zeno.resume()}

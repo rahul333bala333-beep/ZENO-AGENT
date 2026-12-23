@@ -368,10 +368,18 @@ pub fn slot_command(l: &str) -> Option<String> {
     let state_loud = l.contains("too loud") || l.contains("jaasthi irukku") || l.contains("jaasthi ah irukku");
     let state_quiet = l.contains("too quiet") || l.contains("too low") || l.contains("can't hear") || l.contains("cannot hear");
     let asks = has(&["what", "what's", "how", "enna", "evvalavu", "level", "current", "tell", "check"]);
+    // "… bring it down to twenty": the level they named, not a step.
+    let level = words.iter().rposition(|w| matches!(*w, "to" | "at")).and_then(|i| {
+        let rest: Vec<&str> = words[i + 1..].iter().copied().filter(|w| *w != "percent").collect();
+        crate::actions::number(&rest.join(" ")).filter(|n| *n <= 100)
+    });
     if sound_obj && !l.contains("brightness") {
         if yes_no_question {
             // "Is it too loud?" asks; it does not instruct.
             return Some("what's my volume".into());
+        }
+        if let Some(n) = level {
+            return Some(format!("set the volume to {n}"));
         }
         if down && !up {
             return Some("volume down".into());
@@ -400,8 +408,18 @@ pub fn slot_command(l: &str) -> Option<String> {
         }
     }
 
-    // --- slow PC (read-only)
-    if has(&["slow", "sluggish", "laggy", "lagging", "hanging"]) && has(&["pc", "computer", "laptop", "system", "machine"]) {
+    // --- brightness by how it feels
+    if !yes_no_question && !asks {
+        if ["easier on my eyes", "easy on my eyes", "hurts my eyes", "hurting my eyes", "screen is too bright", "display is too bright"].iter().any(|p| l.contains(p)) {
+            return Some("lower the brightness".into());
+        }
+        if ["screen is too dim", "screen is too dark", "display is too dim", "display is too dark", "can't see the screen"].iter().any(|p| l.contains(p)) {
+            return Some("increase the brightness".into());
+        }
+    }
+
+    // --- slow PC (read-only); "which should I upgrade?" asks for advice
+    if !has(&["should", "upgrade", "buy", "which"]) && has(&["slow", "sluggish", "laggy", "lagging", "hanging"]) && has(&["pc", "computer", "laptop", "system", "machine"]) {
         return Some("why is my pc slow".into());
     }
 
@@ -514,6 +532,15 @@ pub fn is_status_question(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_levels_feelings_and_advice() {
+        assert_eq!(slot_command("it's too loud in here, bring the sound down to twenty").as_deref(), Some("set the volume to 20"));
+        assert_eq!(slot_command("the volume is too loud, take it down").as_deref(), Some("volume down"));
+        assert_eq!(slot_command("could you make the screen a bit easier on my eyes").as_deref(), Some("lower the brightness"));
+        assert_eq!(slot_command("which one should i upgrade if my laptop is slow with many browser tabs"), None);
+        assert_eq!(slot_command("my laptop is slow today").as_deref(), Some("why is my pc slow"));
+    }
 
     #[test]
     fn transliteration_basics() {

@@ -574,6 +574,9 @@ rx!(CLICK, r"^(?:click|press|select|choose|tap|activate|open)\s+(?:on\s+)?(?:the
 rx!(CLICK_PLAIN, r"^(?:click|tap)\s+(?:on\s+)?(?:the\s+)?(?P<name>.+?)$");
 rx!(SCROLL, r"^scroll\s+(?P<dir>up|down|left|right)(?:\s+(?:by\s+)?(?P<n>[\w -]+?)\s+(?:pages?|times|screens?))?$");
 rx!(VOL_SET, r"^(?:set|change|put|turn)\s+(?:the\s+)?(?:volume|sound)\s+(?:to|at)\s+(?P<n>[\w -]+?)(?:\s*%|\s+percent)?$");
+// "Turn the volume down to 20" names the level; "by 5" names the change.
+rx!(LEVEL_TO, r"^(?:turn|bring|crank|lower|raise|increase|decrease|reduce|drop|put|set|keep|make|take)\s+(?:the\s+|my\s+)?(?P<what>volume|sound|(?:screen\s+)?brightness)\s+(?:(?:up|down|back)\s+)*(?:to|at)\s+(?P<n>[\w -]+?)(?:\s*%|\s+percent)?$");
+rx!(LEVEL_BY, r"^(?:(?P<v>turn|bring|crank|lower|raise|increase|decrease|reduce|drop)\s+)?(?:the\s+|my\s+)?(?P<what>volume|sound|(?:screen\s+)?brightness)\s+(?:(?P<ud>up|down)\s+)?by\s+(?P<n>[\w -]+?)(?:\s*%|\s+percent)?$");
 rx!(VOL_SET2, r"^(?:volume|sound)\s+(?:to\s+)?(?P<n>[\w -]+?)(?:\s*%|\s+percent)(?:\s+vai|\s+podu)?$");
 rx!(VOL_UP, r"^(?:turn|crank)\s+(?:the\s+)?(?:volume|sound|it)\s+up|^(?:volume|sound)\s+up|^(?:raise|increase)\s+(?:the\s+)?(?:volume|sound)|^louder|^(?:volume|sound)\s+(?:koottu|kootu|athigam\s+pannu|increase\s+pannu)|^சத்தம்\s+கூட்டு");
 rx!(VOL_DOWN, r"^(?:turn|bring)\s+(?:the\s+)?(?:volume|sound|it)\s+down|^(?:volume|sound)\s+down|^(?:lower|decrease|reduce)\s+(?:the\s+)?(?:volume|sound)|^quieter|^(?:volume|sound)\s+(?:kammi\s+pannu|korai|kurai|decrease\s+pannu)|^சத்தம்\s+குறை");
@@ -1392,6 +1395,21 @@ pub fn parse_one(n: &str, raw: &str) -> Option<Action> {
         let pages = c.name("n").and_then(|m| number(m.as_str())).unwrap_or(1).clamp(1, 20);
         return Some(Scroll { dir, pages });
     }
+    if let Some(c) = LEVEL_TO.captures(n) {
+        let v = number(&c["n"]).filter(|v| *v <= 100)?;
+        return Some(if c["what"].ends_with("brightness") { Brightness { set: Some(v), delta: None } } else { Volume { set: Some(v), delta: None, mute: None } });
+    }
+    if let Some(c) = LEVEL_BY.captures(n) {
+        let v = number(&c["n"]).filter(|v| (1..=100).contains(v))? as i32;
+        let down = match (c.name("ud").map(|m| m.as_str()), c.name("v").map(|m| m.as_str())) {
+            (Some(d), _) => d == "down",
+            (None, Some(v)) if matches!(v, "lower" | "decrease" | "reduce" | "drop") => true,
+            (None, Some("raise" | "increase")) => false,
+            _ => return None,
+        };
+        let delta = Some(if down { -v } else { v });
+        return Some(if c["what"].ends_with("brightness") { Brightness { set: None, delta } } else { Volume { set: None, delta, mute: None } });
+    }
     if let Some(c) = VOL_SET.captures(n).or_else(|| VOL_SET2.captures(n)) {
         return number(&c["n"]).filter(|v| *v <= 100).map(|v| Volume { set: Some(v), delta: None, mute: None });
     }
@@ -1734,6 +1752,11 @@ mod tests {
     fn volume_brightness_media() {
         assert_eq!(p("Set the volume to forty percent"), vec![Volume { set: Some(40), delta: None, mute: None }]);
         assert_eq!(p("turn the volume down"), vec![Volume { set: None, delta: Some(-10), mute: None }]);
+        assert_eq!(p("turn the volume down to twenty"), vec![Volume { set: Some(20), delta: None, mute: None }]);
+        assert_eq!(p("bring the sound down to 20 percent"), vec![Volume { set: Some(20), delta: None, mute: None }]);
+        assert_eq!(p("lower the brightness to 40%"), vec![Brightness { set: Some(40), delta: None }]);
+        assert_eq!(p("turn the volume up by 5"), vec![Volume { set: None, delta: Some(5), mute: None }]);
+        assert_eq!(p("reduce the brightness by twenty"), vec![Brightness { set: None, delta: Some(-20) }]);
         assert_eq!(p("mute"), vec![Volume { set: None, delta: None, mute: Some(true) }]);
         assert_eq!(p("unmute"), vec![Volume { set: None, delta: None, mute: Some(false) }]);
         assert_eq!(p("set brightness to 60"), vec![Brightness { set: Some(60), delta: None }]);

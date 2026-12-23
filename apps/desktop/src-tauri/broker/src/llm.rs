@@ -84,6 +84,13 @@ fn sse(r: ureq::Response, mut f: impl FnMut(&str) -> Result<bool, String>) -> Re
     Ok(())
 }
 
+/// Load the local model into memory before it is asked something.
+pub fn warm(endpoint: Option<&str>, model: &str) -> Result<(), String> {
+    let ep = local_endpoint(endpoint)?;
+    agent().post(&format!("{ep}/api/generate")).send_json(json!({"model": model, "keep_alive": "15m"})).map_err(|e| http_err(e, "Ollama"))?;
+    Ok(())
+}
+
 /// One streamed chat. `base` overrides the provider address (tests).
 pub fn stream(req: &ChatRequest, key: Option<&str>, base: Option<&str>, on: &mut dyn FnMut(&str) -> bool) -> Result<String, String> {
     let mut out = String::new();

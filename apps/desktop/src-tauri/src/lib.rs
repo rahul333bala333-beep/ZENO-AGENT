@@ -266,6 +266,25 @@ fn voice_keep_warm(state: State<'_, AppState>) {
     std::thread::spawn(move || sc.keep_warm(20_000));
 }
 
+/// The owner is about to talk or type: bring the local conversation model
+/// into memory now (at most every 5 minutes; it leaves again after 15 idle).
+#[tauri::command]
+fn warm_conversation(state: State<'_, AppState>) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let prefs: std::collections::HashMap<String, String> = state.broker.preferences().into_iter().collect();
+    if prefs.get("ai_provider").map(String::as_str) != Some("ollama") {
+        return;
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|t| t.elapsed().as_secs() < 300) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    let model = prefs.get("ai_model").filter(|m| !m.is_empty()).cloned().unwrap_or_else(|| zeno_broker::reasoning::default_model("ollama").to_string());
+    let endpoint = prefs.get("ai_endpoint").cloned();
+    std::thread::spawn(move || zeno_broker::llm::warm(endpoint.as_deref(), &model));
+}
+
 /// First pause in speech: start transcribing the audio so far. Returns an id
 /// that `voice_command` can reuse if the user does not continue speaking.
 #[tauri::command]
@@ -1218,6 +1237,7 @@ pub fn run() {
             end_dictation,
             dictate_typed,
             voice_keep_warm,
+            warm_conversation,
             voice_prefetch,
             resolve_review,
             list_routines,

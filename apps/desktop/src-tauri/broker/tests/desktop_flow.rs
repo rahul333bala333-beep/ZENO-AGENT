@@ -2354,7 +2354,7 @@ fn a_new_question_interrupts_the_old_answer_and_tasks_run_meanwhile() {
     assert!(s.reply.is_empty(), "the old answer ended quietly: {}", s.reply);
     // It stays in the conversation as interrupted.
     r.b.handle("what is the capital of Italy?", Source::Voice);
-    assert!(last.lock().iter().any(|t| t.text.contains("[…interrupted]")), "{:?}", last.lock());
+    assert!(last.lock().iter().any(|t| t.role == "assistant" && t.text.starts_with("once") && t.text.ends_with('…')), "{:?}", last.lock());
     // "Quiet" also stops a reply that is still being written.
     let b2 = r.b.clone();
     let story = std::thread::spawn(move || b2.handle("tell me another long story", Source::Voice));

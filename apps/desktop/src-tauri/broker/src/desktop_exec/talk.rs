@@ -141,14 +141,12 @@ impl Broker {
         dialogue::reply_language(&self.dialogue.lock(), pref.as_deref(), input)
     }
 
-    /// Keep the exchange as context. Task results are marked so the model
-    /// knows they are verified facts from ZENO, not conversation.
-    pub(crate) fn remember_exchange(&self, user: &str, reply: &str, task: bool) {
+    /// Keep the exchange as context.
+    pub(crate) fn remember_exchange(&self, user: &str, reply: &str, _task: bool) {
         let mut d = self.dialogue.lock();
         d.push("user", user);
         if !reply.is_empty() {
-            let text = if task { format!("[ZENO result] {reply}") } else { reply.to_string() };
-            d.push("assistant", &text);
+            d.push("assistant", reply);
             d.last_answer = Some(reply.to_string());
         }
     }
@@ -157,7 +155,7 @@ impl Broker {
     /// context so "explain that in Tamil" can refer to it.
     pub(crate) fn remember_result(&self, text: &str) {
         let mut d = self.dialogue.lock();
-        d.push("assistant", &format!("[ZENO result] {text}"));
+        d.push("assistant", text);
         d.last_answer = Some(text.to_string());
     }
 
@@ -218,18 +216,45 @@ impl Broker {
         let mine = self.talk_turn.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let turn_now = self.talk_turn.clone();
         let mut written = String::new();
+        let mut labels = dialogue::LabelFilter::default();
         let tid = turn_id.clone();
+        // A model that isn't in memory yet can need many seconds: say so once.
+        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if !crate::reasoning::is_cloud(&provider) {
+            let (started, sink, stop) = (started.clone(), self.sink.clone(), self.stop.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if !started.load(std::sync::atomic::Ordering::SeqCst) && stop.epoch() == epoch {
+                    let text = match lang {
+                        SpokenLang::English => "One moment, I'm loading the conversation model.",
+                        SpokenLang::Tamil => "ஒரு நிமிடம், உரையாடல் model-ஐ ஏற்றுகிறேன்.",
+                        SpokenLang::Tanglish => "Oru nimisham, conversation model load aagudhu.",
+                    };
+                    sink(BrokerEvent::Reply { task_id: None, kind: ReplyKind::Info, text: text.into() });
+                }
+            });
+        }
         let mut on_chunk = |piece: &str| -> bool {
+            started.store(true, std::sync::atomic::Ordering::SeqCst);
             if stop.epoch() != epoch || turn_now.load(std::sync::atomic::Ordering::SeqCst) != mine {
                 return false; // "stop everything" cancels the stream
             }
-            written.push_str(piece);
-            sink(BrokerEvent::ReplyChunk { turn_id: tid.clone(), text: piece.to_string() });
+            let piece = labels.push(piece);
+            if !piece.is_empty() {
+                written.push_str(&piece);
+                sink(BrokerEvent::ReplyChunk { turn_id: tid.clone(), text: piece });
+            }
             true
         };
-        match chat(&req, &mut on_chunk) {
+        let done = chat(&req, &mut on_chunk);
+        started.store(true, std::sync::atomic::Ordering::SeqCst);
+        match done {
             Ok(text) => {
-                let text = text.trim().to_string();
+                let rest = labels.finish();
+                if !rest.is_empty() {
+                    (self.sink)(BrokerEvent::ReplyChunk { turn_id: turn_id.clone(), text: rest });
+                }
+                let text = dialogue::without_labels(&text).trim().to_string();
                 self.remember_exchange(input, &text, false);
                 let mut o = self.reply_out(intent, ReplyKind::Info, text, t0);
                 o.turn_id = Some(turn_id);
@@ -239,7 +264,7 @@ impl Broker {
                 // Interrupted: what was said so far stays part of the
                 // conversation; nothing more is shown or spoken.
                 if !written.trim().is_empty() {
-                    self.remember_exchange(input, &format!("{} […interrupted]", written.trim()), false);
+                    self.remember_exchange(input, &format!("{}…", written.trim()), false);
                 }
                 let mut o = self.simple(intent, ReplyKind::Info, String::new(), t0);
                 o.conversation = true;
