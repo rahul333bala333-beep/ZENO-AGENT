@@ -444,6 +444,15 @@ fn probe(what: &str) {
     if all || what == "audio" {
         show("audio", d.audio().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
     }
+    // Sets the output that is already the default: exercises the real switch
+    // call without changing what the user hears.
+    if what == "audio-output" {
+        let now = d.audio_outputs();
+        show("outputs", now.as_ref().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+        if let Some(cur) = now.ok().and_then(|v| v.into_iter().find(|o| o.default)) {
+            show("set the current one again", d.set_audio_output(&cur.id).map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
+        }
+    }
     if all || what == "media" {
         show("media", d.media().map(|a| serde_json::to_value(a).unwrap()).unwrap_or_else(|e| e.to_string().into()));
     }

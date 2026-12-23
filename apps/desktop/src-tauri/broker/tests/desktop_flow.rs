@@ -1918,7 +1918,7 @@ fn text_edits_need_the_grant_the_review_and_an_unchanged_text() {
     let h = answer_review(&r, true);
     assert_eq!(r.b.handle("delete the first sentence", Source::Typed).label, Some("Verified"));
     h.join().unwrap();
-    assert_eq!(text_of(&r), " Three four. Five.");
+    assert_eq!(text_of(&r), "Three four. Five.");
     assert_eq!(r.b.handle("undo that", Source::Typed).label, Some("Verified"));
     assert_eq!(text_of(&r), "One two. Three four. Five.");
     // Ambiguous or absent text asks; without the grant nothing is read.

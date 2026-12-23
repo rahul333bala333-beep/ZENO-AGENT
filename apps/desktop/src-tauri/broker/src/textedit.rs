@@ -188,7 +188,7 @@ pub struct Edit {
 
 pub fn plan(text: &str, at: (usize, usize), op: &EditOp) -> Edit {
     let t: Vec<char> = text.chars().collect();
-    let (mut start, end) = at;
+    let (mut start, mut end) = at;
     let s = |a: usize, b: usize| t[a..b].iter().collect::<String>();
     let picked = s(start, end);
     let new = match op {
@@ -205,6 +205,8 @@ pub fn plan(text: &str, at: (usize, usize), op: &EditOp) -> Edit {
             // Take one separating space along, so no double space is left.
             if start > 0 && t[start - 1] == ' ' && t.get(end).is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation()) {
                 start -= 1;
+            } else if start == 0 && t.get(end) == Some(&' ') {
+                end += 1;
             }
             String::new()
         }
@@ -271,6 +273,7 @@ mod tests {
         assert_eq!(e.after, T.replace("The meeting is at four.", "The meeting moved to five."));
         let e = plan(T, at, &EditOp::Delete);
         assert_eq!(e.after, T.replace(" The meeting is at four.", ""));
+        assert!(plan(T, locate(T, None, &Span::Sentence(Pos::First)).unwrap(), &EditOp::Delete).after.starts_with("The meeting"));
         let e = plan(T, locate(T, None, &Span::Word(Pos::First)).unwrap(), &EditOp::Upper);
         assert!(e.after.starts_with("HELLO team."));
         let e = plan(T, locate(T, None, &Span::Phrase("team".into())).unwrap(), &EditOp::InsertAfter("members".into()));

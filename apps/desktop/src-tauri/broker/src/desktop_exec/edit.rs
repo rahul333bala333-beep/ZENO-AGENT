@@ -48,8 +48,11 @@ fn short(s: &str) -> String {
 
 impl Broker {
     /// The window and its editable text, inside the grant.
-    fn text_target(&self, ctx: &Ctx, sess: &Session) -> Result<(String, Identity, TextField), Done> {
-        let (r, id) = self.resolve_target(&Target::This, sess, ctx.task_id)?;
+    fn text_target(&self, ctx: &Ctx, sess: &Session, span: &textedit::Span) -> Result<(String, Identity, TextField), Done> {
+        // "Replace it" is about the text selected last, even if another
+        // window came to the front meanwhile.
+        let t = if *span == textedit::Span::Current { Target::It } else { Target::This };
+        let (r, id) = self.resolve_target(&t, sess, ctx.task_id)?;
         if !self.granted(Scope::App(id.app.clone())) {
             let app = if id.app == "unapproved" { "That app".into() } else { app_name(&id.app) };
             return Err(Done::refuse(format!("{app} is not in your grants. Allow it in Permissions to select or edit text there.")));
@@ -67,7 +70,7 @@ impl Broker {
         let d = self.desktop.clone();
         match a {
             SelectText { span } => {
-                let (r, id, f) = match self.text_target(ctx, sess) {
+                let (r, id, f) = match self.text_target(ctx, sess, span) {
                     Ok(x) => x,
                     Err(d) => return d,
                 };
@@ -87,7 +90,7 @@ impl Broker {
                 Done::from(&res, format!("Selected {}: \"{}\".", span.label(), short(&want)), "I tried to select it, but the app shows a different selection.")
             }
             EditText { span, op } => {
-                let (r, id, f) = match self.text_target(ctx, sess) {
+                let (r, id, f) = match self.text_target(ctx, sess, span) {
                     Ok(x) => x,
                     Err(d) => return d,
                 };
